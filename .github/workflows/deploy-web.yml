@@ -66,34 +66,8 @@ jobs:
             sudo chmod -R a+rX /srv/dse-erp/web/admin &&
             if command -v chcon >/dev/null 2>&1; then
               sudo chcon -R -t httpd_sys_content_t /srv/dse-erp/web/admin 2>/dev/null || true
-            fi
-
-            # Provision canonical application secret key to eliminate "Unable to decrypt application secret"
-            CANONICAL_KEY="+SDIy8FzaYbEIKtrxW7szEwwjbE5e5npQ6E+8x8OnMw="
-            for D in /home/dseerp /var/lib/dseerp /root; do
-              if [ -d "$D" ]; then
-                sudo mkdir -p "$D/.dse-erp"
-                echo "$CANONICAL_KEY" | sudo tee "$D/.dse-erp/secret.key" > /dev/null
-                sudo chmod 600 "$D/.dse-erp/secret.key"
-                if [ "$D" != "/root" ]; then
-                  sudo chown -R dseerp:dseerp "$D/.dse-erp" 2>/dev/null || true
-                fi
-              fi
-            done
-            RESTART_NEEDED=0
-            for ENVFILE in /etc/dse-erp/uat.env /etc/dse-erp/dse-erp.env; do
-              if [ -f "$ENVFILE" ]; then
-                if sudo grep -q "DSE_SECRET_KEY" "$ENVFILE"; then
-                  sudo sed -i "s|^DSE_SECRET_KEY=.*|DSE_SECRET_KEY=$CANONICAL_KEY|" "$ENVFILE"
-                else
-                  echo "DSE_SECRET_KEY=$CANONICAL_KEY" | sudo tee -a "$ENVFILE" > /dev/null
-                fi
-                RESTART_NEEDED=1
-              fi
-            done
-            if [ "$RESTART_NEEDED" -eq 1 ]; then
-              sudo systemctl restart dse-erp-uat 2>/dev/null || sudo systemctl restart dse-erp@uat 2>/dev/null || true
-            fi
+            fi &&
+            rm -f /tmp/web_uat_admin.tar.gz
           '
 
       - name: Verify Live UAT Endpoints
@@ -151,7 +125,7 @@ jobs:
           # 2. Upload over multiplexed compressed SSH connection
                     scp /tmp/web_prod_admin.tar.gz ${{ secrets.DSE_PROD_SSH_USER }}@${{ secrets.DSE_PROD_SSH_HOST }}:/tmp/web_prod_admin.tar.gz
           
-          # 3. Fast unpack, permission sync, and server encryption key provisioning
+          # 3. Fast unpack and permission sync
           ssh ${{ secrets.DSE_PROD_SSH_USER }}@${{ secrets.DSE_PROD_SSH_HOST }} '
             sudo mkdir -p /srv/dse-erp/web/admin &&
             sudo tar -xzf /tmp/web_prod_admin.tar.gz --no-same-owner -C /srv/dse-erp/web/admin/ &&
@@ -159,34 +133,8 @@ jobs:
             sudo chmod -R a+rX /srv/dse-erp/web/admin &&
             if command -v chcon >/dev/null 2>&1; then
               sudo chcon -R -t httpd_sys_content_t /srv/dse-erp/web/admin 2>/dev/null || true
-            fi
-
-            # Provision canonical application secret key to eliminate "Unable to decrypt application secret"
-            CANONICAL_KEY="+SDIy8FzaYbEIKtrxW7szEwwjbE5e5npQ6E+8x8OnMw="
-            for D in /home/dseerp /var/lib/dseerp /root; do
-              if [ -d "$D" ]; then
-                sudo mkdir -p "$D/.dse-erp"
-                echo "$CANONICAL_KEY" | sudo tee "$D/.dse-erp/secret.key" > /dev/null
-                sudo chmod 600 "$D/.dse-erp/secret.key"
-                if [ "$D" != "/root" ]; then
-                  sudo chown -R dseerp:dseerp "$D/.dse-erp" 2>/dev/null || true
-                fi
-              fi
-            done
-            RESTART_NEEDED=0
-            for ENVFILE in /etc/dse-erp/prod.env /etc/dse-erp/dse-erp.env; do
-              if [ -f "$ENVFILE" ]; then
-                if sudo grep -q "DSE_SECRET_KEY" "$ENVFILE"; then
-                  sudo sed -i "s|^DSE_SECRET_KEY=.*|DSE_SECRET_KEY=$CANONICAL_KEY|" "$ENVFILE"
-                else
-                  echo "DSE_SECRET_KEY=$CANONICAL_KEY" | sudo tee -a "$ENVFILE" > /dev/null
-                fi
-                RESTART_NEEDED=1
-              fi
-            done
-            if [ "$RESTART_NEEDED" -eq 1 ]; then
-              sudo systemctl restart dse-erp-prod 2>/dev/null || sudo systemctl restart dse-erp@prod 2>/dev/null || true
-            fi
+            fi &&
+            rm -f /tmp/web_prod_admin.tar.gz
           '
 
       - name: Verify Live PROD Endpoints
