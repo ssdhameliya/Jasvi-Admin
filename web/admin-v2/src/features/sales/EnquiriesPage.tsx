@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
@@ -9,54 +9,128 @@ import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
-import { enquiryClientDisplay, type EnquiryPageDto, type EnquiryRowDto } from '../../core/api/salesTypes';
+import { type EnquiryPageDto, type EnquiryRowDto } from '../../core/api/salesTypes';
+import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDateTime } from '../../core/clock/businessClock';
+import { useSettings } from '../../core/settings/settingsStore';
 import { QuotationEditorPage } from './QuotationEditorPage';
 import { EmailDispatchModal, WhatsappDispatchModal } from './components/SalesDialogs';
 
 const ENQUIRY_STATUSES = ['NEW', 'IN_REVIEW', 'QUOTED', 'WON', 'LOST', 'SPAM'] as const;
 const FEEDBACK_STATUSES = ['NEW', 'IN_REVIEW', 'WON', 'SPAM'] as const;
+const PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+interface EnquiryMetricsDto {
+  totalCount?: number;
+  rfqCount?: number;
+  feedbackCount?: number;
+  newCount?: number;
+  inReviewCount?: number;
+  quotedCount?: number;
+  wonCount?: number;
+  avgRating?: number;
+}
+
+interface EnquiryDetailDto extends EnquiryRowDto {
+  activity?: { id?: number; action?: string; note?: string; actor?: string; createdAt?: string }[];
+}
+
+interface CustomerMatchCandidate {
+  id: number;
+  partyCode?: string;
+  name?: string;
+  gstin?: string;
+  enquiryOnly?: boolean;
+}
+
+interface CustomerMatchDto {
+  exactMatch?: CustomerMatchCandidate | null;
+  candidates?: CustomerMatchCandidate[];
+}
+
+interface PrepareQuotationResponse {
+  enquiryId: number;
+  enquiryNo?: string;
+  customerId?: number;
+  customerName?: string;
+  suggestedSource?: string;
+  suggestedRemarks?: string;
+}
+
+function clientDisplay(r: EnquiryRowDto): string {
+  const c = (r.companyName ?? '').trim();
+  const f = (r.fullName ?? '').trim();
+  if (c && f && c.toLowerCase() !== f.toLowerCase()) return `${c} (${f})`;
+  return c || f || '—';
+}
 
 export function EnquiriesPage() {
-  const [tab, setTab] = useState<'RFQ' | 'FEEDBACK'>('RFQ');
+  const [tab, setTab] = useState<'RFQ_ALL' | 'FEEDBACK'>('RFQ_ALL');
+  const [typeFilter, setTypeFilter] = useState<'RFQ_ALL' | 'CONTACT_RFQ' | 'PRODUCT_RFQ' | 'CATALOG_REQUEST'>('RFQ_ALL');
   const [page, setPage] = useState(1);
   const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+
   const [inspected, setInspected] = useState<EnquiryRowDto | null>(null);
+  const [inspectTab, setInspectTab] = useState<'DETAILS' | 'WORKFLOW' | 'ACTIVITY'>('DETAILS');
+  const [workflowDraft, setWorkflowDraft] = useState({ status: 'NEW', priority: 'NORMAL', internalNotes: '' });
   const [statusEdit, setStatusEdit] = useState<{ row: EnquiryRowDto; status: string; priority: string; internalNotes: string } | null>(null);
-  const [prepareQuoteFor, setPrepareQuoteFor] = useState<EnquiryRowDto | null>(null);
+
+  const [resolveModal, setResolveModal] = useState<{ row: EnquiryRowDto; match: CustomerMatchDto; selectedPartyId: string; createNew: boolean; customerName: string; gstin: string; phone: string; email: string; address: string } | null>(null);
+  const [prepareSeed, setPrepareSeed] = useState<PrepareQuotationResponse | null>(null);
   const [emailRow, setEmailRow] = useState<EnquiryRowDto | null>(null);
   const [waRow, setWaRow] = useState<EnquiryRowDto | null>(null);
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
+  const { hasPermission } = useAuth();
+  const { getSetting } = useSettings();
+  const companyName = getSetting('company.name', '');
+
+  const canUpdateStatus = hasPermission('QUOTATION.EDIT') || hasPermission('QUOTATION.CREATE') || hasPermission('SALES.EDIT');
+  const canConvert = hasPermission('QUOTATION.CREATE');
+  const canComms = hasPermission('COMMUNICATION.CREATE');
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q.trim()), 280);
+    return () => clearTimeout(t);
+  }, [q]);
 
   const query = useQuery({
-    queryKey: ['enquiries', tab, page, q, statusFilter],
-    enabled: !prepareQuoteFor,
+    queryKey: ['enquiries', tab, typeFilter, page, debouncedQ, statusFilter],
+    enabled: !prepareSeed,
+    staleTime: 30_000,
     queryFn: async ({ signal }) => {
-      const p = new URLSearchParams({ page: String(Math.max(0, page - 1)), size: '25', type: tab });
-      if (q.trim()) p.set('q', q.trim());
+      const p = new URLSearchParams({
+        page: String(Math.max(0, page - 1)),
+        size: '25',
+        type: tab === 'FEEDBACK' ? 'FEEDBACK' : typeFilter,
+      });
+      if (debouncedQ) p.set('q', debouncedQ);
       if (statusFilter) p.set('status', statusFilter);
-      return (await apiRequest<EnquiryPageDto>(`/api/enquiries/page?${p.toString()}`, { signal })).data;
+      return (await apiRequest<EnquiryPageDto & { metrics?: EnquiryMetricsDto }>(`/api/enquiries/page?${p.toString()}`, { signal })).data;
     },
   });
 
-  const matchQ = useQuery({
-    queryKey: ['enquiries', 'customer-match', inspected?.id],
-    enabled: Boolean(inspected?.id) && inspected?.enquiryType !== 'FEEDBACK',
+  const detailQ = useQuery({
+    queryKey: ['enquiries', 'detail', inspected?.id],
+    enabled: Boolean(inspected?.id),
     queryFn: async ({ signal }) =>
-      (await apiRequest<Record<string, unknown>>(`/api/enquiries/${inspected?.id}/customer-match`, { signal })).data,
+      (await apiRequest<EnquiryDetailDto>(`/api/enquiries/${inspected?.id}`, { signal })).data,
   });
 
   const statusMut = useMutation({
-    mutationFn: async (v: { row: EnquiryRowDto; status: string; priority?: string; internalNotes?: string }) =>
+    mutationFn: async (v: { row: EnquiryRowDto; status: string; priority: string; internalNotes: string }) =>
       apiRequest(`/api/enquiries/${v.row.id}/status`, {
         method: 'PUT',
         body: {
           status: v.status,
-          priority: v.priority ?? v.row.priority ?? 'MEDIUM',
-          internalNotes: v.internalNotes ?? v.row.internalNotes ?? '',
+          priority: PRIORITIES.includes(v.priority as (typeof PRIORITIES)[number]) ? v.priority : 'NORMAL',
+          internalNotes: v.internalNotes,
+          assignedUserId: (v.row as EnquiryRowDto & { assignedUserId?: number | null }).assignedUserId ?? null,
+          note: 'Updated from Admin Enquiries',
           rowVersion: v.row.rowVersion,
         },
       }),
@@ -69,61 +143,149 @@ export function EnquiriesPage() {
   });
 
   const prepareMut = useMutation({
-    mutationFn: async (row: EnquiryRowDto) =>
-      apiRequest(`/api/enquiries/${row.id}/prepare-quotation`, { method: 'POST', body: { rowVersion: row.rowVersion } }),
-    onSuccess: (_res, row) => {
-      setPrepareQuoteFor(row);
+    mutationFn: async (payload: { row: EnquiryRowDto; body: Record<string, unknown> }) =>
+      apiRequest<PrepareQuotationResponse>(`/api/enquiries/${payload.row.id}/prepare-quotation`, {
+        method: 'POST',
+        body: { ...payload.body, rowVersion: payload.row.rowVersion },
+      }),
+    onSuccess: (res, vars) => {
+      setResolveModal(null);
+      if (res.data) {
+        setPrepareSeed(res.data);
+      } else {
+        setPrepareSeed({
+          enquiryId: vars.row.id,
+          enquiryNo: vars.row.enquiryNo,
+          customerName: clientDisplay(vars.row),
+          suggestedRemarks: vars.row.subject ?? vars.row.message,
+        });
+      }
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Prepare Quotation Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
+  const startConvertFlow = async (row: EnquiryRowDto) => {
+    if (!canConvert) {
+      pushToast({ tone: 'warning', title: 'Permission Required', body: 'QUOTATION.CREATE is required to convert enquiries.' });
+      return;
+    }
+    if (row.convertedQuotationNo) {
+      pushToast({ tone: 'info', title: 'Already Converted', body: `Linked quotation: ${row.convertedQuotationNo}` });
+      return;
+    }
+    try {
+      const mRes = await apiRequest<CustomerMatchDto>(`/api/enquiries/${row.id}/customer-match`);
+      const match = mRes.data ?? {};
+      if (match.exactMatch && !match.exactMatch.enquiryOnly) {
+        prepareMut.mutate({ row, body: { partyId: match.exactMatch.id, createNew: false } });
+        return;
+      }
+      setResolveModal({
+        row,
+        match,
+        selectedPartyId: match.exactMatch?.id ? String(match.exactMatch.id) : '',
+        createNew: !match.exactMatch && !(match.candidates?.length),
+        customerName: row.companyName || row.fullName || '',
+        gstin: match.exactMatch?.gstin ?? '',
+        phone: row.phone ?? '',
+        email: row.email ?? '',
+        address: row.cityState ?? '',
+      });
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Customer Match Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
+  const openInspect = (r: EnquiryRowDto) => {
+    setInspectTab('DETAILS');
+    setWorkflowDraft({ status: r.status ?? 'NEW', priority: r.priority === 'MEDIUM' ? 'NORMAL' : r.priority || 'NORMAL', internalNotes: r.internalNotes ?? '' });
+    setInspected(r);
+  };
+
   const rows = query.data?.rows ?? [];
+  const m = query.data?.metrics;
   const kpis: KpiCardItem[] = [
-    { id: 'tot', label: 'Total', value: String(query.data?.totalRows ?? rows.length), icon: 'chat', tone: 'primary' },
-    { id: 'new', label: 'New', value: String(rows.filter((r) => r.status === 'NEW').length), icon: 'warning', tone: 'warning' },
-    { id: 'rev', label: 'In Review', value: String(rows.filter((r) => r.status === 'IN_REVIEW').length), icon: 'activity', tone: 'info' },
-    { id: 'q', label: tab === 'RFQ' ? 'Quoted' : 'Avg Rating', value: tab === 'RFQ' ? String(rows.filter((r) => r.status === 'QUOTED').length) : (() => { const rated = rows.filter((r) => (r.rating ?? 0) > 0); return rated.length ? (rated.reduce((s, r) => s + Number(r.rating ?? 0), 0) / rated.length).toFixed(1) : '—'; })(), icon: tab === 'RFQ' ? 'quotation' : 'approve', tone: 'success' },
+    { id: 'tot', label: 'Total Submissions', value: String(m?.totalCount ?? query.data?.totalRows ?? 0), icon: 'chat', tone: 'primary', sublabel: `${m?.rfqCount ?? 0} RFQ / ${m?.feedbackCount ?? 0} Feedback` },
+    { id: 'new', label: 'New', value: String(m?.newCount ?? 0), icon: 'warning', tone: 'warning' },
+    { id: 'rev', label: 'In Review', value: String(m?.inReviewCount ?? 0), icon: 'activity', tone: 'info' },
+    { id: 'q', label: 'Quoted', value: String(m?.quotedCount ?? 0), icon: 'quotation', tone: 'indigo' },
+    { id: 'won', label: 'Won', value: String(m?.wonCount ?? 0), icon: 'approve', tone: 'success', sublabel: m?.avgRating ? `Avg Rating: ${Number(m.avgRating).toFixed(1)} / 5` : undefined },
   ];
 
-  const columns = useMemo<ColumnDef<EnquiryRowDto>[]>(
+  const rfqColumns = useMemo<ColumnDef<EnquiryRowDto>[]>(
     () => [
-      { accessorKey: 'enquiryNo', header: 'Ref #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.enquiryNo}</span>, meta: { widthPercent: 14 } },
-      { accessorKey: 'createdAt', header: 'Date', cell: ({ row }) => formatBusinessDateTime(row.original.createdAt), meta: { widthPercent: 13 } },
-      { id: 'client', header: 'Client / Company', cell: ({ row }) => <div><div className="font-semibold">{enquiryClientDisplay(row.original)}</div><div className="text-[11px] erp-fg-neutral">{row.original.cityState || ''}</div></div>, meta: { widthPercent: 20 } },
-      { accessorKey: 'phone', header: 'Contact', cell: ({ row }) => <div className="text-xs"><div>{row.original.phone || '—'}</div><div className="erp-fg-neutral">{row.original.email || ''}</div></div>, meta: { widthPercent: 15 } },
-      tab === 'RFQ'
-        ? { id: 'quote', header: 'Linked Quote', cell: ({ row }) => <span className="erp-mono erp-fg-indigo">{row.original.convertedQuotationNo || '—'}</span>, meta: { widthPercent: 13 } }
-        : { id: 'rating', header: 'Rating', cell: ({ row }) => <span className="font-bold erp-fg-warning">{row.original.rating ? `${row.original.rating} ★` : '—'}</span>, meta: { widthPercent: 13, align: 'center' } },
-      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'NEW'} />, meta: { widthPercent: 13, align: 'center' } },
+      { accessorKey: 'enquiryNo', header: 'Ref #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.enquiryNo}</span>, meta: { widthPercent: 12 } },
+      { accessorKey: 'createdAt', header: 'Date', cell: ({ row }) => formatBusinessDateTime(row.original.createdAt), meta: { widthPercent: 12 } },
+      { accessorKey: 'enquiryType', header: 'Type', cell: ({ row }) => <StatusBadge status={row.original.enquiryType ?? 'RFQ'} tone="info" />, meta: { widthPercent: 10, align: 'center' } },
+      { id: 'client', header: 'Client', cell: ({ row }) => <div><div className="font-semibold">{clientDisplay(row.original)}</div><div className="text-[11px] erp-fg-neutral">{row.original.cityState || ''}</div></div>, meta: { widthPercent: 16 } },
+      { accessorKey: 'phone', header: 'Phone', meta: { widthPercent: 10 } },
+      { id: 'details', header: 'Details', cell: ({ row }) => <span className="text-xs">{row.original.productSeries || row.original.subject || '—'}</span>, meta: { widthPercent: 13 } },
+      { id: 'quote', header: 'Linked Quote', cell: ({ row }) => <span className="erp-mono erp-fg-indigo">{row.original.convertedQuotationNo || '—'}</span>, meta: { widthPercent: 10 } },
+      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'NEW'} />, meta: { widthPercent: 9, align: 'center' } },
       {
         id: 'actions',
         header: 'Actions',
         cell: ({ row }) => (
           <ActionMenu
             items={[
-              { id: 'view', label: 'Inspect Details', icon: 'view', onSelect: () => setInspected(row.original) },
-              { id: 'edit', label: 'Update Status / Notes', icon: 'edit', onSelect: () => setStatusEdit({ row: row.original, status: row.original.status ?? 'NEW', priority: row.original.priority ?? 'MEDIUM', internalNotes: row.original.internalNotes ?? '' }) },
-              ...(tab === 'RFQ' ? [{ id: 'pq', label: 'Prepare Quotation', icon: 'quotation' as const, dividerBefore: true, onSelect: () => prepareMut.mutate(row.original) }] : []),
-              { id: 'em', label: 'Send Email', icon: 'email', dividerBefore: true, onSelect: () => setEmailRow(row.original) },
-              { id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp', onSelect: () => setWaRow(row.original) },
-              { id: 'rev', label: 'Mark In Review', icon: 'activity', dividerBefore: true, onSelect: () => statusMut.mutate({ row: row.original, status: 'IN_REVIEW' }) },
-              { id: 'won', label: 'Mark Won', icon: 'approve', onSelect: () => statusMut.mutate({ row: row.original, status: 'WON' }) },
+              { id: 'view', label: 'View Details', icon: 'view', onSelect: () => openInspect(row.original) },
+              ...(canConvert ? [{ id: 'pq', label: 'Convert to Quotation', icon: 'quotation' as const, onSelect: () => void startConvertFlow(row.original) }] : []),
+              ...(canUpdateStatus ? [{ id: 'edit', label: 'Update Status', icon: 'edit' as const, onSelect: () => setStatusEdit({ row: row.original, status: row.original.status ?? 'NEW', priority: row.original.priority === 'MEDIUM' ? 'NORMAL' : row.original.priority || 'NORMAL', internalNotes: row.original.internalNotes ?? '' }) }] : []),
+              ...(canComms ? [
+                { id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp' as const, dividerBefore: true, onSelect: () => setWaRow(row.original) },
+                { id: 'em', label: 'Send Email', icon: 'email' as const, onSelect: () => setEmailRow(row.original) },
+              ] : []),
+              { id: 'copy', label: 'Copy Reference', icon: 'duplicate', onSelect: () => { void navigator.clipboard?.writeText(row.original.enquiryNo); pushToast({ tone: 'info', title: 'Copied', body: row.original.enquiryNo }); } },
             ]}
           />
         ),
-        meta: { widthPercent: 12, align: 'center' },
+        meta: { widthPercent: 8, align: 'center' },
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tab]
+    [canConvert, canUpdateStatus, canComms]
   );
 
-  if (prepareQuoteFor) {
+  const feedbackColumns = useMemo<ColumnDef<EnquiryRowDto>[]>(
+    () => [
+      { accessorKey: 'enquiryNo', header: 'Ref #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.enquiryNo}</span>, meta: { widthPercent: 12 } },
+      { accessorKey: 'createdAt', header: 'Date', cell: ({ row }) => formatBusinessDateTime(row.original.createdAt), meta: { widthPercent: 12 } },
+      { accessorKey: 'fullName', header: 'End User', meta: { widthPercent: 12 } },
+      { accessorKey: 'companyName', header: 'Company', meta: { widthPercent: 14 } },
+      { accessorKey: 'phone', header: 'Mobile', meta: { widthPercent: 10 } },
+      { accessorKey: 'email', header: 'Email', meta: { widthPercent: 13 } },
+      { id: 'rating', header: 'Rating', cell: ({ row }) => row.original.rating ? <StatusBadge status={`${row.original.rating} / 5 ★`} tone={Number(row.original.rating) >= 4 ? 'success' : Number(row.original.rating) >= 3 ? 'warning' : 'danger'} /> : '—', meta: { widthPercent: 8, align: 'center' } },
+      { accessorKey: 'message', header: 'Remarks', meta: { widthPercent: 11 } },
+      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'NEW'} />, meta: { widthPercent: 8, align: 'center' } },
+      {
+        id: 'actions',
+        header: 'Actions',
+        cell: ({ row }) => (
+          <ActionMenu
+            items={[
+              { id: 'view', label: 'View Details', icon: 'view', onSelect: () => openInspect(row.original) },
+              ...(canUpdateStatus ? [{ id: 'edit', label: 'Update Status', icon: 'edit' as const, onSelect: () => setStatusEdit({ row: row.original, status: row.original.status ?? 'NEW', priority: row.original.priority === 'MEDIUM' ? 'NORMAL' : row.original.priority || 'NORMAL', internalNotes: row.original.internalNotes ?? '' }) }] : []),
+              ...(canComms ? [
+                { id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp' as const, dividerBefore: true, onSelect: () => setWaRow(row.original) },
+                { id: 'em', label: 'Send Email', icon: 'email' as const, onSelect: () => setEmailRow(row.original) },
+              ] : []),
+              { id: 'copy', label: 'Copy Reference', icon: 'duplicate', onSelect: () => { void navigator.clipboard?.writeText(row.original.enquiryNo); pushToast({ tone: 'info', title: 'Copied', body: row.original.enquiryNo }); } },
+            ]}
+          />
+        ),
+        meta: { widthPercent: 8, align: 'center' },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [canUpdateStatus, canComms]
+  );
+
+  if (prepareSeed) {
     return (
       <QuotationEditorPage
-        initialEnquiry={{ enquiryId: prepareQuoteFor.id, customerName: enquiryClientDisplay(prepareQuoteFor), subject: prepareQuoteFor.subject ?? prepareQuoteFor.message }}
+        initialEnquiry={prepareSeed}
         onDone={() => {
-          setPrepareQuoteFor(null);
+          setPrepareSeed(null);
           void qc.invalidateQueries({ queryKey: ['enquiries'] });
         }}
       />
@@ -134,42 +296,176 @@ export function EnquiriesPage() {
     <>
       <RegisterPageTemplate
         title="Website Enquiries & Feedback"
-        subtitle="Exact EnquiryDtos.EnquiryRow, rowVersion concurrency, 2 Tabs & Prepare Quotation"
+        subtitle="1:1 Jasvi-Desktop Enquiries — RFQ_ALL type filter, server KPIs, Customer Resolution & Activity Log"
         icon="chat"
         actions={
           <div className="flex gap-2">
-            <ErpButton roleVariant={tab === 'RFQ' ? 'primary' : 'ghost'} size="sm" onClick={() => { setTab('RFQ'); setPage(1); setStatusFilter(''); }}>Enquiries & RFQs</ErpButton>
+            <ErpButton roleVariant={tab === 'RFQ_ALL' ? 'primary' : 'ghost'} size="sm" onClick={() => { setTab('RFQ_ALL'); setPage(1); setStatusFilter(''); }}>Enquiries & RFQs</ErpButton>
             <ErpButton roleVariant={tab === 'FEEDBACK' ? 'primary' : 'ghost'} size="sm" onClick={() => { setTab('FEEDBACK'); setPage(1); setStatusFilter(''); }}>Client Feedback</ErpButton>
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }
         kpis={<KpiCardRow items={kpis} />}
         filters={
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
             <ErpInput placeholder="Search ref #, client, email, phone..." value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+            {tab === 'RFQ_ALL' ? (
+              <ErpSelect value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value as typeof typeFilter); setPage(1); }}>
+                <option value="RFQ_ALL">All RFQs</option>
+                <option value="CONTACT_RFQ">CONTACT_RFQ</option>
+                <option value="PRODUCT_RFQ">PRODUCT_RFQ</option>
+                <option value="CATALOG_REQUEST">CATALOG_REQUEST</option>
+              </ErpSelect>
+            ) : <div />}
             <ErpSelect value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
               <option value="">All Statuses</option>
-              {(tab === 'RFQ' ? ENQUIRY_STATUSES : FEEDBACK_STATUSES).map((s) => <option key={s} value={s}>{s}</option>)}
+              {(tab === 'RFQ_ALL' ? ENQUIRY_STATUSES : FEEDBACK_STATUSES).map((s) => <option key={s} value={s}>{s}</option>)}
             </ErpSelect>
-            <ErpButton roleVariant="ghost" size="sm" icon="cancel" onClick={() => { setQ(''); setStatusFilter(''); setPage(1); }}>Reset</ErpButton>
+            <ErpButton roleVariant="ghost" size="sm" icon="cancel" onClick={() => { setQ(''); setTypeFilter('RFQ_ALL'); setStatusFilter(''); setPage(1); }}>Reset</ErpButton>
           </div>
         }
-        table={<ErpDataTable data={rows} columns={columns} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} onRowClick={(r) => setInspected(r)} emptyMessage={query.isLoading ? 'Loading enquiries...' : 'No records found.'} />}
+        table={
+          <ErpDataTable
+            data={rows}
+            columns={tab === 'RFQ_ALL' ? rfqColumns : feedbackColumns}
+            page={page}
+            pageSize={25}
+            totalRows={query.data?.totalRows ?? rows.length}
+            onPageChange={setPage}
+            onRowClick={openInspect}
+            emptyMessage={query.isLoading ? 'Loading enquiries...' : 'No records found.'}
+          />
+        }
       />
 
       <ModalFrame open={Boolean(inspected)} size="lg" title={`Enquiry — ${inspected?.enquiryNo ?? ''}`} icon="chat" onClose={() => setInspected(null)}>
         {inspected ? (
           <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Client</div><strong>{enquiryClientDisplay(inspected)}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Status</div><StatusBadge status={inspected.status ?? 'NEW'} /></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Priority</div><strong>{inspected.priority || '—'}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Linked Quote</div><strong className="erp-mono">{inspected.convertedQuotationNo || '—'}</strong></div>
+            <div className="flex gap-1.5 border-b pb-2">
+              <ErpButton size="sm" roleVariant={inspectTab === 'DETAILS' ? 'primary' : 'ghost'} onClick={() => setInspectTab('DETAILS')}>Details / Specs</ErpButton>
+              <ErpButton size="sm" roleVariant={inspectTab === 'WORKFLOW' ? 'primary' : 'ghost'} onClick={() => setInspectTab('WORKFLOW')}>Follow-Up & Workflow</ErpButton>
+              <ErpButton size="sm" roleVariant={inspectTab === 'ACTIVITY' ? 'primary' : 'ghost'} onClick={() => setInspectTab('ACTIVITY')}>Activity Log</ErpButton>
             </div>
-            <div className="erp-card p-2.5">Product: <strong>{inspected.productSeries || '—'}</strong> • Size: {inspected.npsSize || '—'} • Class: {inspected.pressureClass || '—'} • Body: {inspected.bodyMaterial || '—'} • Qty: {inspected.quantityText || '—'}</div>
-            <div className="erp-card p-2.5"><div><strong>{inspected.subject}</strong></div><p className="m-0 mt-1">{inspected.message}</p></div>
-            {matchQ.data ? <div className="erp-card p-2.5">Customer Match: <span className="erp-mono">{JSON.stringify(matchQ.data)}</span></div> : null}
+
+            {inspectTab === 'DETAILS' ? (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Client</div><strong>{clientDisplay(inspected)}</strong></div>
+                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Status</div><StatusBadge status={inspected.status ?? 'NEW'} /></div>
+                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Priority</div><strong>{inspected.priority || 'NORMAL'}</strong></div>
+                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Linked Quote</div><strong className="erp-mono">{inspected.convertedQuotationNo || '—'}</strong></div>
+                </div>
+                <div className="erp-card p-2.5">Product: <strong>{inspected.productSeries || '—'}</strong> • Size: {inspected.npsSize || '—'} • Class: {inspected.pressureClass || '—'} • Body: {inspected.bodyMaterial || '—'} • Qty: {inspected.quantityText || '—'}</div>
+                <div className="erp-card p-2.5"><div><strong>{inspected.subject}</strong></div><p className="m-0 mt-1">{inspected.message}</p></div>
+              </>
+            ) : null}
+
+            {inspectTab === 'WORKFLOW' ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <FormField label="Status" htmlFor="iw-st">
+                    <ErpSelect id="iw-st" value={workflowDraft.status} onChange={(e) => setWorkflowDraft((p) => ({ ...p, status: e.target.value }))}>
+                      {(inspected.enquiryType === 'FEEDBACK' ? FEEDBACK_STATUSES : ENQUIRY_STATUSES).map((s) => <option key={s} value={s}>{s}</option>)}
+                    </ErpSelect>
+                  </FormField>
+                  <FormField label="Priority" htmlFor="iw-pr">
+                    <ErpSelect id="iw-pr" value={workflowDraft.priority} onChange={(e) => setWorkflowDraft((p) => ({ ...p, priority: e.target.value }))}>
+                      {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
+                    </ErpSelect>
+                  </FormField>
+                </div>
+                <FormField label="Internal Notes" htmlFor="iw-nt"><ErpTextarea id="iw-nt" rows={3} value={workflowDraft.internalNotes} onChange={(e) => setWorkflowDraft((p) => ({ ...p, internalNotes: e.target.value }))} /></FormField>
+                {canUpdateStatus ? (
+                  <div className="flex justify-end gap-2">
+                    <ErpButton size="sm" roleVariant="save" disabled={statusMut.isPending} onClick={() => statusMut.mutate({ row: inspected, ...workflowDraft })}>Save Status & Notes</ErpButton>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {inspectTab === 'ACTIVITY' ? (
+              <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                {detailQ.isLoading ? <p className="erp-fg-neutral m-0">Loading activity...</p> : (detailQ.data?.activity ?? []).length === 0 ? <p className="erp-fg-neutral m-0">No activity recorded.</p> : (detailQ.data?.activity ?? []).map((a, i) => (
+                  <div key={String(a.id ?? i)} className="erp-card p-2">
+                    <strong>{a.action ?? 'UPDATE'}</strong> • {a.actor ?? 'System'} • {formatBusinessDateTime(a.createdAt)}
+                    {a.note ? <div className="erp-fg-neutral mt-0.5">{a.note}</div> : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t">
+              {canConvert && inspected.enquiryType !== 'FEEDBACK' ? <ErpButton size="sm" roleVariant="primary" icon="quotation" onClick={() => void startConvertFlow(inspected)}>Convert to Quotation</ErpButton> : null}
+              {canComms ? <ErpButton size="sm" roleVariant="comms" icon="email" onClick={() => setEmailRow(inspected)}>Email</ErpButton> : null}
+              {canComms ? <ErpButton size="sm" roleVariant="save" icon="whatsapp" onClick={() => setWaRow(inspected)}>WhatsApp</ErpButton> : null}
+              <ErpButton size="sm" roleVariant="secondary" icon="duplicate" onClick={() => { void navigator.clipboard?.writeText(inspected.enquiryNo); pushToast({ tone: 'info', title: 'Copied', body: inspected.enquiryNo }); }}>Copy Ref</ErpButton>
+            </div>
           </div>
+        ) : null}
+      </ModalFrame>
+
+      <ModalFrame open={Boolean(resolveModal)} size="lg" title={`Resolve Customer — ${resolveModal?.row.enquiryNo ?? ''}`} icon="customer" onClose={() => setResolveModal(null)}>
+        {resolveModal ? (
+          <form
+            className="space-y-3 text-xs"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              if (resolveModal.createNew) {
+                if (!resolveModal.customerName.trim()) {
+                  pushToast({ tone: 'warning', title: 'Name Required' });
+                  return;
+                }
+                if (!GSTIN_RE.test(resolveModal.gstin.trim().toUpperCase())) {
+                  pushToast({ tone: 'warning', title: 'Valid 15-char GSTIN Required' });
+                  return;
+                }
+                prepareMut.mutate({
+                  row: resolveModal.row,
+                  body: {
+                    createNew: true,
+                    customerName: resolveModal.customerName.trim(),
+                    gstin: resolveModal.gstin.trim().toUpperCase(),
+                    phone: resolveModal.phone.trim(),
+                    email: resolveModal.email.trim(),
+                    address: resolveModal.address.trim(),
+                  },
+                });
+              } else {
+                if (!resolveModal.selectedPartyId) {
+                  pushToast({ tone: 'warning', title: 'Select a Customer' });
+                  return;
+                }
+                prepareMut.mutate({
+                  row: resolveModal.row,
+                  body: { partyId: Number(resolveModal.selectedPartyId), createNew: false, gstin: resolveModal.gstin.trim().toUpperCase() || undefined },
+                });
+              }
+            }}
+          >
+            <div className="flex gap-2">
+              <ErpButton size="sm" roleVariant={!resolveModal.createNew ? 'primary' : 'ghost'} onClick={() => setResolveModal((p) => (p ? { ...p, createNew: false } : p))}>Link Existing Customer</ErpButton>
+              <ErpButton size="sm" roleVariant={resolveModal.createNew ? 'primary' : 'ghost'} onClick={() => setResolveModal((p) => (p ? { ...p, createNew: true } : p))}>Create New Customer</ErpButton>
+            </div>
+            {!resolveModal.createNew ? (
+              <FormField label="Matching Customer" htmlFor="rm-c">
+                <ErpSelect id="rm-c" value={resolveModal.selectedPartyId} onChange={(e) => setResolveModal((p) => (p ? { ...p, selectedPartyId: e.target.value } : p))}>
+                  <option value="">Select Customer...</option>
+                  {(resolveModal.match.candidates ?? []).map((c) => <option key={c.id} value={String(c.id)}>{c.name} ({c.partyCode})</option>)}
+                </ErpSelect>
+              </FormField>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <FormField label="Customer Name" required htmlFor="rm-n"><ErpInput id="rm-n" value={resolveModal.customerName} onChange={(e) => setResolveModal((p) => (p ? { ...p, customerName: e.target.value } : p))} /></FormField>
+                <FormField label="GSTIN (15-char)" required htmlFor="rm-g"><ErpInput id="rm-g" value={resolveModal.gstin} onChange={(e) => setResolveModal((p) => (p ? { ...p, gstin: e.target.value.toUpperCase() } : p))} /></FormField>
+                <FormField label="Phone" htmlFor="rm-p"><ErpInput id="rm-p" value={resolveModal.phone} onChange={(e) => setResolveModal((p) => (p ? { ...p, phone: e.target.value } : p))} /></FormField>
+                <FormField label="Email" htmlFor="rm-e"><ErpInput id="rm-e" value={resolveModal.email} onChange={(e) => setResolveModal((p) => (p ? { ...p, email: e.target.value } : p))} /></FormField>
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <ErpButton roleVariant="ghost" onClick={() => setResolveModal(null)}>Cancel</ErpButton>
+              <ErpButton type="submit" roleVariant="save" disabled={prepareMut.isPending}>Proceed to Quotation</ErpButton>
+            </div>
+          </form>
         ) : null}
       </ModalFrame>
 
@@ -184,7 +480,7 @@ export function EnquiriesPage() {
               </FormField>
               <FormField label="Priority" htmlFor="en-pr">
                 <ErpSelect id="en-pr" value={statusEdit.priority} onChange={(e) => setStatusEdit((p) => (p ? { ...p, priority: e.target.value } : p))}>
-                  <option value="LOW">LOW</option><option value="MEDIUM">MEDIUM</option><option value="HIGH">HIGH</option><option value="URGENT">URGENT</option>
+                  {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
                 </ErpSelect>
               </FormField>
             </div>
@@ -194,8 +490,32 @@ export function EnquiriesPage() {
         ) : null}
       </ModalFrame>
 
-      {emailRow ? <EmailDispatchModal open onClose={() => setEmailRow(null)} entityType="ENQUIRY" entityId={emailRow.id} referenceNo={emailRow.enquiryNo} defaultRecipient={emailRow.email ?? ''} defaultSubject={`Re: ${emailRow.subject || emailRow.enquiryNo} — Jasvi Industries`} defaultBody={`Dear ${enquiryClientDisplay(emailRow)},\n\nThank you for contacting Jasvi Industries regarding ${emailRow.enquiryNo}.`} /> : null}
-      {waRow ? <WhatsappDispatchModal open onClose={() => setWaRow(null)} documentType="ENQUIRY" documentNumber={waRow.enquiryNo} documentId={waRow.id} defaultPhone={waRow.phone ?? ''} defaultMessage={`Hello ${enquiryClientDisplay(waRow)}, regarding your enquiry ${waRow.enquiryNo}...`} rowVersion={waRow.rowVersion} /> : null}
+      {emailRow ? (
+        <EmailDispatchModal
+          open
+          onClose={() => setEmailRow(null)}
+          entityType="ENQUIRY"
+          entityId={emailRow.id}
+          referenceNo={emailRow.enquiryNo}
+          defaultRecipient={emailRow.email ?? ''}
+          defaultSubject={`Re: ${emailRow.subject || emailRow.enquiryNo}${companyName ? ` — ${companyName}` : ''}`}
+          defaultBody={`Dear ${clientDisplay(emailRow)},\n\nThank you for your ${emailRow.enquiryType === 'FEEDBACK' ? 'feedback' : 'enquiry'} (${emailRow.enquiryNo})${companyName ? ` to ${companyName}` : ''}.`}
+          onSent={() => void qc.invalidateQueries({ queryKey: ['enquiries'] })}
+        />
+      ) : null}
+      {waRow ? (
+        <WhatsappDispatchModal
+          open
+          onClose={() => setWaRow(null)}
+          documentType="ENQUIRY"
+          documentNumber={waRow.enquiryNo}
+          documentId={waRow.id}
+          defaultPhone={waRow.phone ?? ''}
+          defaultMessage={`Hello ${clientDisplay(waRow)}, thank you for your ${waRow.enquiryType === 'FEEDBACK' ? 'feedback' : 'enquiry'} ${waRow.enquiryNo}.`}
+          rowVersion={waRow.rowVersion}
+          onSent={() => void qc.invalidateQueries({ queryKey: ['enquiries'] })}
+        />
+      ) : null}
     </>
   );
 }

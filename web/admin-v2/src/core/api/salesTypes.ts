@@ -457,10 +457,17 @@ export interface ItemMasterDto {
 
 export interface WarehouseDto {
   id: number;
-  code?: string;
-  name: string;
+  warehouseCode?: string;
+  warehouseName: string;
+  location?: string;
   isDefault?: boolean;
   active?: boolean;
+}
+
+export interface BarcodePreviewDto {
+  text?: string;
+  format?: string;
+  base64Png?: string;
 }
 
 export function partyNameOf(party?: OpPartyDto | string | null): string {
@@ -484,8 +491,10 @@ export function partyGstinOf(sale?: Pick<SaleDto, 'gstin' | 'billingGstin' | 'cu
   return sale.gstin || sale.billingGstin || (sale.customer && typeof sale.customer !== 'string' ? sale.customer.gstin ?? '' : '');
 }
 
-export function saleDueAmount(sale?: Pick<SaleDto, 'totalAmount' | 'paidAmount'>): number {
+export function saleDueAmount(sale?: Pick<SaleDto, 'totalAmount' | 'paidAmount' | 'documentStatus'>): number {
   if (!sale) return 0;
+  const st = (sale.documentStatus ?? '').toUpperCase();
+  if (st === 'CANCELLED' || st === 'DELETED' || st === 'REJECTED') return 0;
   return Math.max(0, Number(sale.totalAmount ?? 0) - Number(sale.paidAmount ?? 0));
 }
 

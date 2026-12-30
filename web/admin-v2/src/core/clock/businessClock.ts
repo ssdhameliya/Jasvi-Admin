@@ -25,6 +25,20 @@ export function getBusinessClockConfig(): ClockConfig {
   return currentConfig;
 }
 
+export function todayBusinessIso(offsetDays = 0, now = new Date()): string {
+  const target = new Date(now.getTime() + offsetDays * 86_400_000);
+  const p = dateParts(target, currentConfig.timezone);
+  return `${p.yyyy}-${p.mm}-${p.dd}`;
+}
+
+export function addDaysToIso(isoDate: string, days: number): string {
+  if (!isoDate) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return isoDate;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days));
+  return d.toISOString().slice(0, 10);
+}
+
 function dateParts(date: Date, timezone = currentConfig.timezone) {
   const fmt = new Intl.DateTimeFormat('en-GB', {
     timeZone: timezone,

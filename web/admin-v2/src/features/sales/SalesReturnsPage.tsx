@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
@@ -9,48 +9,97 @@ import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
-import { apiRequest, uploadBinary } from '../../core/api/httpClient';
+import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
 import type { ReturnDetailsDto, ReturnPageDto, ReturnRefundRowDto, ReturnSummaryDto, SaleDto } from '../../core/api/salesTypes';
 import { useAuth } from '../../core/auth/permissions';
-import { formatBusinessDate, formatInr, resolveDatePreset, type QuickDatePreset } from '../../core/clock/businessClock';
+import { formatBusinessDate, formatInr, resolveDatePreset, todayBusinessIso, type QuickDatePreset } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
+import { useLookupValues } from '../../core/lookups/useLookups';
 import { CreateSalesReturnModal, EmailDispatchModal, OfficialDocPreviewModal, WhatsappDispatchModal } from './components/SalesDialogs';
+
+interface MasterLookupItem {
+  lookupValue: string;
+  description?: string;
+  active?: boolean;
+}
+
+const ALLOWED_PROOF_EXT = /\.(pdf|png|jpe?g)$/i;
+const MAX_PROOF_BYTES = 25 * 1024 * 1024;
+
+function csvCell(v: unknown): string {
+  const s = String(v ?? '');
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
 
 export function SalesReturnsPage() {
   const [page, setPage] = useState(1);
-  const [preset, setPreset] = useState<QuickDatePreset>('ALL');
+  const [preset, setPreset] = useState<QuickDatePreset>('THIS_FY');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
 
   const [inspectedNo, setInspectedNo] = useState<string | null>(null);
-  const [reasonTarget, setReasonTarget] = useState<{ no: string; mode: 'EDIT' | 'REJECT' | 'REVISION' | 'WITHDRAW'; value: string; rowVersion?: number } | null>(null);
+  const [reasonTarget, setReasonTarget] = useState<{ no: string; mode: 'EDIT' | 'REJECT'; value: string; rowVersion?: number; loading?: boolean } | null>(null);
+  const [confirmState, setConfirmState] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
   const [refundTarget, setRefundTarget] = useState<ReturnSummaryDto | null>(null);
-  const [refundForm, setRefundForm] = useState({ date: new Date().toISOString().slice(0, 10), amount: '', mode: 'BANK_TRANSFER', reference: '', bankAccount: '', notes: '' });
+  const [refundType, setRefundType] = useState<'FULL' | 'PARTIAL'>('FULL');
+  const [refundForm, setRefundForm] = useState({ date: todayBusinessIso(), amount: '', mode: '', reference: '', bankAccount: '', refundedParty: '', notes: '' });
   const [refundFile, setRefundFile] = useState<File | null>(null);
   const [pickSaleOpen, setPickSaleOpen] = useState(false);
   const [createForSale, setCreateForSale] = useState<{ invoiceNo: string; partyId: number } | null>(null);
   const [previewNo, setPreviewNo] = useState<string | null>(null);
-  const [emailTarget, setEmailTarget] = useState<ReturnSummaryDto | null>(null);
-  const [waTarget, setWaTarget] = useState<ReturnSummaryDto | null>(null);
+  const [emailCtx, setEmailCtx] = useState<{ row: ReturnSummaryDto; entityId: number; recipient: string } | null>(null);
+  const [waCtx, setWaCtx] = useState<{ row: ReturnSummaryDto; docId: number; rowVersion: number; phone: string } | null>(null);
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { hasPermission, isAdmin } = useAuth();
-  const canEdit = isAdmin || hasPermission('SALES.EDIT');
-  const canApprove = isAdmin || hasPermission('SALES.APPROVE');
-  const canDelete = isAdmin || hasPermission('SALES.DELETE');
+  const { session, hasPermission } = useAuth();
+  const canEdit = hasPermission('SALES.EDIT');
+  const canApprove = hasPermission('SALES.APPROVE');
+  const canDelete = hasPermission('SALES.DELETE');
+  const canExport = hasPermission('SALES.EXPORT');
+  const canEmail = hasPermission('SALES.TAB_EMAIL') || hasPermission('COMMUNICATION.CREATE');
+  const canWhatsapp = hasPermission('SALES.WHATSAPP') || canEmail;
+  const canCancelPerm = hasPermission('SALES.TAB_CANCEL') || canEdit;
 
-  const range = resolveDatePreset(preset);
+  const modesQ = useLookupValues('PAYMENT_MODE');
+  const bankLookupsQ = useQuery({
+    queryKey: ['master', 'lookups', 'BANK_ACCOUNT'],
+    enabled: Boolean(refundTarget),
+    queryFn: async ({ signal }) =>
+      (await apiRequest<MasterLookupItem[]>('/api/master/lookups/by-category-code?code=BANK_ACCOUNT', { signal })).data ?? [],
+  });
+
+  const isCashMode = refundForm.mode.trim().toLowerCase().includes('cash');
+
+  useEffect(() => {
+    if (refundTarget && !refundForm.mode && modesQ.data?.length) {
+      setRefundForm((p) => ({ ...p, mode: modesQ.data?.[0] ?? '' }));
+    }
+  }, [refundTarget, refundForm.mode, modesQ.data]);
+
+  useEffect(() => {
+    if (isCashMode && refundForm.bankAccount) {
+      setRefundForm((p) => ({ ...p, bankAccount: '' }));
+    }
+  }, [isCashMode, refundForm.bankAccount]);
+
+  const presetRange = resolveDatePreset(preset);
+  const fromDate = customFrom || presetRange.from;
+  const toDate = customTo || presetRange.to;
+
   const query = useQuery({
-    queryKey: ['returns', 'SALES RETURN', page, q, statusFilter, partyFilter, range.from, range.to],
+    queryKey: ['returns', 'SALES RETURN', page, q, statusFilter, partyFilter, fromDate, toDate],
     queryFn: async ({ signal }) => {
       const p = new URLSearchParams({ type: 'SALES RETURN', page: String(Math.max(0, page - 1)), size: '25' });
       if (q.trim()) p.set('q', q.trim());
       if (statusFilter) p.set('status', statusFilter);
       if (partyFilter) p.set('party', partyFilter);
-      if (range.from) p.set('from', range.from);
-      if (range.to) p.set('to', range.to);
+      if (fromDate) p.set('from', fromDate);
+      if (toDate) p.set('to', toDate);
       return (await apiRequest<ReturnPageDto>(`/api/returns/page?${p.toString()}`, { signal })).data;
     },
   });
@@ -77,54 +126,156 @@ export function SalesReturnsPage() {
     queryFn: async ({ signal }) => (await apiRequest<SaleDto[]>('/api/operations/sales', { signal })).data ?? [],
   });
 
+  const invalidateAll = () => {
+    void qc.invalidateQueries({ queryKey: ['returns'] });
+    void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });
+    void qc.invalidateQueries({ queryKey: ['inventory'] });
+    void qc.invalidateQueries({ queryKey: ['master', 'items'] });
+  };
+
   const actionMut = useMutation({
     mutationFn: async ({ url, method, body }: { url: string; method: 'POST' | 'PUT' | 'DELETE'; body?: unknown }) =>
       apiRequest<{ success?: boolean; message?: string }>(url, { method, body }),
     onSuccess: (res) => {
       pushToast({ tone: res.staged ? 'warning' : 'success', title: res.staged ? 'Staged (HTTP 202)' : 'Return Updated', body: res.staged?.userMessage ?? res.data?.message });
       setReasonTarget(null);
-      void qc.invalidateQueries({ queryKey: ['returns'] });
+      invalidateAll();
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Action Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
+  const removeProofMut = useMutation({
+    mutationFn: async (refundId: number) => apiRequest(`/api/support/return-refunds/${refundId}/attachment-file`, { method: 'DELETE' }),
+    onSuccess: () => {
+      pushToast({ tone: 'success', title: 'Refund Proof Removed' });
+      void qc.invalidateQueries({ queryKey: ['returns', 'refunds'] });
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Remove Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
+  const openEditReason = async (r: ReturnSummaryDto) => {
+    setReasonTarget({ no: r.no, mode: 'EDIT', value: r.reason ?? '', rowVersion: undefined, loading: true });
+    try {
+      const det = await apiRequest<ReturnDetailsDto>(`/api/returns/details?no=${encodeURIComponent(r.no)}`);
+      setReasonTarget({ no: r.no, mode: 'EDIT', value: det.data?.lines?.[0]?.reason ?? r.reason ?? '', rowVersion: det.data?.rowVersion ?? 0, loading: false });
+    } catch (err) {
+      setReasonTarget(null);
+      pushToast({ tone: 'danger', title: 'Could not load return details', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
+  const openEmailFlow = async (r: ReturnSummaryDto) => {
+    const enc = encodeURIComponent(r.no);
+    let entityId = 0;
+    let recipient = r.email ?? '';
+    try {
+      const resolved = await apiRequest<{ id?: number }>(`/api/support/resolve-record?moduleKey=SALES_RETURN&reference=${enc}`);
+      entityId = resolved.data?.id ?? 0;
+    } catch { /* fallback 0 */ }
+    if (!recipient) {
+      try {
+        const em = await apiRequest<{ value?: string }>(`/api/support/returns/party-email?no=${enc}`);
+        recipient = em.data?.value ?? '';
+      } catch { /* leave empty */ }
+    }
+    setEmailCtx({ row: r, entityId, recipient });
+  };
+
+  const openWaFlow = async (r: ReturnSummaryDto) => {
+    const enc = encodeURIComponent(r.no);
+    let docId = 0;
+    let rowVersion = 0;
+    let phone = '';
+    try {
+      const resolved = await apiRequest<{ id?: number }>(`/api/support/resolve-record?moduleKey=SALES_RETURN&reference=${enc}`);
+      docId = resolved.data?.id ?? 0;
+    } catch { /* fallback */ }
+    try {
+      const det = await apiRequest<ReturnDetailsDto>(`/api/returns/details?no=${enc}`);
+      rowVersion = det.data?.rowVersion ?? 0;
+    } catch { /* fallback */ }
+    if (r.invoice) {
+      try {
+        const sale = await apiRequest<SaleDto>(`/api/operations/sales/by-invoice?invoiceNo=${encodeURIComponent(r.invoice)}`);
+        phone = sale.data?.customer?.phone ?? '';
+      } catch { /* fallback */ }
+    }
+    setWaCtx({ row: r, docId, rowVersion, phone });
+  };
+
   const refundMut = useMutation({
     mutationFn: async () => {
-      if (!refundTarget) return;
+      if (!refundTarget) return { warning: undefined as string | undefined, staged: undefined };
+      const remaining = Math.max(0, Number(refundTarget.total ?? 0) - Number(refundTarget.refund ?? 0));
       const amt = Number(refundForm.amount);
+      if (!refundForm.date.trim()) throw new Error('Select a refund date.');
+      if (!refundForm.mode.trim()) throw new Error('Select a payment mode.');
       if (!Number.isFinite(amt) || amt <= 0) throw new Error('Enter a refund amount > 0.');
+      if (amt > remaining + 0.001) throw new Error(`Refund cannot exceed remaining balance (${formatInr(remaining)}).`);
+      if (!isCashMode && !refundForm.bankAccount.trim()) throw new Error('Select a bank account for non-cash refunds.');
+      if (refundFile) {
+        if (!ALLOWED_PROOF_EXT.test(refundFile.name)) throw new Error('Only PDF, PNG, JPG, JPEG files are allowed.');
+        if (refundFile.size > MAX_PROOF_BYTES) throw new Error('Proof file exceeds 25 MB limit.');
+      }
       const res = await apiRequest<{ id?: number }>(`/api/returns/record-refund?no=${encodeURIComponent(refundTarget.no)}`, {
         method: 'POST',
         body: {
           date: refundForm.date,
           amount: amt,
-          mode: refundForm.mode,
+          mode: refundForm.mode.trim(),
           reference: refundForm.reference.trim(),
-          bankAccount: refundForm.bankAccount.trim(),
-          refundedParty: refundTarget.party ?? '',
+          bankAccount: isCashMode ? '' : refundForm.bankAccount.trim(),
+          refundedParty: refundForm.refundedParty.trim() || refundTarget.party || '',
           notes: refundForm.notes.trim(),
-          refundType: 'REFUND',
+          refundType,
+          createdBy: session?.username ?? 'User',
         },
       });
-      if (refundFile && res.data?.id && !res.staged) {
-        await uploadBinary(`/api/support/return-refunds/${res.data.id}/attachment-file`, refundFile, refundFile.name);
+      let warning: string | undefined;
+      if (refundFile && res.data?.id && res.data.id > 0 && !res.staged) {
+        try {
+          await uploadBinary(`/api/support/return-refunds/${res.data.id}/attachment-file`, refundFile, refundFile.name);
+        } catch (err) {
+          warning = `Refund was saved, but proof upload failed: ${err instanceof Error ? err.message : 'Error'}`;
+        }
       }
-      return res;
+      return { warning, staged: res.staged };
     },
-    onSuccess: (res) => {
-      pushToast({ tone: res?.staged ? 'warning' : 'success', title: res?.staged ? 'Refund Staged (HTTP 202)' : 'Refund Recorded' });
+    onSuccess: (out) => {
+      pushToast({
+        tone: out?.staged || out?.warning ? 'warning' : 'success',
+        title: out?.staged ? 'Refund Staged (HTTP 202)' : out?.warning ? 'Refund Saved (Proof Warning)' : 'Refund Recorded',
+        body: out?.warning ?? out?.staged?.userMessage,
+      });
       setRefundTarget(null);
       setRefundFile(null);
-      void qc.invalidateQueries({ queryKey: ['returns'] });
+      invalidateAll();
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Refund Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
+  const exportCsv = () => {
+    const rows = query.data?.rows ?? [];
+    const headers = ['Return #', 'Date', 'Invoice #', 'Customer', 'Reason', 'Status', 'Refund Status', 'Total', 'Refunded'];
+    const lines = [headers.map(csvCell).join(',')];
+    for (const r of rows) {
+      lines.push([r.no, formatBusinessDate(r.date), r.invoice, r.party, r.reason, r.status, r.refundStatus, r.total, r.refund].map(csvCell).join(','));
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sales-returns-${todayBusinessIso()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const m = query.data?.metrics;
   const kpis: KpiCardItem[] = [
     { id: 'tot', label: 'Total Returns', value: formatInr(m?.total ?? 0), icon: 'return', tone: 'warning', sublabel: `${m?.count ?? query.data?.totalRows ?? 0} returns` },
-    { id: 'app', label: 'Approved', value: formatInr(m?.approvedAmount ?? 0), icon: 'approve', tone: 'success' },
+    { id: 'mon', label: 'This Month', value: formatInr(m?.monthAmount ?? 0), icon: 'calendar', tone: 'info' },
     { id: 'pend', label: 'Pending Approval', value: formatInr(m?.pendingAmount ?? 0), icon: 'clock', tone: 'orange' },
+    { id: 'app', label: 'Approved', value: formatInr(m?.approvedAmount ?? 0), icon: 'approve', tone: 'success' },
     { id: 'ref', label: 'Refunded', value: formatInr(m?.refundAmount ?? 0), icon: 'payment', tone: 'primary' },
   ];
 
@@ -132,68 +283,104 @@ export function SalesReturnsPage() {
     const up = (r.status ?? '').toUpperCase();
     const isPending = up.includes('PENDING');
     const isApproved = up === 'APPROVED';
-    const canCancel = !isApproved && !up.includes('CANCEL') && !up.includes('REJECT');
+    const isInactive = up.includes('CANCEL') || up.includes('REJECT') || up.includes('DELETE');
+    const refundAmt = Number(r.refund ?? 0);
+    const totalAmt = Number(r.total ?? 0);
+    const bal = Math.max(0, totalAmt - refundAmt);
+    const canCancel = (isPending || isApproved) && refundAmt <= 0.0001;
+    const canQuickApply = isApproved && refundAmt < totalAmt - 0.009 && canEdit;
     const enc = encodeURIComponent(r.no);
     return [
       { id: 'view', label: 'Inspect Details', icon: 'view', onSelect: () => setInspectedNo(r.no) },
-      ...(canEdit ? [{ id: 'reason', label: 'Edit Reason', icon: 'edit' as const, onSelect: () => setReasonTarget({ no: r.no, mode: 'EDIT', value: r.reason ?? '' }) }] : []),
+      ...(canEdit && !isInactive ? [{ id: 'reason', label: 'Edit Reason', icon: 'edit' as const, onSelect: () => void openEditReason(r) }] : []),
       ...(canApprove && isPending
         ? [
-            { id: 'app', label: 'Approve Return', icon: 'approve' as const, dividerBefore: true, onSelect: () => actionMut.mutate({ url: `/api/returns/approve-by-no?no=${enc}`, method: 'POST' }) },
+            { id: 'app', label: 'Approve Return', icon: 'approve' as const, dividerBefore: true, onSelect: () => setConfirmState({ title: 'Approve Sales Return', message: `Approve ${r.no}? This moves stock back into inventory and posts credit adjustments.`, onConfirm: () => actionMut.mutate({ url: `/api/returns/approve-by-no?no=${enc}`, method: 'POST' }) }) },
             { id: 'rej', label: 'Reject Return', icon: 'reject' as const, onSelect: () => setReasonTarget({ no: r.no, mode: 'REJECT', value: '' }) },
-            { id: 'rev', label: 'Return for Revision', icon: 'return' as const, onSelect: () => setReasonTarget({ no: r.no, mode: 'REVISION', value: '' }) },
           ]
         : []),
-      ...(isPending ? [{ id: 'wd', label: 'Withdraw Return', icon: 'cancel' as const, onSelect: () => setReasonTarget({ no: r.no, mode: 'WITHDRAW', value: '' }) }] : []),
-      ...(isApproved
-        ? [
-            { id: 'ref', label: 'Record Refund', icon: 'payment' as const, dividerBefore: true, onSelect: () => { const bal = Math.max(0, Number(r.total ?? 0) - Number(r.refund ?? 0)); setRefundForm((p) => ({ ...p, amount: bal > 0 ? bal.toFixed(2) : '', reference: '', notes: '' })); setRefundTarget(r); } },
-            { id: 'qa', label: 'Quick Apply (Offset)', icon: 'transfer' as const, onSelect: () => actionMut.mutate({ url: `/api/returns/${enc}/quick-apply`, method: 'POST' }) },
-          ]
+      ...(isApproved && canEdit && bal > 0.009
+        ? [{
+            id: 'ref',
+            label: 'Record Refund',
+            icon: 'payment' as const,
+            dividerBefore: true,
+            onSelect: () => {
+              setRefundType('FULL');
+              setRefundFile(null);
+              setRefundForm({ date: todayBusinessIso(), amount: bal.toFixed(2), mode: modesQ.data?.[0] ?? '', reference: '', bankAccount: '', refundedParty: r.party ?? '', notes: '' });
+              setRefundTarget(r);
+            },
+          }]
+        : []),
+      ...(canQuickApply
+        ? [{
+            id: 'qa',
+            label: 'Quick Apply (Offset)',
+            icon: 'transfer' as const,
+            onSelect: () => setConfirmState({ title: 'Quick Apply Credit Note / Return', message: `Apply ${r.no} (${formatInr(bal)}) to outstanding unpaid invoices in FIFO order?`, onConfirm: () => actionMut.mutate({ url: `/api/returns/quick-apply-by-no?no=${enc}`, method: 'POST' }) }),
+          }]
         : []),
       { id: 'pdf', label: 'View / Print PDF', icon: 'pdf', dividerBefore: true, onSelect: () => setPreviewNo(r.no) },
       { id: 'xlsx', label: 'Download Excel', icon: 'excel', onSelect: () => void downloadOfficialDocument('SALES_RETURN', r.no, 'XLSX').catch((e) => pushToast({ tone: 'danger', title: 'Excel Failed', body: String(e) })) },
-      { id: 'em', label: 'Send Email', icon: 'email', onSelect: () => setEmailTarget(r) },
-      { id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp', onSelect: () => setWaTarget(r) },
-      ...(canCancel ? [{ id: 'can', label: 'Cancel Return', icon: 'cancel' as const, dividerBefore: true, onSelect: () => actionMut.mutate({ url: `/api/returns/cancel-by-no?no=${enc}&sales=true`, method: 'POST' }) }] : []),
-      ...(canDelete && canCancel ? [{ id: 'del', label: 'Delete Return', icon: 'delete' as const, onSelect: () => actionMut.mutate({ url: `/api/returns/delete-by-no?no=${enc}&sales=true`, method: 'DELETE' }) }] : []),
+      ...(canEmail ? [{ id: 'em', label: 'Send Email', icon: 'email' as const, onSelect: () => void openEmailFlow(r) }] : []),
+      ...(canWhatsapp ? [{ id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp' as const, onSelect: () => void openWaFlow(r) }] : []),
+      ...(canCancel && canCancelPerm
+        ? [{ id: 'can', label: 'Cancel Return', icon: 'cancel' as const, dividerBefore: true, onSelect: () => setConfirmState({ title: 'Cancel Sales Return', message: `Cancel ${r.no}? Stock and ledger postings will be reversed.`, onConfirm: () => actionMut.mutate({ url: `/api/returns/cancel-by-no?no=${enc}&sales=true`, method: 'POST' }) }) }]
+        : []),
+      ...(canDelete && canCancel
+        ? [{ id: 'del', label: 'Delete Return', icon: 'delete' as const, onSelect: () => setConfirmState({ title: 'Delete Sales Return', message: `Delete ${r.no}? It will be removed from the register (audit retained) and stock reversed.`, onConfirm: () => actionMut.mutate({ url: `/api/returns/delete-by-no?no=${enc}&sales=true`, method: 'DELETE' }) }) }]
+        : []),
     ];
   };
 
   const rows = (query.data?.rows ?? []).map((r) => ({ ...r, id: r.no }));
+  const eligibleSales = (salesPickQ.data ?? []).filter((s) => {
+    const st = (s.documentStatus ?? '').toUpperCase();
+    return st !== 'DELETED' && st !== 'CANCELLED' && st !== 'REJECTED' && st !== 'PENDING APPROVAL' && st !== 'DRAFT';
+  });
+
+  const bankOptions = (bankLookupsQ.data ?? [])
+    .filter((b) => b.active !== false && b.lookupValue?.trim())
+    .map((b) => (b.description?.trim() ? `${b.lookupValue.trim()} - ${b.description.trim()}` : b.lookupValue.trim()));
+
+  const remainingRefund = refundTarget ? Math.max(0, Number(refundTarget.total ?? 0) - Number(refundTarget.refund ?? 0)) : 0;
+  const afterRefundBalance = Math.max(0, remainingRefund - (Number(refundForm.amount) || 0));
 
   const columns = useMemo<ColumnDef<ReturnSummaryDto & { id: string }>[]>(
     () => [
-      { accessorKey: 'no', header: 'Return #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.no}</span>, meta: { widthPercent: 16 } },
-      { accessorKey: 'date', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.date), meta: { widthPercent: 10 } },
-      { accessorKey: 'invoice', header: 'Invoice #', cell: ({ row }) => <span className="erp-mono erp-fg-indigo">{row.original.invoice || '—'}</span>, meta: { widthPercent: 14 } },
-      { accessorKey: 'party', header: 'Customer', meta: { widthPercent: 18 } },
-      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'PENDING'} />, meta: { widthPercent: 12, align: 'center' } },
-      { accessorKey: 'refundStatus', header: 'Refund', cell: ({ row }) => <StatusBadge status={row.original.refundStatus ?? 'UNREFUNDED'} tone="info" />, meta: { widthPercent: 10, align: 'center' } },
-      { accessorKey: 'total', header: 'Total', cell: ({ row }) => <span className="erp-mono erp-fg-warning font-bold">{formatInr(row.original.total ?? 0)}</span>, meta: { widthPercent: 11, align: 'right' } },
-      { id: 'actions', header: 'Actions', cell: ({ row }) => <ActionMenu items={buildActions(row.original)} />, meta: { widthPercent: 9, align: 'center' } },
+      { accessorKey: 'no', header: 'Return #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.no}</span>, meta: { widthPercent: 14 } },
+      { accessorKey: 'date', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.date), meta: { widthPercent: 9 } },
+      { accessorKey: 'invoice', header: 'Invoice #', cell: ({ row }) => <span className="erp-mono erp-fg-indigo">{row.original.invoice || '—'}</span>, meta: { widthPercent: 13 } },
+      { accessorKey: 'party', header: 'Customer', meta: { widthPercent: 15 } },
+      { accessorKey: 'reason', header: 'Reason', meta: { widthPercent: 13 } },
+      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'PENDING'} />, meta: { widthPercent: 11, align: 'center' } },
+      { accessorKey: 'refundStatus', header: 'Refund', cell: ({ row }) => <StatusBadge status={row.original.refundStatus ?? 'UNREFUNDED'} tone="info" />, meta: { widthPercent: 9, align: 'center' } },
+      { accessorKey: 'total', header: 'Total', cell: ({ row }) => <span className="erp-mono erp-fg-warning font-bold">{formatInr(row.original.total ?? 0)}</span>, meta: { widthPercent: 9, align: 'right' } },
+      { id: 'actions', header: 'Actions', cell: ({ row }) => <ActionMenu items={buildActions(row.original)} />, meta: { widthPercent: 7, align: 'center' } },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [canEdit, canApprove, canDelete]
+    [canEdit, canApprove, canDelete, canEmail, canWhatsapp, canCancelPerm, modesQ.data]
   );
 
   return (
     <>
       <RegisterPageTemplate
         title="Sales Return Register"
-        subtitle="Exact ReturnDtos.Summary & slash-safe *-by-no endpoints (type=SALES RETURN)"
+        subtitle="1:1 Jasvi-Desktop Sales Returns — slash-safe *-by-no API, Maker/Checker, Refunds & Offsets"
         icon="return"
         actions={
           <div className="flex gap-2">
-            <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setPickSaleOpen(true)}>Add Sales Return</ErpButton>
+            {canEdit ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setPickSaleOpen(true)}>Add Sales Return</ErpButton> : null}
+            {canExport ? <ErpButton roleVariant="export" size="sm" icon="export" onClick={exportCsv}>Export CSV</ErpButton> : null}
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }
         kpis={<KpiCardRow items={kpis} />}
         filters={
           <div className="space-y-2">
-            <QuickDatePresetsBar value={preset} onChange={(p) => { setPreset(p); setPage(1); }} />
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <QuickDatePresetsBar value={preset} onChange={(p) => { setPreset(p); setCustomFrom(''); setCustomTo(''); setPage(1); }} />
+            <div className="grid grid-cols-1 sm:grid-cols-6 gap-2 items-end">
               <ErpInput placeholder="Search return #, invoice, customer..." value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
               <ErpSelect value={partyFilter} onChange={(e) => { setPartyFilter(e.target.value); setPage(1); }}>
                 <option value="">All Customers</option>
@@ -206,6 +393,9 @@ export function SalesReturnsPage() {
                 <option value="REJECTED">REJECTED</option>
                 <option value="CANCELLED">CANCELLED</option>
               </ErpSelect>
+              <ErpDatePicker value={customFrom} onChange={(v) => { setCustomFrom(v); setPage(1); }} />
+              <ErpDatePicker value={customTo} onChange={(v) => { setCustomTo(v); setPage(1); }} />
+              <ErpButton roleVariant="ghost" size="sm" icon="cancel" onClick={() => { setQ(''); setPartyFilter(''); setStatusFilter(''); setCustomFrom(''); setCustomTo(''); setPreset('THIS_FY'); setPage(1); }}>Reset</ErpButton>
             </div>
           </div>
         }
@@ -223,14 +413,15 @@ export function SalesReturnsPage() {
         }
       />
 
-      <ModalFrame open={pickSaleOpen} title="Select Original Sale Invoice" icon="sales" onClose={() => setPickSaleOpen(false)}>
+      <ModalFrame open={pickSaleOpen} title="Select Eligible Original Sale Invoice" icon="sales" onClose={() => setPickSaleOpen(false)}>
         <div className="space-y-1.5 max-h-80 overflow-y-auto text-xs">
-          {(salesPickQ.data ?? []).map((s) => (
+          {eligibleSales.map((s) => (
             <div key={s.id} className="erp-card p-2.5 flex items-center justify-between gap-2">
               <div><strong className="erp-mono erp-fg-primary">{s.invoiceNo}</strong> • {s.customer?.name ?? '—'} • {formatInr(s.totalAmount ?? 0)}</div>
               <ErpButton size="sm" roleVariant="primary" onClick={() => { setPickSaleOpen(false); setCreateForSale({ invoiceNo: s.invoiceNo, partyId: Number(s.customer?.id ?? 0) }); }}>Select</ErpButton>
             </div>
           ))}
+          {eligibleSales.length === 0 ? <p className="text-xs erp-fg-neutral m-0">No eligible active invoices found.</p> : null}
         </div>
       </ModalFrame>
 
@@ -239,6 +430,11 @@ export function SalesReturnsPage() {
       <ModalFrame open={Boolean(inspectedNo)} size="lg" title={`Sales Return Details — ${inspectedNo ?? ''}`} icon="return" onClose={() => setInspectedNo(null)}>
         {detailQ.isLoading ? <p className="text-xs erp-fg-neutral m-0">Loading return details...</p> : detailQ.data ? (
           <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap gap-1.5">
+              <StatusBadge status={detailQ.data.status ?? 'PENDING'} />
+              <StatusBadge status={detailQ.data.refundStatus ?? 'UNREFUNDED'} tone="info" />
+              <StatusBadge status={`Pending Balance: ${formatInr(Math.max(0, Number(detailQ.data.total ?? 0) - Number(detailQ.data.refund ?? 0)))}`} tone="warning" />
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="erp-card p-2.5"><div className="erp-fg-neutral">Invoice</div><strong className="erp-mono">{detailQ.data.invoice}</strong></div>
               <div className="erp-card p-2.5"><div className="erp-fg-neutral">Customer</div><strong>{detailQ.data.party}</strong></div>
@@ -248,73 +444,165 @@ export function SalesReturnsPage() {
             <div className="space-y-1">
               <strong>Returned Lines ({detailQ.data.lines?.length ?? 0})</strong>
               {(detailQ.data.lines ?? []).map((l, i) => (
-                <div key={i} className="erp-card p-2 flex justify-between"><span><strong>{l.name ?? l.code}</strong> • {l.quantity} {l.unit ?? ''} • {l.reason || '—'}</span><span className="erp-mono font-bold">{formatInr(l.amount ?? 0)}</span></div>
+                <div key={i} className="erp-card p-2 flex flex-wrap justify-between gap-2">
+                  <span><strong>{l.name ?? l.code}</strong> • {l.quantity} {l.unit ?? ''} • Reason: {l.reason || '—'}</span>
+                  <span className="erp-mono font-bold">{formatInr(l.amount ?? 0)}</span>
+                </div>
               ))}
             </div>
             <div className="space-y-1">
               <strong>Refund History ({refundsQ.data?.length ?? 0})</strong>
               {(refundsQ.data ?? []).map((rf) => (
-                <div key={rf.id} className="erp-card p-2 flex justify-between"><span>{formatBusinessDate(rf.date)} • {rf.mode} • Ref {rf.reference || '—'}</span><strong className="erp-mono erp-fg-success">{formatInr(rf.amount ?? 0)}</strong></div>
+                <div key={rf.id} className="erp-card p-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div>{formatBusinessDate(rf.date)} • {rf.mode} • Ref {rf.reference || '—'} • Bank {rf.bankAccount || '—'}</div>
+                    <div className="flex gap-1.5">
+                      <StatusBadge status={rf.status ?? 'RECORDED'} tone="success" />
+                      {rf.emailStatus ? <StatusBadge status={`Email: ${rf.emailStatus}`} tone="info" /> : null}
+                      {rf.notes ? <span className="erp-fg-neutral">{rf.notes}</span> : null}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <strong className="erp-mono erp-fg-success">{formatInr(rf.amount ?? 0)}</strong>
+                    {rf.attachment ? (
+                      <>
+                        <ErpButton
+                          size="sm"
+                          roleVariant="secondary"
+                          icon="attachment"
+                          onClick={async () => {
+                            try {
+                              const blob = await fetchAuthenticatedBlob(`/api/support/return-refunds/${rf.id}/attachment-file`, rf.attachment || 'proof');
+                              window.open(blob.blobUrl, '_blank', 'noopener');
+                            } catch (err) {
+                              pushToast({ tone: 'danger', title: 'Preview Failed', body: err instanceof Error ? err.message : 'Error' });
+                            }
+                          }}
+                        >
+                          Proof
+                        </ErpButton>
+                        {canEdit ? <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => setConfirmState({ title: 'Remove Refund Proof', message: 'Remove proof attachment from this refund?', onConfirm: () => removeProofMut.mutate(rf.id) })}>Remove</ErpButton> : null}
+                      </>
+                    ) : null}
+                  </div>
+                </div>
               ))}
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t">
+              <ErpButton size="sm" roleVariant="export" icon="pdf" onClick={() => setPreviewNo(detailQ.data?.no ?? null)}>PDF</ErpButton>
+              <ErpButton size="sm" roleVariant="ghost" onClick={() => setInspectedNo(null)}>Close</ErpButton>
             </div>
           </div>
         ) : null}
       </ModalFrame>
 
-      <ModalFrame open={Boolean(reasonTarget)} title={`${reasonTarget?.mode ?? ''} — ${reasonTarget?.no ?? ''}`} icon="edit" onClose={() => setReasonTarget(null)}>
+      <ModalFrame open={Boolean(reasonTarget)} title={`${reasonTarget?.mode === 'EDIT' ? 'Edit Reason' : 'Reject Return'} — ${reasonTarget?.no ?? ''}`} icon="edit" onClose={() => setReasonTarget(null)}>
         <form
           className="space-y-3"
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
             if (!reasonTarget) return;
+            const trimmed = reasonTarget.value.trim();
+            if (!trimmed) {
+              pushToast({ tone: 'warning', title: 'Reason Required', body: 'Please enter a non-blank reason.' });
+              return;
+            }
             const enc = encodeURIComponent(reasonTarget.no);
-            const val = encodeURIComponent(reasonTarget.value.trim());
+            const val = encodeURIComponent(trimmed);
             if (reasonTarget.mode === 'EDIT') {
-              actionMut.mutate({ url: `/api/returns/update-by-no?no=${enc}`, method: 'PUT', body: { field: 'reason', value: reasonTarget.value.trim(), expectedRowVersion: reasonTarget.rowVersion ?? 0 } });
-            } else if (reasonTarget.mode === 'REJECT') {
-              actionMut.mutate({ url: `/api/returns/reject-by-no?no=${enc}&reason=${val}`, method: 'POST' });
-            } else if (reasonTarget.mode === 'REVISION') {
-              actionMut.mutate({ url: `/api/returns/return-revision-by-no?no=${enc}&reason=${val}`, method: 'POST' });
+              actionMut.mutate({ url: `/api/returns/update-by-no?no=${enc}`, method: 'PUT', body: { field: 'reason', value: trimmed, expectedRowVersion: reasonTarget.rowVersion ?? 0 } });
             } else {
-              actionMut.mutate({ url: `/api/returns/withdraw-by-no?no=${enc}&reason=${val}`, method: 'POST' });
+              actionMut.mutate({ url: `/api/returns/reject-by-no?no=${enc}&reason=${val}`, method: 'POST' });
             }
           }}
         >
           <FormField label="Reason / Remark" icon="edit" required htmlFor="rt-rsn">
-            <ErpTextarea id="rt-rsn" rows={3} value={reasonTarget?.value ?? ''} onChange={(e) => setReasonTarget((p) => (p ? { ...p, value: e.target.value } : p))} />
+            <ErpTextarea id="rt-rsn" rows={3} disabled={reasonTarget?.loading} value={reasonTarget?.value ?? ''} onChange={(e) => setReasonTarget((p) => (p ? { ...p, value: e.target.value } : p))} />
           </FormField>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setReasonTarget(null)}>Cancel</ErpButton>
-            <ErpButton type="submit" roleVariant="save" disabled={actionMut.isPending}>Submit</ErpButton>
+            <ErpButton type="submit" roleVariant="save" disabled={actionMut.isPending || reasonTarget?.loading}>Submit</ErpButton>
           </div>
         </form>
       </ModalFrame>
 
-      <ModalFrame open={Boolean(refundTarget)} title={`Record Customer Refund — ${refundTarget?.no ?? ''}`} icon="payment" onClose={() => setRefundTarget(null)}>
+      <ModalFrame open={Boolean(refundTarget)} title={`Record Customer Refund — ${refundTarget?.no ?? ''}`} subtitle={`Remaining: ${formatInr(remainingRefund)} • After: ${formatInr(afterRefundBalance)}`} icon="payment" onClose={() => { setRefundTarget(null); setRefundFile(null); }}>
         <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); refundMut.mutate(); }}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex gap-2">
+              <ErpButton size="sm" roleVariant={refundType === 'FULL' ? 'primary' : 'ghost'} onClick={() => { setRefundType('FULL'); setRefundForm((p) => ({ ...p, amount: remainingRefund.toFixed(2) })); }}>Full Refund</ErpButton>
+              <ErpButton size="sm" roleVariant={refundType === 'PARTIAL' ? 'primary' : 'ghost'} onClick={() => setRefundType('PARTIAL')}>Partial Refund</ErpButton>
+            </div>
+            <span className="text-xs erp-mono erp-fg-warning font-bold">Balance After: {formatInr(afterRefundBalance)}</span>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <FormField label="Date" icon="calendar" required htmlFor="rf-dt"><ErpDatePicker id="rf-dt" value={refundForm.date} onChange={(v) => setRefundForm((p) => ({ ...p, date: v }))} /></FormField>
-            <FormField label="Amount (₹)" icon="amount" required htmlFor="rf-amt"><ErpInput id="rf-amt" type="number" step="0.01" value={refundForm.amount} onChange={(e) => setRefundForm((p) => ({ ...p, amount: e.target.value }))} /></FormField>
-            <FormField label="Mode" icon="bank" htmlFor="rf-md">
+            <FormField label="Amount (₹)" icon="amount" required htmlFor="rf-amt">
+              <ErpInput
+                id="rf-amt"
+                type="number"
+                step="0.01"
+                min="0.01"
+                max={remainingRefund.toFixed(2)}
+                value={refundForm.amount}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setRefundForm((p) => ({ ...p, amount: v }));
+                  setRefundType(Number(v) >= remainingRefund - 0.009 ? 'FULL' : 'PARTIAL');
+                }}
+              />
+            </FormField>
+            <FormField label="Mode" icon="bank" required htmlFor="rf-md">
               <ErpSelect id="rf-md" value={refundForm.mode} onChange={(e) => setRefundForm((p) => ({ ...p, mode: e.target.value }))}>
-                <option value="BANK_TRANSFER">Bank Transfer</option><option value="UPI">UPI</option><option value="CASH">Cash</option><option value="CHEQUE">Cheque</option>
+                <option value="">{modesQ.isLoading ? 'Loading modes...' : 'Select Mode...'}</option>
+                {(modesQ.data ?? []).map((md) => <option key={md} value={md}>{md}</option>)}
               </ErpSelect>
             </FormField>
-            <FormField label="Reference" icon="tag" htmlFor="rf-ref"><ErpInput id="rf-ref" value={refundForm.reference} onChange={(e) => setRefundForm((p) => ({ ...p, reference: e.target.value }))} /></FormField>
+            <FormField label="Bank Account" icon="bank" required={!isCashMode} htmlFor="rf-bk">
+              <ErpSelect id="rf-bk" value={refundForm.bankAccount} disabled={isCashMode} onChange={(e) => setRefundForm((p) => ({ ...p, bankAccount: e.target.value }))}>
+                <option value="">{isCashMode ? 'N/A (Cash Mode)' : 'Select Bank Account...'}</option>
+                {bankOptions.map((b) => <option key={b} value={b}>{b}</option>)}
+              </ErpSelect>
+            </FormField>
           </div>
-          <FormField label="Bank Account" icon="bank" htmlFor="rf-bk"><ErpInput id="rf-bk" value={refundForm.bankAccount} onChange={(e) => setRefundForm((p) => ({ ...p, bankAccount: e.target.value }))} /></FormField>
+          <FormField label="Refunded To" icon="customer" required htmlFor="rf-to"><ErpInput id="rf-to" value={refundForm.refundedParty} onChange={(e) => setRefundForm((p) => ({ ...p, refundedParty: e.target.value }))} /></FormField>
+          <FormField label="Reference" icon="tag" htmlFor="rf-ref"><ErpInput id="rf-ref" value={refundForm.reference} onChange={(e) => setRefundForm((p) => ({ ...p, reference: e.target.value }))} /></FormField>
           <FormField label="Notes" htmlFor="rf-nt"><ErpTextarea id="rf-nt" rows={2} value={refundForm.notes} onChange={(e) => setRefundForm((p) => ({ ...p, notes: e.target.value }))} /></FormField>
-          <FormField label="Refund Proof (optional)" icon="attachment" htmlFor="rf-fl"><ErpInput id="rf-fl" type="file" onChange={(e) => setRefundFile(e.target.files?.[0] ?? null)} /></FormField>
+          <FormField label="Refund Proof (PDF / PNG / JPG, ≤ 25 MB)" icon="attachment" htmlFor="rf-fl">
+            <ErpInput
+              id="rf-fl"
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg"
+              onChange={(e) => {
+                const f = e.target.files?.[0] ?? null;
+                if (f && (!ALLOWED_PROOF_EXT.test(f.name) || f.size > MAX_PROOF_BYTES)) {
+                  pushToast({ tone: 'danger', title: 'Invalid Proof File', body: 'Allowed: PDF, PNG, JPG, JPEG up to 25 MB.' });
+                  return;
+                }
+                setRefundFile(f);
+              }}
+            />
+          </FormField>
           <div className="flex justify-end gap-2">
-            <ErpButton roleVariant="ghost" onClick={() => setRefundTarget(null)}>Cancel</ErpButton>
+            <ErpButton roleVariant="ghost" onClick={() => { setRefundTarget(null); setRefundFile(null); }}>Cancel</ErpButton>
             <ErpButton type="submit" roleVariant="save" disabled={refundMut.isPending}>Record Refund</ErpButton>
           </div>
         </form>
       </ModalFrame>
 
+      <ModalFrame open={Boolean(confirmState)} title={confirmState?.title ?? 'Confirm'} icon="warning" onClose={() => setConfirmState(null)}>
+        <div className="space-y-3 text-xs">
+          <p className="m-0">{confirmState?.message}</p>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={() => setConfirmState(null)}>Cancel</ErpButton>
+            <ErpButton roleVariant="approve" onClick={() => { const fn = confirmState?.onConfirm; setConfirmState(null); fn?.(); }}>Confirm</ErpButton>
+          </div>
+        </div>
+      </ModalFrame>
+
       {previewNo ? <OfficialDocPreviewModal open onClose={() => setPreviewNo(null)} type="SALES_RETURN" docNumber={previewNo} /> : null}
-      {emailTarget ? <EmailDispatchModal open onClose={() => setEmailTarget(null)} entityType="SALES_RETURN" entityId={0} referenceNo={emailTarget.no} defaultRecipient={emailTarget.email ?? ''} defaultSubject={`Sales Return ${emailTarget.no}`} defaultBody={`Dear ${emailTarget.party ?? 'Customer'},\n\nPlease find attached Sales Return ${emailTarget.no} for ${formatInr(emailTarget.total ?? 0)}.`} renderType="SALES_RETURN" /> : null}
-      {waTarget ? <WhatsappDispatchModal open onClose={() => setWaTarget(null)} documentType="SALES_RETURN" documentNumber={waTarget.no} documentId={0} defaultMessage={`Sales Return ${waTarget.no} for ${formatInr(waTarget.total ?? 0)}.`} /> : null}
+      {emailCtx ? <EmailDispatchModal open onClose={() => setEmailCtx(null)} entityType="SALES_RETURN" entityId={emailCtx.entityId} referenceNo={emailCtx.row.no} defaultRecipient={emailCtx.recipient} defaultSubject={`Sales Return ${emailCtx.row.no}`} defaultBody={`Dear ${emailCtx.row.party ?? 'Customer'},\n\nPlease find attached Sales Return ${emailCtx.row.no} for ${formatInr(emailCtx.row.total ?? 0)}.`} renderType="SALES_RETURN" /> : null}
+      {waCtx ? <WhatsappDispatchModal open onClose={() => setWaCtx(null)} documentType="SALES_RETURN" documentNumber={waCtx.row.no} documentId={waCtx.docId} defaultPhone={waCtx.phone} rowVersion={waCtx.rowVersion} defaultMessage={`Sales Return ${waCtx.row.no} for ${formatInr(waCtx.row.total ?? 0)}.`} /> : null}
     </>
   );
 }

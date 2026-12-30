@@ -5,9 +5,20 @@ import { useToast } from '../../../components/erp/ToastProvider';
 import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../../core/api/httpClient';
 import { buildDocumentRenderUrl, downloadOfficialDocument } from '../../../core/documents/officialDocs';
-import { formatInr } from '../../../core/clock/businessClock';
+import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
+import { useAuth } from '../../../core/auth/permissions';
 import { useLookupValues } from '../../../core/lookups/useLookups';
-import type { PaymentRowDto, ReturnableLineDto } from '../../../core/api/salesTypes';
+import { useSettings } from '../../../core/settings/settingsStore';
+import type { BarcodePreviewDto, PaymentRowDto, ReturnableLineDto } from '../../../core/api/salesTypes';
+
+const ALLOWED_PROOF_EXT = /\.(pdf|png|jpe?g|webp)$/i;
+const MAX_PROOF_BYTES = 5 * 1024 * 1024;
+
+interface MasterLookupItem {
+  lookupValue: string;
+  description?: string;
+  active?: boolean;
+}
 
 export interface EmailDispatchProps {
   open: boolean;
@@ -36,6 +47,7 @@ export function EmailDispatchModal({
 }: EmailDispatchProps) {
   const [recipient, setRecipient] = useState(defaultRecipient);
   const [cc, setCc] = useState('');
+  const [bcc, setBcc] = useState('');
   const [subject, setSubject] = useState(defaultSubject);
   const [body, setBody] = useState(defaultBody);
   const [attachPdf, setAttachPdf] = useState(Boolean(renderType));
@@ -44,6 +56,8 @@ export function EmailDispatchModal({
   useEffect(() => {
     if (open) {
       setRecipient(defaultRecipient);
+      setCc('');
+      setBcc('');
       setSubject(defaultSubject);
       setBody(defaultBody);
       setAttachPdf(Boolean(renderType));
@@ -70,6 +84,7 @@ export function EmailDispatchModal({
         body: {
           recipient: recipient.trim(),
           recipientCc: cc.trim() || undefined,
+          recipientBcc: bcc.trim() || undefined,
           subject: subject.trim(),
           body,
           attachmentName,
@@ -85,6 +100,9 @@ export function EmailDispatchModal({
         pushToast({ tone: 'danger', title: 'Email Rejected', body: res.data.message });
         return;
       }
+      if (entityType === 'SALE' && entityId > 0) {
+        void apiRequest(`/api/operations/sales/email-sent/${entityId}`, { method: 'POST' }).catch(() => undefined);
+      }
       pushToast({ tone: 'success', title: 'Email Sent', body: res.data?.message ?? `Dispatched to ${recipient}` });
       onSent?.();
       onClose();
@@ -95,12 +113,15 @@ export function EmailDispatchModal({
   return (
     <ModalFrame open={open} size="lg" title={`Send Email — ${referenceNo}`} icon="email" onClose={onClose}>
       <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); sendMut.mutate(); }}>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <FormField label="Recipient Email" icon="email" required htmlFor="em-to">
             <ErpInput id="em-to" type="email" value={recipient} onChange={(e) => setRecipient(e.target.value)} />
           </FormField>
           <FormField label="CC (optional)" icon="email" htmlFor="em-cc">
             <ErpInput id="em-cc" value={cc} onChange={(e) => setCc(e.target.value)} />
+          </FormField>
+          <FormField label="BCC (optional)" icon="email" htmlFor="em-bcc">
+            <ErpInput id="em-bcc" value={bcc} onChange={(e) => setBcc(e.target.value)} />
           </FormField>
         </div>
         <FormField label="Subject" icon="edit" required htmlFor="em-sub">
@@ -164,6 +185,7 @@ export function WhatsappDispatchModal({
   const [message, setMessage] = useState(defaultMessage);
   const [channelId, setChannelId] = useState('');
   const { pushToast } = useToast();
+  const { isAdmin } = useAuth();
 
   useEffect(() => {
     if (open) {
@@ -174,7 +196,8 @@ export function WhatsappDispatchModal({
 
   const channelsQ = useQuery({
     queryKey: ['authority', 'whatsapp', 'channels'],
-    enabled: open,
+    enabled: open && isAdmin,
+    retry: false,
     queryFn: async ({ signal }) => (await apiRequest<WaChannelDto[]>('/api/authority/whatsapp/channels', { signal })).data ?? [],
   });
 
@@ -332,18 +355,22 @@ export function DispatchBarcodeModal({
   partyName?: string;
 }) {
   const { pushToast } = useToast();
+  const { state: settings } = useSettings();
   const [copies, setCopies] = useState('1');
 
   const previewQ = useQuery({
     queryKey: ['barcode', 'preview', docNumber],
     enabled: open && Boolean(docNumber),
     queryFn: async ({ signal }) =>
-      (await apiRequest<Record<string, unknown>>(`/api/barcode/preview?text=${encodeURIComponent(docNumber)}`, { signal })).data,
+      (await apiRequest<BarcodePreviewDto>(`/api/barcode/preview?text=${encodeURIComponent(docNumber)}`, { signal })).data,
   });
 
   const logPrintMut = useMutation({
-    mutationFn: async () =>
-      apiRequest(`/api/barcode/log-print?count=${Math.max(1, Number(copies) || 1)}`, { method: 'POST' }),
+    mutationFn: async () => {
+      const res = await apiRequest<boolean>(`/api/barcode/log-print?count=${Math.max(1, Number(copies) || 1)}`, { method: 'POST' });
+      if (res.data === false) throw new Error('Barcode print logging failed on server.');
+      return res;
+    },
     onSuccess: () => {
       pushToast({ tone: 'success', title: 'Print Logged', body: `${copies} dispatch label(s) for ${docNumber}` });
       window.print();
@@ -351,11 +378,7 @@ export function DispatchBarcodeModal({
     onError: (err) => pushToast({ tone: 'danger', title: 'Print Log Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const imgB64 = typeof previewQ.data?.imageBase64 === 'string'
-    ? previewQ.data.imageBase64
-    : typeof previewQ.data?.pngBase64 === 'string'
-      ? previewQ.data.pngBase64
-      : null;
+  const imgB64 = previewQ.data?.base64Png ?? null;
 
   return (
     <ModalFrame open={open} title={`Dispatch Barcode — ${docNumber}`} subtitle={partyName} icon="barcode" onClose={onClose}>
@@ -363,12 +386,12 @@ export function DispatchBarcodeModal({
         {previewQ.isLoading ? <p className="text-xs erp-fg-neutral m-0">Generating barcode...</p> : null}
         {previewQ.isError ? <div className="erp-card p-3 erp-tone-danger text-xs">Failed to generate barcode preview.</div> : null}
         <div className="erp-card p-4 text-center space-y-2">
-          <div className="font-extrabold text-sm">{partyName ?? 'Jasvi Industries'}</div>
+          <div className="font-extrabold text-sm">{partyName || settings.companyName}</div>
           <div className="erp-mono font-bold erp-fg-primary text-base">{docNumber}</div>
           {imgB64 ? (
             <img alt={docNumber} src={`data:image/png;base64,${imgB64}`} className="mx-auto max-h-32" />
           ) : (
-            <div className="text-xs erp-fg-neutral">Payload: {String(previewQ.data?.text ?? docNumber)}</div>
+            <div className="text-xs erp-fg-neutral">Payload: {previewQ.data?.text ?? docNumber}</div>
           )}
         </div>
         <div className="flex items-end justify-between gap-3">
@@ -410,7 +433,7 @@ export function LiveStatusLinkModal({
   });
 
   const liveUrl = tokenQ.data?.value
-    ? `${window.location.origin}/api/public/payment-status?token=${encodeURIComponent(tokenQ.data.value)}`
+    ? `${window.location.origin}/payment-status?inv=${encodeURIComponent(invoiceNo)}&token=${encodeURIComponent(tokenQ.data.value)}`
     : '';
 
   return (
@@ -423,6 +446,7 @@ export function LiveStatusLinkModal({
             <div className="erp-card p-3 erp-mono break-all">{liveUrl}</div>
             <div className="flex justify-end gap-2">
               <ErpButton roleVariant="ghost" onClick={onClose}>Close</ErpButton>
+              <ErpButton roleVariant="secondary" icon="view" onClick={() => window.open(liveUrl, '_blank', 'noopener')}>Open Live Status</ErpButton>
               <ErpButton
                 roleVariant="primary"
                 icon="duplicate"
@@ -462,36 +486,79 @@ export function PaymentRecordModal({
 }) {
   const { pushToast } = useToast();
   const qc = useQueryClient();
+  const { session, hasPermission, isAdmin } = useAuth();
+  const canRecordPayment = isAdmin || hasPermission(documentType === 'SALE' ? 'SALES.EDIT' : 'PURCHASE.EDIT');
   const modesQ = useLookupValues('PAYMENT_MODE');
-  const banksQ = useQuery({
-    queryKey: ['bank-statements', 'accounts', 'for-payment'],
+  const bankLookupsQ = useQuery({
+    queryKey: ['master', 'lookups', 'BANK_ACCOUNT'],
     enabled: open,
     queryFn: async ({ signal }) =>
-      (await apiRequest<{ rows?: { id: number; accountName?: string; bankName?: string }[] }>('/api/bank-statements/accounts/page?page=0&size=50', { signal })).data?.rows ?? [],
+      (await apiRequest<MasterLookupItem[]>('/api/master/lookups/by-category-code?code=BANK_ACCOUNT', { signal })).data ?? [],
   });
 
-  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [payDate, setPayDate] = useState(() => todayBusinessIso());
   const [amount, setAmount] = useState('');
-  const [mode, setMode] = useState('BANK_TRANSFER');
+  const [paymentType, setPaymentType] = useState<'FULL' | 'PARTIAL'>('FULL');
+  const [mode, setMode] = useState('');
   const [bankAccount, setBankAccount] = useState('');
+  const [receivedFrom, setReceivedFrom] = useState(partyName);
   const [ref, setRef] = useState('');
   const [notes, setNotes] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
 
+  const isCashMode = mode.trim().toLowerCase().includes('cash');
+
   useEffect(() => {
     if (open) {
+      setPayDate(todayBusinessIso());
       setAmount(dueAmount > 0 ? dueAmount.toFixed(2) : '');
+      setPaymentType('FULL');
+      setReceivedFrom(partyName);
       setRef('');
       setNotes('');
       setProofFile(null);
     }
-  }, [open, dueAmount, documentId]);
+  }, [open, dueAmount, documentId, partyName]);
+
+  useEffect(() => {
+    if (!mode && modesQ.data?.length) {
+      setMode(modesQ.data[0] ?? '');
+    }
+  }, [mode, modesQ.data]);
+
+  useEffect(() => {
+    if (isCashMode && bankAccount) {
+      setBankAccount('');
+    }
+  }, [isCashMode, bankAccount]);
 
   const payMut = useMutation({
     mutationFn: async () => {
+      if (!canRecordPayment) throw new Error('You do not have permission to record payments.');
+      if (!payDate.trim()) throw new Error('Select a payment date.');
       const numeric = Number(amount);
       if (!Number.isFinite(numeric) || numeric <= 0) {
         throw new Error('Payment amount must be greater than zero.');
+      }
+      if (dueAmount > 0 && numeric > dueAmount + 0.005) {
+        throw new Error(`Amount cannot exceed balance due (${formatInr(dueAmount)}).`);
+      }
+      if (!mode.trim()) {
+        throw new Error('Select a payment mode from Master Lookups.');
+      }
+      if (!receivedFrom.trim()) {
+        throw new Error('Enter Received From / Paid To party name.');
+      }
+      if (!isCashMode && !bankAccount.trim()) {
+        throw new Error('Select a bank account for non-cash payments.');
+      }
+      if (proofFile) {
+        if (!ALLOWED_PROOF_EXT.test(proofFile.name)) {
+          throw new Error('Only PDF, PNG, JPG, JPEG, or WEBP proof files are allowed.');
+        }
+        if (proofFile.size > MAX_PROOF_BYTES) {
+          throw new Error('Proof file exceeds the 5 MB limit.');
+        }
       }
       const res = await apiRequest<{ id?: number }>('/api/support/payments/with-id', {
         method: 'POST',
@@ -500,84 +567,125 @@ export function PaymentRecordModal({
           documentId,
           date: payDate,
           amount: numeric,
-          mode,
-          bankAccount: bankAccount || undefined,
+          mode: mode.trim(),
+          bankAccount: isCashMode ? undefined : bankAccount.trim(),
           reference: ref.trim(),
           notes: notes.trim(),
-          receivedFrom: partyName,
-          paymentType: documentType === 'SALE' ? 'RECEIPT' : 'PAYMENT',
+          receivedFrom: receivedFrom.trim(),
+          paymentType,
+          createdBy: session?.username ?? 'User',
         },
       });
-      const createdId = res.data?.id;
-      if (proofFile && createdId && !res.staged) {
-        await uploadBinary(`/api/support/payments/${createdId}/attachment-file`, proofFile, proofFile.name);
+      const createdId = res.data?.id ?? 0;
+      const makerCheckerStaged = Boolean(res.staged) || createdId < 0;
+      let proofWarning: string | undefined;
+      if (proofFile && createdId > 0 && !makerCheckerStaged) {
+        try {
+          await uploadBinary(`/api/support/payments/${createdId}/attachment-file`, proofFile, proofFile.name);
+        } catch (uploadErr) {
+          proofWarning = `Payment saved, but proof upload failed: ${uploadErr instanceof Error ? uploadErr.message : 'Error'}`;
+        }
       }
-      return res;
+      return { res, createdId, makerCheckerStaged, proofWarning };
     },
-    onSuccess: (res) => {
+    onSuccess: ({ res, createdId, makerCheckerStaged, proofWarning }) => {
       pushToast({
-        tone: res.staged ? 'warning' : 'success',
-        title: res.staged ? 'Payment Sent for Approval (HTTP 202)' : 'Payment Recorded',
-        body: res.staged?.userMessage ?? `${formatInr(amount)} for ${documentNo}`,
+        tone: makerCheckerStaged || proofWarning ? 'warning' : 'success',
+        title: makerCheckerStaged ? 'Payment Sent for Approval' : proofWarning ? 'Payment Recorded (Proof Warning)' : 'Payment Recorded',
+        body: proofWarning
+          ? proofWarning
+          : makerCheckerStaged
+            ? res.staged?.userMessage ?? `Maker/Checker approval request #${Math.abs(createdId)} created. Upload proof after approval.`
+            : `${formatInr(amount)} for ${documentNo}`,
       });
       void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });
       void qc.invalidateQueries({ queryKey: ['support', 'payments', documentType, documentId] });
-      onRecorded?.(res.data?.id);
+      void qc.invalidateQueries({ queryKey: ['c360'] });
+      onRecorded?.(createdId > 0 ? createdId : undefined);
       onClose();
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Payment Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const modeOptions = modesQ.data?.length
-    ? modesQ.data.map((m) => ({ value: m.code || m.label, label: m.label || m.code }))
-    : [
-        { value: 'BANK_TRANSFER', label: 'Bank Transfer' },
-        { value: 'UPI', label: 'UPI' },
-        { value: 'CASH', label: 'Cash' },
-        { value: 'CHEQUE', label: 'Cheque' },
-      ];
+  const modeOptions = modesQ.data ?? [];
+  const bankOptions = (bankLookupsQ.data ?? [])
+    .filter((b) => b.active !== false && b.lookupValue?.trim())
+    .map((b) => (b.description?.trim() ? `${b.lookupValue.trim()} - ${b.description.trim()}` : b.lookupValue.trim()));
+  const balanceAfter = Math.max(0, dueAmount - (Number(amount) || 0));
 
   return (
-    <ModalFrame open={open} title={`Record Payment — ${documentNo}`} subtitle={`${partyName} • Due: ${formatInr(dueAmount)}`} icon="payment" onClose={onClose}>
+    <ModalFrame open={open} title={`Record Payment — ${documentNo}`} subtitle={`${partyName} • Due: ${formatInr(dueAmount)} • After: ${formatInr(balanceAfter)}`} icon="payment" onClose={onClose}>
       <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); payMut.mutate(); }}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex gap-2">
+            <ErpButton
+              size="sm"
+              roleVariant={paymentType === 'FULL' ? 'primary' : 'ghost'}
+              onClick={() => {
+                setPaymentType('FULL');
+                if (dueAmount > 0) setAmount(dueAmount.toFixed(2));
+              }}
+            >
+              Full Payment
+            </ErpButton>
+            <ErpButton size="sm" roleVariant={paymentType === 'PARTIAL' ? 'primary' : 'ghost'} onClick={() => setPaymentType('PARTIAL')}>
+              Partial Payment
+            </ErpButton>
+          </div>
+          <span className="text-xs erp-mono erp-fg-warning font-bold">Balance After: {formatInr(balanceAfter)}</span>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <FormField label="Date" icon="calendar" required htmlFor="pr-date">
             <ErpDatePicker id="pr-date" value={payDate} onChange={setPayDate} />
           </FormField>
           <FormField label="Amount (₹)" icon="amount" required htmlFor="pr-amt">
-            <ErpInput id="pr-amt" type="number" step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <ErpInput
+              id="pr-amt"
+              type="number"
+              step="0.01"
+              min="0.01"
+              max={dueAmount > 0 ? dueAmount.toFixed(2) : undefined}
+              value={amount}
+              onChange={(e) => {
+                const v = e.target.value;
+                setAmount(v);
+                setPaymentType(Number(v) >= dueAmount - 0.009 && dueAmount > 0 ? 'FULL' : 'PARTIAL');
+              }}
+            />
           </FormField>
-          <FormField label="Payment Mode" icon="payment" htmlFor="pr-mode">
+          <FormField label="Payment Mode" icon="payment" required htmlFor="pr-mode">
             <ErpSelect id="pr-mode" value={mode} onChange={(e) => setMode(e.target.value)}>
-              {modeOptions.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+              <option value="">{modesQ.isLoading ? 'Loading modes...' : 'Select Mode...'}</option>
+              {modeOptions.map((m) => <option key={m} value={m}>{m}</option>)}
             </ErpSelect>
           </FormField>
-          <FormField label="Bank Account" icon="bank" htmlFor="pr-bank">
-            <ErpSelect id="pr-bank" value={bankAccount} onChange={(e) => setBankAccount(e.target.value)}>
-              <option value="">Default / Cash</option>
-              {(banksQ.data ?? []).map((b) => {
-                const label = b.accountName || b.bankName || `Bank #${b.id}`;
-                return <option key={b.id} value={label}>{label}</option>;
-              })}
+          <FormField label="Bank Account" icon="bank" required={!isCashMode} htmlFor="pr-bank">
+            <ErpSelect id="pr-bank" value={bankAccount} disabled={isCashMode} onChange={(e) => setBankAccount(e.target.value)}>
+              <option value="">{isCashMode ? 'N/A (Cash Mode)' : bankLookupsQ.isLoading ? 'Loading accounts...' : 'Select Bank Account...'}</option>
+              {bankOptions.map((label) => <option key={label} value={label}>{label}</option>)}
             </ErpSelect>
           </FormField>
         </div>
+        <FormField label={documentType === 'SALE' ? 'Received From' : 'Paid To'} icon="customer" required htmlFor="pr-from">
+          <ErpInput id="pr-from" value={receivedFrom} onChange={(e) => setReceivedFrom(e.target.value)} />
+        </FormField>
         <FormField label="Reference / UTR" icon="tag" htmlFor="pr-ref">
           <ErpInput id="pr-ref" value={ref} onChange={(e) => setRef(e.target.value)} />
         </FormField>
         <FormField label="Notes" icon="edit" htmlFor="pr-notes">
           <ErpTextarea id="pr-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </FormField>
-        <FormField label="Payment Proof (optional, ≤ 25 MB)" icon="attachment" htmlFor="pr-proof">
+        <FormField label="Payment Proof (PDF / PNG / JPG / WEBP, ≤ 5 MB)" icon="attachment" htmlFor="pr-proof">
           <ErpInput
             id="pr-proof"
             type="file"
+            accept=".pdf,.png,.jpg,.jpeg,.webp"
             onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
           />
         </FormField>
         <div className="flex justify-end gap-2">
           <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
-          <ErpButton type="submit" roleVariant="save" icon="save" disabled={payMut.isPending}>
+          <ErpButton type="submit" roleVariant="save" icon="save" disabled={payMut.isPending || !canRecordPayment}>
             {payMut.isPending ? 'Recording...' : 'Record Payment'}
           </ErpButton>
         </div>
@@ -588,46 +696,147 @@ export function PaymentRecordModal({
 
 export function PaymentHistoryList({ payments, onRefresh }: { payments: PaymentRowDto[]; onRefresh?: () => void }) {
   const { pushToast } = useToast();
+  const qc = useQueryClient();
+  const modesQ = useLookupValues('PAYMENT_MODE');
+  const [filterMode, setFilterMode] = useState('');
+  const [editing, setEditing] = useState<PaymentRowDto | null>(null);
+  const [editDate, setEditDate] = useState('');
+  const [editAmount, setEditAmount] = useState('');
+  const [editMode, setEditMode] = useState('');
+  const [editRef, setEditRef] = useState('');
+  const [editBank, setEditBank] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+
+  const updateMut = useMutation({
+    mutationFn: async () => {
+      if (!editing) return;
+      return apiRequest(`/api/support/payments/${editing.id}`, {
+        method: 'PUT',
+        body: {
+          date: editDate,
+          amount: Number(editAmount),
+          mode: editMode,
+          reference: editRef.trim(),
+          notes: editNotes.trim(),
+          receivedFrom: editing.receivedFrom ?? '',
+          expectedRowVersion: editing.rowVersion ?? 0,
+          bankAccount: editBank.trim() || undefined,
+        },
+      });
+    },
+    onSuccess: (res) => {
+      pushToast({ tone: res?.staged ? 'warning' : 'success', title: res?.staged ? 'Edit Staged (HTTP 202)' : 'Payment Updated' });
+      setEditing(null);
+      void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });
+      onRefresh?.();
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Update Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
+  const removeProofMut = useMutation({
+    mutationFn: async (paymentId: number) => apiRequest(`/api/support/payments/${paymentId}/attachment-file`, { method: 'DELETE' }),
+    onSuccess: () => {
+      pushToast({ tone: 'success', title: 'Proof Removed' });
+      void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
+      onRefresh?.();
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Remove Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
   if (payments.length === 0) {
     return <p className="text-xs erp-fg-neutral m-0">No payments recorded yet.</p>;
   }
+  const distinctModes = Array.from(new Set(payments.map((p) => p.mode ?? '').filter(Boolean)));
+  const visible = filterMode ? payments.filter((p) => (p.mode ?? '') === filterMode) : payments;
+
   return (
     <div className="space-y-2">
-      {payments.map((p) => (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ErpSelect value={filterMode} onChange={(e) => setFilterMode(e.target.value)}>
+          <option value="">All Modes ({payments.length})</option>
+          {distinctModes.map((m) => <option key={m} value={m}>{m}</option>)}
+        </ErpSelect>
+        {onRefresh ? <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={onRefresh}>Refresh</ErpButton> : null}
+      </div>
+      {visible.map((p) => (
         <div key={p.id} className="erp-card p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="space-y-0.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <strong className="erp-mono erp-fg-primary">{p.paymentReference ?? `PAY-${p.id}`}</strong>
               <StatusBadge status={p.mode ?? 'PAYMENT'} tone="info" />
               {p.financeVoucherNo ? <StatusBadge status={p.financeVoucherNo} tone="indigo" /> : null}
+              <StatusBadge status={`Email: ${p.emailStatus ?? 'PENDING'}`} tone={(p.emailStatus ?? '').toUpperCase() === 'SENT' ? 'success' : 'neutral'} />
+              <StatusBadge status={`WA: ${p.whatsappStatus ?? 'PENDING'}`} tone={(p.whatsappStatus ?? '').toUpperCase() === 'SENT' ? 'success' : 'neutral'} />
             </div>
             <div className="erp-fg-neutral">
-              {p.date ?? '—'} • Ref: {p.reference || '—'} • Bank: {p.bankAccount || '—'} • Email: {p.emailStatus ?? '—'} • WA: {p.whatsappStatus ?? '—'}
+              {formatBusinessDate(p.date)} • Ref: {p.reference || '—'} • Bank: {p.bankAccount || '—'} {p.statementReference ? `• Bank Stmt: ${p.statementReference}` : ''}
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <strong className="erp-mono erp-fg-success text-sm">{formatInr(p.amount ?? 0)}</strong>
+            <ErpButton
+              size="sm"
+              roleVariant="edit"
+              icon="edit"
+              onClick={() => {
+                setEditing(p);
+                setEditDate(p.date ?? '');
+                setEditAmount(String(p.amount ?? 0));
+                setEditMode(p.mode ?? '');
+                setEditRef(p.reference ?? '');
+                setEditBank(p.bankAccount ?? '');
+                setEditNotes(p.notes ?? '');
+              }}
+            >
+              Edit
+            </ErpButton>
             {p.attachment ? (
-              <ErpButton
-                size="sm"
-                roleVariant="secondary"
-                icon="attachment"
-                onClick={async () => {
-                  try {
-                    const res = await fetchAuthenticatedBlob(`/api/support/payments/${p.id}/attachment-file`, p.attachment || 'proof');
-                    window.open(res.blobUrl, '_blank', 'noopener');
-                  } catch (err) {
-                    pushToast({ tone: 'danger', title: 'Attachment Failed', body: err instanceof Error ? err.message : 'Error' });
-                  }
-                }}
-              >
-                Proof
-              </ErpButton>
+              <>
+                <ErpButton
+                  size="sm"
+                  roleVariant="secondary"
+                  icon="attachment"
+                  onClick={async () => {
+                    try {
+                      const res = await fetchAuthenticatedBlob(`/api/support/payments/${p.id}/attachment-file`, p.attachment || 'proof');
+                      window.open(res.blobUrl, '_blank', 'noopener');
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: 'Attachment Failed', body: err instanceof Error ? err.message : 'Error' });
+                    }
+                  }}
+                >
+                  Proof
+                </ErpButton>
+                <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => removeProofMut.mutate(p.id)}>
+                  Remove Proof
+                </ErpButton>
+              </>
             ) : null}
-            {onRefresh ? null : null}
           </div>
         </div>
       ))}
+
+      <ModalFrame open={Boolean(editing)} title={`Edit Payment — ${editing?.paymentReference ?? ''}`} icon="edit" onClose={() => setEditing(null)}>
+        <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); updateMut.mutate(); }}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <FormField label="Date" required htmlFor="ep-dt"><ErpDatePicker id="ep-dt" value={editDate} onChange={setEditDate} /></FormField>
+            <FormField label="Amount (₹)" required htmlFor="ep-amt"><ErpInput id="ep-amt" type="number" step="0.01" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} /></FormField>
+            <FormField label="Mode" required htmlFor="ep-md">
+              <ErpSelect id="ep-md" value={editMode} onChange={(e) => setEditMode(e.target.value)}>
+                {(modesQ.data ?? (editMode ? [editMode] : [])).map((m) => <option key={m} value={m}>{m}</option>)}
+              </ErpSelect>
+            </FormField>
+            <FormField label="Bank Account" htmlFor="ep-bk"><ErpInput id="ep-bk" value={editBank} onChange={(e) => setEditBank(e.target.value)} /></FormField>
+          </div>
+          <FormField label="Reference / UTR" htmlFor="ep-ref"><ErpInput id="ep-ref" value={editRef} onChange={(e) => setEditRef(e.target.value)} /></FormField>
+          <FormField label="Notes" htmlFor="ep-nt"><ErpTextarea id="ep-nt" rows={2} value={editNotes} onChange={(e) => setEditNotes(e.target.value)} /></FormField>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={() => setEditing(null)}>Cancel</ErpButton>
+            <ErpButton type="submit" roleVariant="save" disabled={updateMut.isPending}>Save Changes</ErpButton>
+          </div>
+        </form>
+      </ModalFrame>
     </div>
   );
 }
@@ -647,7 +856,8 @@ export function CreateSalesReturnModal({
 }) {
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const [returnDate, setReturnDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const reasonsQ = useLookupValues('SALES_RETURN_REASON');
+  const [returnDate, setReturnDate] = useState(() => todayBusinessIso());
   const [qtyMap, setQtyMap] = useState<Record<number, string>>({});
   const [reasonMap, setReasonMap] = useState<Record<number, string>>({});
 
@@ -665,20 +875,27 @@ export function CreateSalesReturnModal({
 
   const createMut = useMutation({
     mutationFn: async () => {
-      const selected = (linesQ.data ?? [])
-        .map((l) => {
-          const q = Number(qtyMap[l.sourceLineId] ?? '0');
-          if (!Number.isFinite(q) || q <= 0) return null;
-          const unitAmount = Number(l.quantity ?? 0) > 0 ? Number(l.lineTotal ?? 0) / Number(l.quantity) : Number(l.rate ?? 0);
-          return {
-            code: l.code ?? '',
-            sourceLineId: l.sourceLineId,
-            quantity: q,
-            amount: Number((q * unitAmount).toFixed(2)),
-            reason: (reasonMap[l.sourceLineId] ?? 'Customer return').trim(),
-          };
-        })
-        .filter((x): x is NonNullable<typeof x> => x !== null);
+      const selected: { code: string; sourceLineId: number; quantity: number; amount: number; reason: string }[] = [];
+      for (const l of linesQ.data ?? []) {
+        const q = Number(qtyMap[l.sourceLineId] ?? '0');
+        if (!Number.isFinite(q) || q <= 0) continue;
+        const avail = Math.max(0, Number(l.quantity ?? 0) - Number(l.returnedQuantity ?? 0));
+        if (q > avail + 0.0001) {
+          throw new Error(`Return qty for ${l.description ?? l.code} exceeds available (${avail}).`);
+        }
+        const reason = (reasonMap[l.sourceLineId] ?? '').trim();
+        if (!reason) {
+          throw new Error(`Enter a return reason for ${l.description ?? l.code}.`);
+        }
+        const unitAmount = Number(l.quantity ?? 0) > 0 ? Number(l.lineTotal ?? 0) / Number(l.quantity) : Number(l.rate ?? 0);
+        selected.push({
+          code: l.code ?? '',
+          sourceLineId: l.sourceLineId,
+          quantity: q,
+          amount: Number((q * unitAmount).toFixed(2)),
+          reason,
+        });
+      }
       if (selected.length === 0) throw new Error('Enter a return quantity > 0 for at least one line.');
       return apiRequest<{ returnNo?: string }>('/api/returns', {
         method: 'POST',
@@ -727,13 +944,24 @@ export function CreateSalesReturnModal({
                     onChange={(e) => setQtyMap((p) => ({ ...p, [l.sourceLineId]: e.target.value }))}
                   />
                 </FormField>
-                <FormField label="Reason" htmlFor={`rr-${l.sourceLineId}`}>
-                  <ErpInput
-                    id={`rr-${l.sourceLineId}`}
-                    value={reasonMap[l.sourceLineId] ?? ''}
-                    placeholder="Defective / Excess"
-                    onChange={(e) => setReasonMap((p) => ({ ...p, [l.sourceLineId]: e.target.value }))}
-                  />
+                <FormField label="Reason" required htmlFor={`rr-${l.sourceLineId}`}>
+                  {(reasonsQ.data ?? []).length > 0 ? (
+                    <ErpSelect
+                      id={`rr-${l.sourceLineId}`}
+                      value={reasonMap[l.sourceLineId] ?? ''}
+                      onChange={(e) => setReasonMap((p) => ({ ...p, [l.sourceLineId]: e.target.value }))}
+                    >
+                      <option value="">Select Reason...</option>
+                      {(reasonsQ.data ?? []).map((rsn) => <option key={rsn} value={rsn}>{rsn}</option>)}
+                    </ErpSelect>
+                  ) : (
+                    <ErpInput
+                      id={`rr-${l.sourceLineId}`}
+                      value={reasonMap[l.sourceLineId] ?? ''}
+                      placeholder="Enter reason"
+                      onChange={(e) => setReasonMap((p) => ({ ...p, [l.sourceLineId]: e.target.value }))}
+                    />
+                  )}
                 </FormField>
               </div>
             );
