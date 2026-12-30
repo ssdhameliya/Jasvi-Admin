@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { HelpCircle, Menu, Moon, Search, Sun, X } from 'lucide-react';
+import { Bell, HelpCircle, Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { useTheme } from '../../core/ui/ThemeProvider';
 import { useSettings } from '../../core/settings/settingsStore';
 import { useWorkspaceTabs } from '../../core/navigation/workspaceTabs';
@@ -21,6 +21,8 @@ export function AppShell({
   onSelectNav,
   onOpenShortcuts,
   onOpenSearch,
+  onOpenNotifications,
+  notificationCount = 0,
   children,
 }: {
   navItems: readonly NavItem[];
@@ -28,6 +30,8 @@ export function AppShell({
   onSelectNav: (id: string) => void;
   onOpenShortcuts?: () => void;
   onOpenSearch?: () => void;
+  onOpenNotifications?: () => void;
+  notificationCount?: number;
   children: ReactNode;
 }) {
   const { theme, toggleTheme } = useTheme();
@@ -115,6 +119,12 @@ export function AppShell({
           {onOpenSearch ? (
             <ErpButton roleVariant="secondary" size="sm" onClick={onOpenSearch}>
               <Search size={13} /> Search (Ctrl+K)
+            </ErpButton>
+          ) : null}
+          {onOpenNotifications ? (
+            <ErpButton roleVariant="ghost" size="sm" aria-label="Notifications" onClick={onOpenNotifications}>
+              <Bell size={15} />
+              {notificationCount > 0 ? <span className="erp-badge erp-tone-warning">{notificationCount}</span> : null}
             </ErpButton>
           ) : null}
           {onOpenShortcuts ? (

@@ -29,6 +29,7 @@ import {
   type SalePageDto,
 } from '../../core/api/salesTypes';
 import { useAuth } from '../../core/auth/permissions';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import {
   formatBusinessDate,
   formatInr,
@@ -141,6 +142,26 @@ export function SalesRegisterPage({
   const qc = useQueryClient();
   const { state: settings } = useSettings();
   const { hasPermission } = useAuth();
+  const { consumeForView, openDeepLink } = useDeepLink();
+  const [highlightedId, setHighlightedId] = useState<number | null>(null);
+
+  useEffect(() => {
+    const target = consumeForView('sales');
+    if (!target) return;
+    setPreset('ALL');
+    setFromDate('');
+    setToDate('');
+    if (target.reference) {
+      setInvoiceFilter(target.reference);
+      setSearchInput(target.reference);
+      setSearch(target.reference);
+    }
+    if (target.recordId !== null && target.recordId !== undefined) {
+      setHighlightedId(Number(target.recordId) || null);
+    }
+    setPage(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const canCreate = hasPermission('SALES.CREATE');
   const canEdit = hasPermission('SALES.EDIT');
@@ -408,7 +429,7 @@ export function SalesRegisterPage({
       ...(canWhatsapp ? [{ id: 'whatsapp', label: 'Send WhatsApp', icon: 'whatsapp' as const, disabled: inactive || approvalLocked, onSelect: () => setWaSale(row) }] : []),
       { id: 'payment', label: 'View / Record Payments', icon: 'payment', dividerBefore: true, disabled: inactive || approvalLocked, onSelect: () => setPaymentSale(row) },
       ...(canReturn ? [{ id: 'return', label: 'Create Sales Return', icon: 'return' as const, disabled: !returnEligible, onSelect: () => setReturnSale(row) }] : []),
-      ...(onNavigate ? [{ id: 'ret-reg', label: 'View Returns & Approvals', icon: 'folder' as const, onSelect: () => onNavigate('sales-returns') }] : []),
+      ...(onNavigate ? [{ id: 'ret-reg', label: 'View Returns & Approvals', icon: 'folder' as const, onSelect: () => { if (!openDeepLink({ moduleKey: 'SALES_RETURN', reference: row.invoiceNo, source: 'Sales Register' })) onNavigate('sales-returns'); } }] : []),
       { id: 'live', label: 'Copy Live Status Link', icon: 'link', onSelect: () => setLiveStatusSale(row) },
       ...(canCancel ? [{ id: 'cancel', label: 'Cancel Sale', icon: 'cancel' as const, dividerBefore: true, disabled: inactive || finLocked, onSelect: () => setConfirmAction({ kind: 'CANCEL', sale: row }) }] : []),
       ...(canDelete ? [{ id: 'delete', label: 'Delete Sale', icon: 'delete' as const, disabled: ds === 'DELETED' || finLocked, onSelect: () => setConfirmAction({ kind: 'DELETE', sale: row }) }] : []),
@@ -431,36 +452,39 @@ export function SalesRegisterPage({
     { id: 'emailRate', label: 'Email Rate', value: `${Number(metrics?.emailRate ?? 0).toFixed(0)}%`, icon: 'email', tone: 'purple' },
   ];
 
+  // Exact 15-column 1:1 parity with Jasvi-Desktop SalesList.fxml
   const columns = useMemo<ColumnDef<SaleDto>[]>(
     () => [
       {
         accessorKey: 'invoiceNo',
-        header: 'Invoice #',
-        cell: ({ row }) => (
-          <div className="space-y-0.5">
-            <div className="erp-mono erp-fg-primary font-bold">{row.original.invoiceNo}</div>
-            {row.original.warehouseName ? <div className="text-[11px] erp-fg-neutral">{row.original.warehouseName}</div> : null}
-          </div>
-        ),
-        meta: { widthPercent: 14 },
+        header: 'Invoice No.',
+        cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.invoiceNo}</span>,
+        meta: { widthPercent: 10 },
       },
-      { accessorKey: 'invoiceDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.invoiceDate), meta: { widthPercent: 9 } },
+      { accessorKey: 'invoiceDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.invoiceDate), meta: { widthPercent: 7 } },
       {
         id: 'customerName',
         header: 'Customer',
-        cell: ({ row }) => (
-          <div className="space-y-0.5">
-            <div className="font-semibold">{partyNameOf(row.original.customer)}</div>
-            <div className="text-[11px] erp-fg-neutral erp-mono">
-              {partyPhoneOf(row.original.customer)}{partyGstinOf(row.original) ? ` • ${partyGstinOf(row.original)}` : ''}
-            </div>
-          </div>
-        ),
-        meta: { widthPercent: 19 },
+        cell: ({ row }) => <span className="font-semibold">{partyNameOf(row.original.customer)}</span>,
+        meta: { widthPercent: 12 },
       },
-      { accessorKey: 'dueDate', header: 'Due Date', cell: ({ row }) => formatBusinessDate(row.original.dueDate), meta: { widthPercent: 9 } },
-      { id: 'docStatus', header: 'Status', cell: ({ row }) => <StatusBadge status={docStatusOf(row.original)} />, meta: { widthPercent: 10, align: 'center' } },
-      { id: 'payStatus', header: 'Payment Status', cell: ({ row }) => <StatusBadge status={payStatusOf(row.original)} />, meta: { widthPercent: 10, align: 'center' } },
+      { accessorKey: 'warehouseName', header: 'Godown', cell: ({ row }) => <span className="text-xs">{row.original.warehouseName || '—'}</span>, meta: { widthPercent: 7 } },
+      { id: 'mobile', header: 'Mobile', cell: ({ row }) => <span className="erp-mono text-xs">{partyPhoneOf(row.original.customer) || '—'}</span>, meta: { widthPercent: 7 } },
+      { id: 'gstin', header: 'GSTIN', cell: ({ row }) => <span className="erp-mono text-xs">{partyGstinOf(row.original) || '—'}</span>, meta: { widthPercent: 9 } },
+      { accessorKey: 'totalAmount', header: 'Amount', cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{formatInr(row.original.totalAmount ?? 0)}</span>, meta: { widthPercent: 7, align: 'right' } },
+      { accessorKey: 'paidAmount', header: 'Paid', cell: ({ row }) => <span className="erp-mono erp-fg-primary">{formatInr(row.original.paidAmount ?? 0)}</span>, meta: { widthPercent: 6, align: 'right' } },
+      {
+        id: 'pending',
+        header: 'Pending',
+        cell: ({ row }) => {
+          const bal = Math.max(0, Number(row.original.totalAmount ?? 0) - Number(row.original.paidAmount ?? 0));
+          return <span className="erp-mono erp-fg-danger font-bold">{formatInr(bal)}</span>;
+        },
+        meta: { widthPercent: 6, align: 'right' },
+      },
+      { accessorKey: 'dueDate', header: 'Payment Due', cell: ({ row }) => formatBusinessDate(row.original.dueDate), meta: { widthPercent: 7 } },
+      { id: 'docStatus', header: 'Document Status', cell: ({ row }) => <StatusBadge status={docStatusOf(row.original)} />, meta: { widthPercent: 6, align: 'center' } },
+      { id: 'payStatus', header: 'Payment Status', cell: ({ row }) => <StatusBadge status={payStatusOf(row.original)} />, meta: { widthPercent: 5, align: 'center' } },
       {
         id: 'returnStatus',
         header: 'Return Status',
@@ -468,12 +492,10 @@ export function SalesRegisterPage({
           const rs = settlementByInvoice.get(row.original.invoiceNo)?.returnStatus ?? 'N/A';
           return <StatusBadge status={rs} tone={rs === 'FULLY RETURNED' ? 'success' : rs === 'N/A' ? 'neutral' : 'warning'} />;
         },
-        meta: { widthPercent: 8, align: 'center' },
+        meta: { widthPercent: 4, align: 'center' },
       },
-      { id: 'emailSent', header: 'Email', cell: ({ row }) => <StatusBadge status={row.original.emailSent ? 'Sent' : 'Not Sent'} tone={row.original.emailSent ? 'success' : 'neutral'} />, meta: { widthPercent: 6, align: 'center' } },
-      { accessorKey: 'paidAmount', header: 'Paid', cell: ({ row }) => <span className="erp-mono erp-fg-primary">{formatInr(row.original.paidAmount ?? 0)}</span>, meta: { widthPercent: 7, align: 'right' } },
-      { accessorKey: 'totalAmount', header: 'Total', cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{formatInr(row.original.totalAmount ?? 0)}</span>, meta: { widthPercent: 8, align: 'right' } },
-      { id: 'actions', header: 'Actions', cell: ({ row }) => <ActionMenu label="Actions" items={buildRowActions(row.original)} />, meta: { widthPercent: 6, align: 'center' } },
+      { id: 'emailSent', header: 'Email', cell: ({ row }) => <StatusBadge status={row.original.emailSent ? 'Sent' : 'Not Sent'} tone={row.original.emailSent ? 'success' : 'neutral'} />, meta: { widthPercent: 3, align: 'center' } },
+      { id: 'actions', header: 'Actions', cell: ({ row }) => <ActionMenu label="Actions" items={buildRowActions(row.original)} />, meta: { widthPercent: 4, align: 'center' } },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [canEdit, canApprove, canDuplicate, canEmail, canWhatsapp, canReturn, canCancel, canDelete, settlementByInvoice]
@@ -591,11 +613,12 @@ export function SalesRegisterPage({
             totalRows={salesQuery.data?.totalRows ?? rows.length}
             onPageChange={setPage}
             onRowClick={(r) => setInspected(r)}
+            highlightedRowId={highlightedId}
             footerTotals={{
               invoiceNo: `Totals (${totals?.rows ?? rows.length})`,
-              paidAmount: <span className="erp-mono erp-fg-primary">{formatInr(sumPaid)}</span>,
               totalAmount: <span className="erp-mono erp-fg-success">{formatInr(sumTotal)}</span>,
-              returnStatus: <span className="erp-mono erp-fg-danger">Bal: {formatInr(sumBalance)}</span>,
+              paidAmount: <span className="erp-mono erp-fg-primary">{formatInr(sumPaid)}</span>,
+              pending: <span className="erp-mono erp-fg-danger">{formatInr(sumBalance)}</span>,
             }}
             emptyMessage={salesQuery.isLoading ? 'Loading live invoices...' : 'No invoices match current filters.'}
           />

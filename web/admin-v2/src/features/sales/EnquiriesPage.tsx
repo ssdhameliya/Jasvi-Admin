@@ -6,7 +6,8 @@ import { ErpButton, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } f
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
-import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import { type EnquiryPageDto, type EnquiryRowDto } from '../../core/api/salesTypes';
@@ -89,7 +90,6 @@ export function EnquiriesPage() {
   const [statusFilter, setStatusFilter] = useState('');
 
   const [inspected, setInspected] = useState<EnquiryRowDto | null>(null);
-  const [inspectTab, setInspectTab] = useState<'DETAILS' | 'WORKFLOW' | 'ACTIVITY'>('DETAILS');
   const [workflowDraft, setWorkflowDraft] = useState({ status: 'NEW', priority: 'NORMAL', internalNotes: '' });
   const [statusEdit, setStatusEdit] = useState<{ row: EnquiryRowDto; status: string; priority: string; internalNotes: string } | null>(null);
 
@@ -97,6 +97,16 @@ export function EnquiriesPage() {
   const [prepareSeed, setPrepareSeed] = useState<PrepareQuotationResponse | null>(null);
   const [emailRow, setEmailRow] = useState<EnquiryRowDto | null>(null);
   const [waRow, setWaRow] = useState<EnquiryRowDto | null>(null);
+  const { openDeepLink, consumeForView } = useDeepLink();
+
+  useEffect(() => {
+    const target = consumeForView('enquiries');
+    if (!target || !target.reference) return;
+    setQ(target.reference);
+    setDebouncedQ(target.reference);
+    setPage(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
@@ -214,7 +224,6 @@ export function EnquiriesPage() {
   };
 
   const openInspect = (r: EnquiryRowDto) => {
-    setInspectTab('DETAILS');
     setWorkflowDraft({ status: r.status ?? 'NEW', priority: r.priority === 'MEDIUM' ? 'NORMAL' : r.priority || 'NORMAL', internalNotes: r.internalNotes ?? '' });
     setInspected(r);
   };
@@ -229,16 +238,27 @@ export function EnquiriesPage() {
     { id: 'won', label: 'Won', value: String(m?.wonCount ?? 0), icon: 'approve', tone: 'success', sublabel: m?.averageRating ? `Avg Rating: ${Number(m.averageRating).toFixed(1)} / 5` : 'Avg Rating: —' },
   ];
 
+  // Exact 10-column 1:1 parity with Jasvi-Desktop EnquiriesList.fxml (Tab 1)
   const rfqColumns = useMemo<ColumnDef<EnquiryRowDto>[]>(
     () => [
-      { accessorKey: 'enquiryNo', header: 'Ref #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.enquiryNo}</span>, meta: { widthPercent: 12 } },
-      { accessorKey: 'createdAt', header: 'Date', cell: ({ row }) => formatBusinessDateTime(row.original.createdAt), meta: { widthPercent: 12 } },
-      { accessorKey: 'enquiryType', header: 'Type', cell: ({ row }) => <StatusBadge status={row.original.enquiryType ?? 'RFQ'} tone="info" />, meta: { widthPercent: 10, align: 'center' } },
-      { id: 'client', header: 'Client', cell: ({ row }) => <div><div className="font-semibold">{clientDisplay(row.original)}</div><div className="text-[11px] erp-fg-neutral">{row.original.cityState || ''}</div></div>, meta: { widthPercent: 16 } },
-      { accessorKey: 'phone', header: 'Phone', meta: { widthPercent: 10 } },
-      { id: 'details', header: 'Details', cell: ({ row }) => <span className="text-xs">{row.original.productSeries || row.original.subject || '—'}</span>, meta: { widthPercent: 13 } },
-      { id: 'quote', header: 'Linked Quote', cell: ({ row }) => <span className="erp-mono erp-fg-indigo">{row.original.convertedQuotationNo || '—'}</span>, meta: { widthPercent: 10 } },
-      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'NEW'} />, meta: { widthPercent: 9, align: 'center' } },
+      { accessorKey: 'enquiryNo', header: '# Reference No', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.enquiryNo}</span>, meta: { widthPercent: 11 } },
+      { accessorKey: 'createdAt', header: 'Date', cell: ({ row }) => formatBusinessDateTime(row.original.createdAt), meta: { widthPercent: 10 } },
+      { accessorKey: 'enquiryType', header: 'Type', cell: ({ row }) => <StatusBadge status={row.original.enquiryType ?? 'RFQ'} tone="info" />, meta: { widthPercent: 9, align: 'center' } },
+      { id: 'client', header: 'Client / Company', cell: ({ row }) => <div><div className="font-semibold">{clientDisplay(row.original)}</div><div className="text-[11px] erp-fg-neutral">{row.original.cityState || ''}</div></div>, meta: { widthPercent: 15 } },
+      { accessorKey: 'phone', header: 'Contact & Phone', meta: { widthPercent: 10 } },
+      { id: 'details', header: 'Details', cell: ({ row }) => <span className="text-xs">{row.original.productSeries || row.original.subject || '—'}</span>, meta: { widthPercent: 12 } },
+      { accessorKey: 'sourcePage', header: 'Source', cell: ({ row }) => <StatusBadge status={row.original.sourcePage || 'Website'} tone="neutral" />, meta: { widthPercent: 8, align: 'center' } },
+      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'NEW'} />, meta: { widthPercent: 8, align: 'center' } },
+      {
+        id: 'quote',
+        header: 'Quotation No.',
+        cell: ({ row }) => row.original.convertedQuotationNo ? (
+          <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: 'QUOTATION', reference: row.original.convertedQuotationNo, source: 'Enquiries Register' })}>
+            <span className="erp-mono erp-fg-indigo">{row.original.convertedQuotationNo}</span>
+          </ErpButton>
+        ) : '—',
+        meta: { widthPercent: 10 },
+      },
       {
         id: 'actions',
         header: 'Actions',
@@ -263,17 +283,19 @@ export function EnquiriesPage() {
     [canConvert, canUpdateStatus, canComms]
   );
 
+  // Exact 11-column 1:1 parity with Jasvi-Desktop EnquiriesList.fxml (Tab 2 Feedback)
   const feedbackColumns = useMemo<ColumnDef<EnquiryRowDto>[]>(
     () => [
-      { accessorKey: 'enquiryNo', header: 'Ref #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.enquiryNo}</span>, meta: { widthPercent: 12 } },
-      { accessorKey: 'createdAt', header: 'Date', cell: ({ row }) => formatBusinessDateTime(row.original.createdAt), meta: { widthPercent: 12 } },
-      { accessorKey: 'fullName', header: 'End User', meta: { widthPercent: 12 } },
-      { accessorKey: 'companyName', header: 'Company', meta: { widthPercent: 14 } },
-      { accessorKey: 'phone', header: 'Mobile', meta: { widthPercent: 10 } },
-      { accessorKey: 'email', header: 'Email', meta: { widthPercent: 13 } },
-      { id: 'rating', header: 'Rating', cell: ({ row }) => row.original.rating ? <StatusBadge status={`${row.original.rating} / 5 ★`} tone={Number(row.original.rating) >= 4 ? 'success' : Number(row.original.rating) >= 3 ? 'warning' : 'danger'} /> : '—', meta: { widthPercent: 8, align: 'center' } },
-      { accessorKey: 'message', header: 'Remarks', meta: { widthPercent: 11 } },
-      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'NEW'} />, meta: { widthPercent: 8, align: 'center' } },
+      { accessorKey: 'enquiryNo', header: '# Reference No', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.enquiryNo}</span>, meta: { widthPercent: 11 } },
+      { accessorKey: 'createdAt', header: 'Date', cell: ({ row }) => formatBusinessDateTime(row.original.createdAt), meta: { widthPercent: 10 } },
+      { accessorKey: 'fullName', header: 'End User', meta: { widthPercent: 11 } },
+      { accessorKey: 'companyName', header: 'Company', meta: { widthPercent: 12 } },
+      { accessorKey: 'phone', header: 'Mobile / Phone', meta: { widthPercent: 9 } },
+      { accessorKey: 'email', header: 'Email', meta: { widthPercent: 12 } },
+      { id: 'rating', header: 'Rating', cell: ({ row }) => row.original.rating ? <StatusBadge status={`${row.original.rating} / 5 ★`} tone={Number(row.original.rating) >= 4 ? 'success' : Number(row.original.rating) >= 3 ? 'warning' : 'danger'} /> : '—', meta: { widthPercent: 7, align: 'center' } },
+      { accessorKey: 'message', header: 'Remarks', meta: { widthPercent: 10 } },
+      { accessorKey: 'sourcePage', header: 'Source', cell: ({ row }) => <StatusBadge status={row.original.sourcePage || 'Website'} tone="neutral" />, meta: { widthPercent: 6, align: 'center' } },
+      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'NEW'} />, meta: { widthPercent: 6, align: 'center' } },
       {
         id: 'actions',
         header: 'Actions',
@@ -355,31 +377,46 @@ export function EnquiriesPage() {
         }
       />
 
-      <ModalFrame open={Boolean(inspected)} size="lg" title={`Enquiry — ${inspected?.enquiryNo ?? ''}`} icon="chat" onClose={() => setInspected(null)}>
-        {inspected ? (
-          <div className="space-y-3 text-xs">
-            <div className="flex gap-1.5 border-b pb-2">
-              <ErpButton size="sm" roleVariant={inspectTab === 'DETAILS' ? 'primary' : 'ghost'} onClick={() => setInspectTab('DETAILS')}>Details / Specs</ErpButton>
-              <ErpButton size="sm" roleVariant={inspectTab === 'WORKFLOW' ? 'primary' : 'ghost'} onClick={() => setInspectTab('WORKFLOW')}>Follow-Up & Workflow</ErpButton>
-              <ErpButton size="sm" roleVariant={inspectTab === 'ACTIVITY' ? 'primary' : 'ghost'} onClick={() => setInspectTab('ACTIVITY')}>Activity Log</ErpButton>
-            </div>
-
-            {inspectTab === 'DETAILS' ? (
-              <>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Client</div><strong>{clientDisplay(inspected)}</strong></div>
-                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Status</div><StatusBadge status={inspected.status ?? 'NEW'} /></div>
-                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Priority</div><strong>{inspected.priority || 'NORMAL'}</strong></div>
-                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Linked Quote</div><strong className="erp-mono">{inspected.convertedQuotationNo || '—'}</strong></div>
-                </div>
-                <div className="erp-card p-2.5">Product: <strong>{inspected.productSeries || '—'}</strong> • Size: {inspected.npsSize || '—'} • Class: {inspected.pressureClass || '—'} • Body: {inspected.bodyMaterial || '—'} • Qty: {inspected.quantityText || '—'}</div>
-                <div className="erp-card p-2.5"><div><strong>{inspected.subject}</strong></div><p className="m-0 mt-1">{inspected.message}</p></div>
-              </>
-            ) : null}
-
-            {inspectTab === 'WORKFLOW' ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
+      <DocumentInspectionModal
+        open={Boolean(inspected)}
+        icon="chat"
+        docNumber={inspected?.enquiryNo ?? ''}
+        partyName={inspected ? clientDisplay(inspected) : ''}
+        status={inspected?.status ?? 'NEW'}
+        badges={inspected ? [inspected.enquiryType ?? 'RFQ', inspected.priority || 'NORMAL'] : []}
+        onCopyNumber={() => { if (inspected) { void navigator.clipboard?.writeText(inspected.enquiryNo); pushToast({ tone: 'info', title: 'Copied', body: inspected.enquiryNo }); } }}
+        onClose={() => setInspected(null)}
+        overviewCards={inspected ? [
+          { label: 'Client / Company', value: clientDisplay(inspected), tone: 'info', icon: 'customer' },
+          { label: 'Status', value: inspected.status ?? 'NEW', tone: 'primary', icon: 'activity' },
+          { label: 'Priority', value: inspected.priority || 'NORMAL', tone: 'warning', icon: 'clock' },
+          { label: 'Quotation No.', value: inspected.convertedQuotationNo || '—', tone: 'indigo', icon: 'quotation' },
+        ] : []}
+        tabs={inspected ? [
+          {
+            id: 'details',
+            label: inspected.enquiryType === 'FEEDBACK' ? 'Feedback & Rating Details' : 'Requirements & Specifications',
+            icon: 'view',
+            content: (
+              <div className="space-y-2 text-xs">
+                <div className="erp-card p-3">Product: <strong>{inspected.productSeries || '—'}</strong> • Size: {inspected.npsSize || '—'} • Class: {inspected.pressureClass || '—'} • Body: {inspected.bodyMaterial || '—'} • Qty: {inspected.quantityText || '—'}</div>
+                <div className="erp-card p-3"><div><strong>{inspected.subject}</strong></div><p className="m-0 mt-1">{inspected.message}</p></div>
+                {inspected.convertedQuotationNo ? (
+                  <div className="erp-card p-3 flex items-center gap-2">
+                    <span>Linked Quotation:</span>
+                    <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'QUOTATION', reference: inspected.convertedQuotationNo, source: 'Enquiry Inspector' })}>{inspected.convertedQuotationNo}</ErpButton>
+                  </div>
+                ) : null}
+              </div>
+            ),
+          },
+          {
+            id: 'workflow',
+            label: 'Follow-Up & Workflow',
+            icon: 'clock',
+            content: (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField label="Status" htmlFor="iw-st">
                     <ErpSelect id="iw-st" value={workflowDraft.status} onChange={(e) => setWorkflowDraft((p) => ({ ...p, status: e.target.value }))}>
                       {(inspected.enquiryType === 'FEEDBACK' ? FEEDBACK_STATUSES : ENQUIRY_STATUSES).map((s) => <option key={s} value={s}>{s}</option>)}
@@ -391,35 +428,39 @@ export function EnquiriesPage() {
                     </ErpSelect>
                   </FormField>
                 </div>
-                <FormField label="Internal Notes" htmlFor="iw-nt"><ErpTextarea id="iw-nt" rows={3} value={workflowDraft.internalNotes} onChange={(e) => setWorkflowDraft((p) => ({ ...p, internalNotes: e.target.value }))} /></FormField>
+                <FormField label="Internal Notes" htmlFor="iw-nt"><ErpTextarea id="iw-nt" rows={4} value={workflowDraft.internalNotes} onChange={(e) => setWorkflowDraft((p) => ({ ...p, internalNotes: e.target.value }))} /></FormField>
                 {canUpdateStatus ? (
                   <div className="flex justify-end gap-2">
                     <ErpButton size="sm" roleVariant="save" disabled={statusMut.isPending} onClick={() => statusMut.mutate({ row: inspected, ...workflowDraft })}>Save Status & Notes</ErpButton>
                   </div>
                 ) : null}
               </div>
-            ) : null}
-
-            {inspectTab === 'ACTIVITY' ? (
-              <div className="space-y-1.5 max-h-60 overflow-y-auto">
+            ),
+          },
+          {
+            id: 'activity',
+            label: 'Activity Log',
+            icon: 'audit',
+            badge: detailQ.data?.activity?.length ?? 0,
+            content: (
+              <div className="space-y-1.5 text-xs">
                 {detailQ.isLoading ? <p className="erp-fg-neutral m-0">Loading activity...</p> : (detailQ.data?.activity ?? []).length === 0 ? <p className="erp-fg-neutral m-0">No activity recorded.</p> : (detailQ.data?.activity ?? []).map((a, i) => (
-                  <div key={String(a.id ?? i)} className="erp-card p-2">
+                  <div key={String(a.id ?? i)} className="erp-card p-2.5">
                     <strong>{a.actionType ?? 'UPDATE'}</strong> • {a.actorUsername ?? 'System'} • {formatBusinessDateTime(a.createdAt)}
                     {a.detail ? <div className="erp-fg-neutral mt-0.5">{a.detail}</div> : null}
                   </div>
                 ))}
               </div>
-            ) : null}
-
-            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t">
-              {canConvert && inspected.enquiryType !== 'FEEDBACK' ? <ErpButton size="sm" roleVariant="primary" icon="quotation" onClick={() => void startConvertFlow(inspected)}>Convert to Quotation</ErpButton> : null}
-              {canComms ? <ErpButton size="sm" roleVariant="comms" icon="email" onClick={() => setEmailRow(inspected)}>Email</ErpButton> : null}
-              {canComms ? <ErpButton size="sm" roleVariant="save" icon="whatsapp" onClick={() => setWaRow(inspected)}>WhatsApp</ErpButton> : null}
-              <ErpButton size="sm" roleVariant="secondary" icon="duplicate" onClick={() => { void navigator.clipboard?.writeText(inspected.enquiryNo); pushToast({ tone: 'info', title: 'Copied', body: inspected.enquiryNo }); }}>Copy Ref</ErpButton>
-            </div>
-          </div>
-        ) : null}
-      </ModalFrame>
+            ),
+          },
+        ] : []}
+        dockActions={inspected ? [
+          ...(canConvert && inspected.enquiryType !== 'FEEDBACK' ? [{ id: 'pq', label: 'Convert to Quotation', icon: 'quotation' as const, roleVariant: 'primary' as const, onClick: () => void startConvertFlow(inspected) }] : []),
+          ...(canComms ? [{ id: 'em', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, onClick: () => setEmailRow(inspected) }] : []),
+          ...(canComms ? [{ id: 'wa', label: 'WhatsApp', icon: 'whatsapp' as const, roleVariant: 'save' as const, onClick: () => setWaRow(inspected) }] : []),
+          { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspected(null) },
+        ] : []}
+      />
 
       <ModalFrame open={Boolean(resolveModal)} size="lg" title={`Resolve Customer — ${resolveModal?.row.enquiryNo ?? ''}`} icon="customer" onClose={() => setResolveModal(null)}>
         {resolveModal ? (

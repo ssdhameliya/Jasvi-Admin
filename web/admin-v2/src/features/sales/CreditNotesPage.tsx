@@ -6,7 +6,8 @@ import { ErpButton, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } f
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
-import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import type { CreditNoteDto, MasterPartyDto, SaleDto } from '../../core/api/salesTypes';
@@ -80,6 +81,7 @@ export function CreditNotesPage() {
 
   const reasonLookupsQ = useLookupValues('CREDIT_NOTE_REASON');
   const gstLookupsQ = useLookupValues('GST');
+  const { openDeepLink } = useDeepLink();
 
   const query = useQuery({
     queryKey: ['credit-notes'],
@@ -399,28 +401,76 @@ export function CreditNotesPage() {
         table={<ErpDataTable data={filtered.map((r, i) => ({ ...r, id: r.id ?? i }))} columns={columns} onRowClick={(r) => setInspectedRow(r)} emptyMessage={query.isLoading ? 'Loading credit notes...' : 'No credit notes found.'} />}
       />
 
-      <ModalFrame open={Boolean(inspectedRow)} size="lg" title={`Credit Note — ${inspected?.creditNoteNo ?? ''}`} icon="view" onClose={() => setInspectedRow(null)}>
-        {detailQ.isLoading ? <p className="text-xs erp-fg-neutral m-0">Loading credit note details...</p> : inspected ? (
-          <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Original Invoice</div><strong className="erp-mono">{inspected.originalInvoiceNo || '—'}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Taxable</div><strong className="erp-mono">{formatInr(inspected.taxableAmount ?? 0)}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">GST (C+S+I)</div><strong className="erp-mono erp-fg-danger">{formatInr(Number(inspected.cgstAmount ?? 0) + Number(inspected.sgstAmount ?? 0) + Number(inspected.igstAmount ?? 0))}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Total</div><strong className="erp-mono erp-fg-success">{formatInr(inspected.totalAmount ?? 0)}</strong></div>
-            </div>
-            <div className="erp-card p-2.5">
-              Customer: <strong>{inspected.partyName}</strong> ({inspected.partyGstin || '—'}) • GL Entry: <strong className="erp-mono">{inspected.glEntryId ?? '—'}</strong> • Stock: <strong>{inspected.stockReturned ? 'Restocked' : 'Financial Only'}</strong>
-              {extractReturnRef(inspected.notes) ? <> • Linked Return: <strong className="erp-mono erp-fg-indigo">{extractReturnRef(inspected.notes)}</strong></> : null}
-            </div>
-            {(inspected.lines ?? []).map((l, i) => (
-              <div key={String(l.id ?? i)} className="erp-card p-2 flex justify-between">
-                <span>{l.itemDescription ?? l.itemCode} • Qty {l.quantity} • GST {l.gstRate ?? 0}%</span>
-                <strong className="erp-mono">{formatInr(l.totalLineAmount ?? 0)}</strong>
+      <DocumentInspectionModal
+        open={Boolean(inspectedRow)}
+        icon="wallet"
+        docNumber={inspected?.creditNoteNo ?? ''}
+        partyName={inspected?.partyName ?? ''}
+        status={inspected?.status ?? 'POSTED'}
+        badges={[inspected?.stockReturned ? 'Restocked' : 'Financial Only']}
+        onCopyNumber={() => { if (inspected?.creditNoteNo) { void navigator.clipboard?.writeText(inspected.creditNoteNo); pushToast({ tone: 'info', title: 'Copied', body: inspected.creditNoteNo }); } }}
+        onClose={() => setInspectedRow(null)}
+        overviewCards={inspected ? [
+          { label: 'Original Invoice', value: inspected.originalInvoiceNo || '—', tone: 'indigo', icon: 'sales' },
+          { label: 'Taxable', value: formatInr(inspected.taxableAmount ?? 0), tone: 'info', icon: 'amount' },
+          { label: 'GST Reversal', value: formatInr(Number(inspected.cgstAmount ?? 0) + Number(inspected.sgstAmount ?? 0) + Number(inspected.igstAmount ?? 0)), tone: 'warning', icon: 'tax' },
+          { label: 'Total Amount', value: formatInr(inspected.totalAmount ?? 0), tone: 'danger', icon: 'wallet' },
+        ] : []}
+        tabs={inspected ? [
+          {
+            id: 'items',
+            label: 'Line Items',
+            icon: 'item',
+            badge: inspected.lines?.length ?? 0,
+            content: detailQ.isLoading ? <p className="text-xs erp-fg-neutral m-0">Loading credit note details...</p> : (
+              <div className="space-y-1.5 text-xs">
+                {(inspected.lines ?? []).map((l, i) => (
+                  <div key={String(l.id ?? i)} className="erp-card p-2.5 flex flex-wrap justify-between gap-2">
+                    <span><strong className="erp-mono erp-fg-primary">{l.itemCode}</strong> {l.itemDescription ?? ''} • Qty {l.quantity} • GST {l.gstRate ?? 0}%</span>
+                    <strong className="erp-mono erp-fg-danger">{formatInr(l.totalLineAmount ?? 0)}</strong>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        ) : null}
-      </ModalFrame>
+            ),
+          },
+          {
+            id: 'statutory',
+            label: 'GST & General Ledger Impact',
+            icon: 'ledger',
+            content: (
+              <div className="space-y-2 text-xs">
+                <div className="erp-card p-3">Customer: <strong>{inspected.partyName}</strong> ({inspected.partyGstin || '—'}) • GL Entry: <strong className="erp-mono">{inspected.glEntryId ?? '—'}</strong></div>
+                <div className="erp-card p-3">CGST: <strong>{formatInr(inspected.cgstAmount ?? 0)}</strong> • SGST: <strong>{formatInr(inspected.sgstAmount ?? 0)}</strong> • IGST: <strong>{formatInr(inspected.igstAmount ?? 0)}</strong></div>
+              </div>
+            ),
+          },
+          {
+            id: 'notes',
+            label: 'Notes & Audit',
+            icon: 'audit',
+            content: (
+              <div className="space-y-2 text-xs">
+                <div className="erp-card p-3 flex flex-wrap items-center gap-2">
+                  <span>Original Invoice:</span>
+                  {inspected.originalInvoiceNo ? (
+                    <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'SALE', reference: inspected.originalInvoiceNo, source: 'Credit Note Inspector' })}>{inspected.originalInvoiceNo}</ErpButton>
+                  ) : <strong>—</strong>}
+                  {extractReturnRef(inspected.notes) ? (
+                    <>
+                      <span>• Linked Return:</span>
+                      <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'SALES_RETURN', reference: extractReturnRef(inspected.notes) ?? undefined, source: 'Credit Note Inspector' })}>{extractReturnRef(inspected.notes)}</ErpButton>
+                    </>
+                  ) : null}
+                </div>
+                <div className="erp-card p-3">Notes: {inspected.notes || '—'}</div>
+              </div>
+            ),
+          },
+        ] : []}
+        dockActions={[
+          { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspectedRow(null) },
+        ]}
+      />
 
       <ModalFrame open={createOpen} size="lg" title="Create Credit Note" icon="sales" onClose={() => setCreateOpen(false)}>
         <form

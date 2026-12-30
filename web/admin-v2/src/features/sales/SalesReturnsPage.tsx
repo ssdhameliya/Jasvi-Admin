@@ -7,7 +7,8 @@ import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { QuickDatePresetsBar } from '../../components/erp/FilterBars';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
-import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
 import type { ReturnDetailsDto, ReturnPageDto, ReturnRefundRowDto, ReturnSummaryDto, SaleDto } from '../../core/api/salesTypes';
@@ -64,8 +65,20 @@ export function SalesReturnsPage() {
   const canEmail = hasPermission('SALES.TAB_EMAIL') || hasPermission('COMMUNICATION.CREATE');
   const canWhatsapp = hasPermission('SALES.WHATSAPP') || canEmail;
   const canCancelPerm = hasPermission('SALES.TAB_CANCEL') || canEdit;
+  const { openDeepLink, consumeForView } = useDeepLink();
 
   const modesQ = useLookupValues('PAYMENT_MODE');
+
+  useEffect(() => {
+    const target = consumeForView('sales-returns');
+    if (!target || !target.reference) return;
+    setPreset('ALL');
+    setCustomFrom('');
+    setCustomTo('');
+    setQ(target.reference);
+    setPage(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const bankLookupsQ = useQuery({
     queryKey: ['master', 'lookups', 'BANK_ACCOUNT'],
     enabled: Boolean(refundTarget),
@@ -347,16 +360,26 @@ export function SalesReturnsPage() {
   const remainingRefund = refundTarget ? Math.max(0, Number(refundTarget.total ?? 0) - Number(refundTarget.refund ?? 0)) : 0;
   const afterRefundBalance = Math.max(0, remainingRefund - (Number(refundForm.amount) || 0));
 
+  // Exact 9-column 1:1 parity with Jasvi-Desktop SalesReturns.fxml
   const columns = useMemo<ColumnDef<ReturnSummaryDto & { id: string }>[]>(
     () => [
-      { accessorKey: 'no', header: 'Return #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.no}</span>, meta: { widthPercent: 14 } },
-      { accessorKey: 'date', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.date), meta: { widthPercent: 9 } },
-      { accessorKey: 'invoice', header: 'Invoice #', cell: ({ row }) => <span className="erp-mono erp-fg-indigo">{row.original.invoice || '—'}</span>, meta: { widthPercent: 13 } },
+      { accessorKey: 'no', header: 'Return No.', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.no}</span>, meta: { widthPercent: 13 } },
+      { accessorKey: 'date', header: 'Return Date', cell: ({ row }) => formatBusinessDate(row.original.date), meta: { widthPercent: 9 } },
+      {
+        accessorKey: 'invoice',
+        header: 'Original Invoice',
+        cell: ({ row }) => row.original.invoice ? (
+          <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: 'SALE', reference: row.original.invoice, source: 'Sales Returns' })}>
+            <span className="erp-mono erp-fg-indigo">{row.original.invoice}</span>
+          </ErpButton>
+        ) : '—',
+        meta: { widthPercent: 13 },
+      },
       { accessorKey: 'party', header: 'Customer', meta: { widthPercent: 15 } },
+      { accessorKey: 'total', header: 'Amount (₹)', cell: ({ row }) => <span className="erp-mono erp-fg-warning font-bold">{formatInr(row.original.total ?? 0)}</span>, meta: { widthPercent: 10, align: 'right' } },
       { accessorKey: 'reason', header: 'Reason', meta: { widthPercent: 13 } },
-      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'PENDING'} />, meta: { widthPercent: 11, align: 'center' } },
-      { accessorKey: 'refundStatus', header: 'Refund', cell: ({ row }) => <StatusBadge status={row.original.refundStatus ?? 'UNREFUNDED'} tone="info" />, meta: { widthPercent: 9, align: 'center' } },
-      { accessorKey: 'total', header: 'Total', cell: ({ row }) => <span className="erp-mono erp-fg-warning font-bold">{formatInr(row.original.total ?? 0)}</span>, meta: { widthPercent: 9, align: 'right' } },
+      { accessorKey: 'status', header: 'Return Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'PENDING'} />, meta: { widthPercent: 11, align: 'center' } },
+      { accessorKey: 'refundStatus', header: 'Refund Status', cell: ({ row }) => <StatusBadge status={row.original.refundStatus ?? 'UNREFUNDED'} tone="info" />, meta: { widthPercent: 9, align: 'center' } },
       { id: 'actions', header: 'Actions', cell: ({ row }) => <ActionMenu items={buildActions(row.original)} />, meta: { widthPercent: 7, align: 'center' } },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -427,74 +450,104 @@ export function SalesReturnsPage() {
 
       {createForSale ? <CreateSalesReturnModal open onClose={() => setCreateForSale(null)} invoiceNo={createForSale.invoiceNo} partyId={createForSale.partyId} /> : null}
 
-      <ModalFrame open={Boolean(inspectedNo)} size="lg" title={`Sales Return Details — ${inspectedNo ?? ''}`} icon="return" onClose={() => setInspectedNo(null)}>
-        {detailQ.isLoading ? <p className="text-xs erp-fg-neutral m-0">Loading return details...</p> : detailQ.data ? (
-          <div className="space-y-3 text-xs">
-            <div className="flex flex-wrap gap-1.5">
-              <StatusBadge status={detailQ.data.status ?? 'PENDING'} />
-              <StatusBadge status={detailQ.data.refundStatus ?? 'UNREFUNDED'} tone="info" />
-              <StatusBadge status={`Pending Balance: ${formatInr(Math.max(0, Number(detailQ.data.total ?? 0) - Number(detailQ.data.refund ?? 0)))}`} tone="warning" />
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Invoice</div><strong className="erp-mono">{detailQ.data.invoice}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Customer</div><strong>{detailQ.data.party}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Total</div><strong className="erp-mono erp-fg-warning">{formatInr(detailQ.data.total ?? 0)}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Refunded</div><strong className="erp-mono erp-fg-success">{formatInr(detailQ.data.refund ?? 0)}</strong></div>
-            </div>
-            <div className="space-y-1">
-              <strong>Returned Lines ({detailQ.data.lines?.length ?? 0})</strong>
-              {(detailQ.data.lines ?? []).map((l, i) => (
-                <div key={i} className="erp-card p-2 flex flex-wrap justify-between gap-2">
-                  <span><strong>{l.name ?? l.code}</strong> • {l.quantity} {l.unit ?? ''} • Reason: {l.reason || '—'}</span>
-                  <span className="erp-mono font-bold">{formatInr(l.amount ?? 0)}</span>
-                </div>
-              ))}
-            </div>
-            <div className="space-y-1">
-              <strong>Refund History ({refundsQ.data?.length ?? 0})</strong>
-              {(refundsQ.data ?? []).map((rf) => (
-                <div key={rf.id} className="erp-card p-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <div>{formatBusinessDate(rf.date)} • {rf.mode} • Ref {rf.reference || '—'} • Bank {rf.bankAccount || '—'}</div>
-                    <div className="flex gap-1.5">
-                      <StatusBadge status={rf.status ?? 'RECORDED'} tone="success" />
-                      {rf.emailStatus ? <StatusBadge status={`Email: ${rf.emailStatus}`} tone="info" /> : null}
-                      {rf.notes ? <span className="erp-fg-neutral">{rf.notes}</span> : null}
+      <DocumentInspectionModal
+        open={Boolean(inspectedNo)}
+        icon="return"
+        docNumber={inspectedNo ?? ''}
+        partyName={detailQ.data?.party ?? ''}
+        status={detailQ.data?.status ?? 'PENDING'}
+        badges={detailQ.data ? [detailQ.data.refundStatus ?? 'UNREFUNDED', `Pending: ${formatInr(Math.max(0, Number(detailQ.data.total ?? 0) - Number(detailQ.data.refund ?? 0)))}`] : []}
+        onCopyNumber={() => { if (inspectedNo) { void navigator.clipboard?.writeText(inspectedNo); pushToast({ tone: 'info', title: 'Copied', body: inspectedNo }); } }}
+        onClose={() => setInspectedNo(null)}
+        overviewCards={detailQ.data ? [
+          { label: 'Original Invoice', value: detailQ.data.invoice || '—', tone: 'indigo', icon: 'sales' },
+          { label: 'Customer', value: detailQ.data.party || '—', tone: 'info', icon: 'customer' },
+          { label: 'Total Amount', value: formatInr(detailQ.data.total ?? 0), tone: 'warning', icon: 'amount' },
+          { label: 'Refunded', value: formatInr(detailQ.data.refund ?? 0), tone: 'success', icon: 'wallet' },
+        ] : []}
+        tabs={detailQ.data ? [
+          {
+            id: 'lines',
+            label: `Returned Lines (${detailQ.data.lines?.length ?? 0})`,
+            icon: 'item',
+            content: detailQ.isLoading ? <p className="text-xs erp-fg-neutral m-0">Loading return details...</p> : (
+              <div className="space-y-1.5 text-xs">
+                {(detailQ.data.lines ?? []).map((l, i) => (
+                  <div key={i} className="erp-card p-2.5 flex flex-wrap justify-between gap-2">
+                    <span><strong>{l.name ?? l.code}</strong> • {l.quantity} {l.unit ?? ''} • Reason: {l.reason || '—'}</span>
+                    <span className="erp-mono font-bold erp-fg-warning">{formatInr(l.amount ?? 0)}</span>
+                  </div>
+                ))}
+              </div>
+            ),
+          },
+          {
+            id: 'refunds',
+            label: 'Refunds & Settlements',
+            icon: 'payment',
+            badge: refundsQ.data?.length ?? 0,
+            content: (
+              <div className="space-y-1.5 text-xs">
+                {(refundsQ.data ?? []).length === 0 ? <p className="erp-fg-neutral m-0">No refunds recorded yet.</p> : (refundsQ.data ?? []).map((rf) => (
+                  <div key={rf.id} className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div>{formatBusinessDate(rf.date)} • {rf.mode} • Ref {rf.reference || '—'} • Bank {rf.bankAccount || '—'}</div>
+                      <div className="flex gap-1.5">
+                        <StatusBadge status={rf.status ?? 'RECORDED'} tone="success" />
+                        {rf.emailStatus ? <StatusBadge status={`Email: ${rf.emailStatus}`} tone="info" /> : null}
+                        {rf.notes ? <span className="erp-fg-neutral">{rf.notes}</span> : null}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <strong className="erp-mono erp-fg-success">{formatInr(rf.amount ?? 0)}</strong>
+                      {rf.attachment ? (
+                        <>
+                          <ErpButton
+                            size="sm"
+                            roleVariant="secondary"
+                            icon="attachment"
+                            onClick={async () => {
+                              try {
+                                const blob = await fetchAuthenticatedBlob(`/api/support/return-refunds/${rf.id}/attachment-file`, rf.attachment || 'proof');
+                                window.open(blob.blobUrl, '_blank', 'noopener');
+                              } catch (err) {
+                                pushToast({ tone: 'danger', title: 'Preview Failed', body: err instanceof Error ? err.message : 'Error' });
+                              }
+                            }}
+                          >
+                            Proof
+                          </ErpButton>
+                          {canEdit ? <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => setConfirmState({ title: 'Remove Refund Proof', message: 'Remove proof attachment from this refund?', onConfirm: () => removeProofMut.mutate(rf.id) })}>Remove</ErpButton> : null}
+                        </>
+                      ) : null}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <strong className="erp-mono erp-fg-success">{formatInr(rf.amount ?? 0)}</strong>
-                    {rf.attachment ? (
-                      <>
-                        <ErpButton
-                          size="sm"
-                          roleVariant="secondary"
-                          icon="attachment"
-                          onClick={async () => {
-                            try {
-                              const blob = await fetchAuthenticatedBlob(`/api/support/return-refunds/${rf.id}/attachment-file`, rf.attachment || 'proof');
-                              window.open(blob.blobUrl, '_blank', 'noopener');
-                            } catch (err) {
-                              pushToast({ tone: 'danger', title: 'Preview Failed', body: err instanceof Error ? err.message : 'Error' });
-                            }
-                          }}
-                        >
-                          Proof
-                        </ErpButton>
-                        {canEdit ? <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => setConfirmState({ title: 'Remove Refund Proof', message: 'Remove proof attachment from this refund?', onConfirm: () => removeProofMut.mutate(rf.id) })}>Remove</ErpButton> : null}
-                      </>
-                    ) : null}
-                  </div>
+                ))}
+              </div>
+            ),
+          },
+          {
+            id: 'notes',
+            label: 'Notes & Original Document',
+            icon: 'link',
+            content: (
+              <div className="space-y-2 text-xs">
+                <div className="erp-card p-3 flex flex-wrap items-center gap-2">
+                  <span>Original Invoice:</span>
+                  {detailQ.data.invoice ? (
+                    <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'SALE', reference: detailQ.data?.invoice, source: 'Sales Return Inspector' })}>{detailQ.data.invoice}</ErpButton>
+                  ) : <strong>—</strong>}
                 </div>
-              ))}
-            </div>
-            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t">
-              <ErpButton size="sm" roleVariant="export" icon="pdf" onClick={() => setPreviewNo(detailQ.data?.no ?? null)}>PDF</ErpButton>
-              <ErpButton size="sm" roleVariant="ghost" onClick={() => setInspectedNo(null)}>Close</ErpButton>
-            </div>
-          </div>
-        ) : null}
-      </ModalFrame>
+                <div className="erp-card p-3">Return Date: <strong>{formatBusinessDate(detailQ.data.date)}</strong> • Status: <strong>{detailQ.data.status}</strong></div>
+              </div>
+            ),
+          },
+        ] : []}
+        dockActions={[
+          ...(detailQ.data ? [{ id: 'pdf', label: 'Preview PDF', icon: 'pdf' as const, roleVariant: 'export' as const, onClick: () => setPreviewNo(detailQ.data?.no ?? null) }] : []),
+          { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspectedNo(null) },
+        ]}
+      />
 
       <ModalFrame open={Boolean(reasonTarget)} title={`${reasonTarget?.mode === 'EDIT' ? 'Edit Reason' : 'Reject Return'} — ${reasonTarget?.no ?? ''}`} icon="edit" onClose={() => setReasonTarget(null)}>
         <form

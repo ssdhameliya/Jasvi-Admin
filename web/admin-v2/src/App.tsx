@@ -17,6 +17,7 @@ import { apiRequest, configureHttpClient } from './core/api/httpClient';
 import { SettingsProvider, useSettings } from './core/settings/settingsStore';
 import { ThemeProvider } from './core/ui/ThemeProvider';
 import { WorkspaceTabsProvider, useWorkspaceTabs } from './core/navigation/workspaceTabs';
+import { DeepLinkProvider, parseHashRoute, useDeepLink, writeHashRoute, type DeepLinkView } from './core/navigation/deepLinkRouter';
 import { useGlobalShortcuts } from './core/keyboard/shortcuts';
 import { LoginPage } from './features/auth/LoginPage';
 import { ReauthModal } from './features/auth/ReauthModal';
@@ -99,22 +100,43 @@ function AuthenticatedShell({
   session,
   onLogout,
   onReauthRequired,
+  activeView,
+  setActiveView,
 }: {
   session: AuthSession;
   onLogout: () => void;
   onReauthRequired: () => void;
+  activeView: AppView;
+  setActiveView: (v: AppView) => void;
 }) {
-  const [activeView, setActiveView] = useState<AppView>('dashboard');
   const [editingSale, setEditingSale] = useState<SaleDto | undefined>(undefined);
   const [editingPurchase, setEditingPurchase] = useState<PurchaseDto | undefined>(undefined);
   const [uiKitSubView, setUiKitSubView] = useState('register');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
+  const [notifOpen, setNotifOpen] = useState(false);
   const { pushToast } = useToast();
   const { hydrateFromServer } = useSettings();
   const { tabs, activateTab } = useWorkspaceTabs();
   const { isSuperAdmin, isAdmin, hasPermission } = useAuth();
+  const { openDeepLink } = useDeepLink();
   const hydratedRef = useRef(false);
+
+  const navigateView = useCallback((v: AppView) => {
+    setActiveView(v);
+    writeHashRoute(v);
+  }, [setActiveView]);
+
+  useEffect(() => {
+    const onHash = () => {
+      const parsed = parseHashRoute();
+      if (parsed.view) {
+        setActiveView(parsed.view as AppView);
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [setActiveView]);
 
   useEffect(() => {
     configureHttpClient({
@@ -145,7 +167,14 @@ function AuthenticatedShell({
     queryKey: ['support', 'search', searchText],
     enabled: searchOpen && searchText.trim().length >= 2,
     queryFn: async ({ signal }) =>
-      (await apiRequest<{ module?: string; reference?: string; description?: string; detail?: string }[]>(`/api/support/search?q=${encodeURIComponent(searchText.trim())}`, { signal })).data ?? [],
+      (await apiRequest<{ module?: string; moduleKey?: string; targetFxml?: string; recordId?: number; reference?: string; description?: string; detail?: string }[]>(`/api/support/search?q=${encodeURIComponent(searchText.trim())}`, { signal })).data ?? [],
+  });
+
+  const notifQ = useQuery({
+    queryKey: ['insights', 'notifications', 'center'],
+    enabled: notifOpen,
+    queryFn: async ({ signal }) =>
+      (await apiRequest<{ id?: number; title?: string; message?: string; severity?: string; category?: string; moduleKey?: string; targetFxml?: string; recordId?: number; referenceNo?: string; read?: boolean }[]>('/api/insights/notifications', { signal })).data ?? [],
   });
 
   const navItems = useMemo<NavItem[]>(() => {
@@ -209,20 +238,22 @@ function AuthenticatedShell({
     <AppShell
       navItems={navItems}
       activeNavId={activeView}
-      onSelectNav={(id) => setActiveView(id as AppView)}
+      onSelectNav={(id) => navigateView(id as AppView)}
       onOpenSearch={shortcuts.onSearch}
+      onOpenNotifications={() => setNotifOpen(true)}
+      notificationCount={shellCounts.data?.notifications ?? 0}
     >
       <Suspense fallback={LOADING_FALLBACK}>
         {activeView === 'dashboard' ? <DashboardPage /> : null}
-        {activeView === 'sales' ? <SalesRegisterPage onOpenEditor={(sale) => { setEditingSale(sale); setActiveView('sale-editor'); }} onNavigate={(v) => setActiveView(v)} /> : null}
-        {activeView === 'sale-editor' ? <SaleEditorPage initialSale={editingSale} onDone={() => { setEditingSale(undefined); setActiveView('sales'); }} /> : null}
+        {activeView === 'sales' ? <SalesRegisterPage onOpenEditor={(sale) => { setEditingSale(sale); navigateView('sale-editor'); }} onNavigate={(v) => navigateView(v)} /> : null}
+        {activeView === 'sale-editor' ? <SaleEditorPage initialSale={editingSale} onDone={() => { setEditingSale(undefined); navigateView('sales'); }} /> : null}
         {activeView === 'quotations' ? <QuotationsPage /> : null}
         {activeView === 'enquiries' ? <EnquiriesPage /> : null}
         {activeView === 'sales-returns' ? <SalesReturnsPage /> : null}
         {activeView === 'credit-notes' ? <CreditNotesPage /> : null}
         {activeView === 'customers' ? <CustomersPage /> : null}
-        {activeView === 'purchases' ? <PurchasesRegisterPage onOpenEditor={(p) => { setEditingPurchase(p); setActiveView('purchase-editor'); }} /> : null}
-        {activeView === 'purchase-editor' ? <PurchaseEditorPage initialPurchase={editingPurchase} onDone={() => { setEditingPurchase(undefined); setActiveView('purchases'); }} /> : null}
+        {activeView === 'purchases' ? <PurchasesRegisterPage onOpenEditor={(p) => { setEditingPurchase(p); navigateView('purchase-editor'); }} /> : null}
+        {activeView === 'purchase-editor' ? <PurchaseEditorPage initialPurchase={editingPurchase} onDone={() => { setEditingPurchase(undefined); navigateView('purchases'); }} /> : null}
         {activeView === 'purchase-returns' ? <PurchaseReturnsPage /> : null}
         {activeView === 'debit-notes' ? <DebitNotesPage /> : null}
         {activeView === 'suppliers' ? <SuppliersPage /> : null}
@@ -257,17 +288,19 @@ function AuthenticatedShell({
                   <StatusBadge status={hit.module ?? 'ERP'} tone="info" />
                   <ErpButton
                     size="sm"
-                    roleVariant="ghost"
+                    roleVariant="view"
+                    icon="view"
                     onClick={() => {
-                      const mod = (hit.module ?? '').toUpperCase();
-                      if (mod.includes('SALE') && mod.includes('RETURN')) setActiveView('sales-returns');
-                      else if (mod.includes('SALE')) setActiveView('sales');
-                      else if (mod.includes('QUOT')) setActiveView('quotations');
-                      else if (mod.includes('ENQ')) setActiveView('enquiries');
-                      else if (mod.includes('CREDIT')) setActiveView('credit-notes');
-                      else if (mod.includes('CUST')) setActiveView('customers');
-                      else if (mod.includes('PURCH')) setActiveView('purchases');
-                      else if (mod.includes('ITEM')) setActiveView('items');
+                      const ok = openDeepLink({
+                        moduleKey: hit.moduleKey ?? hit.module,
+                        targetFxml: hit.targetFxml,
+                        reference: hit.reference,
+                        recordId: hit.recordId,
+                        source: 'Global Search',
+                      });
+                      if (!ok) {
+                        pushToast({ tone: 'warning', title: 'Route Unavailable', body: `Could not resolve ${hit.module ?? hit.reference ?? 'record'}.` });
+                      }
                       setSearchOpen(false);
                     }}
                   >
@@ -280,6 +313,46 @@ function AuthenticatedShell({
               <p className="text-xs erp-fg-neutral m-0">No matching records found.</p>
             ) : null}
           </div>
+        </div>
+      </ModalFrame>
+      <ModalFrame open={notifOpen} size="lg" title="Notification Center" icon="notification" onClose={() => setNotifOpen(false)}>
+        <div className="space-y-2 text-xs">
+          {notifQ.isLoading ? <p className="erp-fg-neutral m-0">Loading notifications...</p> : null}
+          {(notifQ.data ?? []).length === 0 && !notifQ.isLoading ? (
+            <p className="erp-fg-neutral m-0">No notifications returned by backend.</p>
+          ) : null}
+          {(notifQ.data ?? []).map((n, idx) => (
+            <div key={String(n.id ?? idx)} className="erp-card p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <strong className="erp-fg-primary">{n.title ?? 'Notification'}</strong>
+                  <StatusBadge status={n.severity ?? (n.read ? 'READ' : 'UNREAD')} />
+                  {n.referenceNo ? <StatusBadge status={n.referenceNo} tone="indigo" /> : null}
+                </div>
+                {n.message ? <div className="erp-fg-neutral">{n.message}</div> : null}
+              </div>
+              {n.referenceNo || n.targetFxml || n.moduleKey ? (
+                <ErpButton
+                  size="sm"
+                  roleVariant="view"
+                  icon="link"
+                  onClick={() => {
+                    const ok = openDeepLink({
+                      moduleKey: n.moduleKey ?? n.category,
+                      targetFxml: n.targetFxml,
+                      reference: n.referenceNo,
+                      recordId: n.recordId,
+                      source: `Notification #${n.id ?? ''}`,
+                    });
+                    if (ok) setNotifOpen(false);
+                    else pushToast({ tone: 'warning', title: 'No Deep Link Target', body: n.referenceNo ?? n.title ?? '' });
+                  }}
+                >
+                  Open Record
+                </ErpButton>
+              ) : null}
+            </div>
+          ))}
         </div>
       </ModalFrame>
     </AppShell>
@@ -323,6 +396,7 @@ function StandaloneUiKit({ onBackToLogin }: { onBackToLogin: () => void }) {
 function AppRoot() {
   const qc = useQueryClient();
   const [session, setSession] = useState<AuthSession | null>(null);
+  const [activeView, setActiveView] = useState<AppView>(() => (parseHashRoute().view as AppView | null) ?? 'dashboard');
   const [mode, setMode] = useState<'login' | 'uikit'>(() =>
     typeof window !== 'undefined' && window.location.pathname.startsWith('/dev/ui-kit') ? 'uikit' : 'login'
   );
@@ -365,8 +439,16 @@ function AppRoot() {
     return (
       <AuthProvider session={session}>
         <WorkspaceTabsProvider initialTabs={[{ id: 'home', title: 'Workspace', icon: 'dashboard', route: '/', closable: false }]}>
-          <AuthenticatedShell session={session} onLogout={() => void handleLogout()} onReauthRequired={handleReauthRequired} />
-          <ReauthModal open={reauthOpen} username={session.username} onSuccess={() => { setReauthOpen(false); void qc.invalidateQueries(); }} onClose={() => setReauthOpen(false)} />
+          <DeepLinkProvider onNavigateView={(v: DeepLinkView) => setActiveView(v as AppView)}>
+            <AuthenticatedShell
+              session={session}
+              onLogout={() => void handleLogout()}
+              onReauthRequired={handleReauthRequired}
+              activeView={activeView}
+              setActiveView={setActiveView}
+            />
+            <ReauthModal open={reauthOpen} username={session.username} onSuccess={() => { setReauthOpen(false); void qc.invalidateQueries(); }} onClose={() => setReauthOpen(false)} />
+          </DeepLinkProvider>
         </WorkspaceTabsProvider>
       </AuthProvider>
     );

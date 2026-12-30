@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../../components/erp/ErpControls';
 import { useToast } from '../../../components/erp/ToastProvider';
-import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
+import { LiveOperationModal, ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../../core/api/httpClient';
 import { buildDocumentRenderUrl, downloadOfficialDocument } from '../../../core/documents/officialDocs';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
@@ -49,21 +49,63 @@ export function EmailDispatchModal({
   const [recipient, setRecipient] = useState(defaultRecipient);
   const [cc, setCc] = useState('');
   const [bcc, setBcc] = useState('');
+  const [showCcBcc, setShowCcBcc] = useState(false);
   const [subject, setSubject] = useState(defaultSubject);
   const [body, setBody] = useState(defaultBody);
   const [attachPdf, setAttachPdf] = useState(Boolean(renderType));
+  const [modeTab, setModeTab] = useState<'EDIT' | 'PREVIEW'>('EDIT');
+  const [liveOp, setLiveOp] = useState<{ open: boolean; stage: 1 | 2 | 3; message: string; progress?: number; logs: string[]; failed: boolean }>({
+    open: false,
+    stage: 1,
+    message: 'Connecting to SMTP server...',
+    logs: [],
+    failed: false,
+  });
   const { pushToast } = useToast();
+  const { state: settings } = useSettings();
 
   useEffect(() => {
     if (open) {
       setRecipient(defaultRecipient);
       setCc('');
       setBcc('');
+      setShowCcBcc(false);
       setSubject(defaultSubject);
       setBody(defaultBody);
       setAttachPdf(Boolean(renderType));
+      setModeTab('EDIT');
+      setLiveOp({ open: false, stage: 1, message: 'Connecting to SMTP server...', logs: [], failed: false });
     }
   }, [open, defaultRecipient, defaultSubject, defaultBody, renderType]);
+
+  const appendLog = (stage: 1 | 2 | 3, message: string, progress?: number, failed = false) => {
+    setLiveOp((prev) => ({
+      open: true,
+      stage,
+      message,
+      progress,
+      logs: [...prev.logs.slice(-3), message],
+      failed,
+    }));
+  };
+
+  const handlePreviewPdf = async () => {
+    if (!renderType) return;
+    try {
+      const res = await fetchAuthenticatedBlob(buildDocumentRenderUrl(renderType, referenceNo, 'PDF'), `${referenceNo}.pdf`);
+      window.open(res.blobUrl, '_blank', 'noopener');
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'PDF Preview Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
+  const handlePreviewHtml = () => {
+    const escapedBody = body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>');
+    const escapedSub = subject.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapedSub}</title></head><body><main><h2>${settings.companyName}</h2><p>${entityType} &bull; ${referenceNo} &bull; To: ${recipient}</p><hr/><div>${escapedBody}</div></main></body></html>`;
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    window.open(url, '_blank', 'noopener');
+  };
 
   const sendMut = useMutation({
     mutationFn: async () => {
@@ -72,9 +114,11 @@ export function EmailDispatchModal({
         throw new Error('Enter one or more valid email addresses separated by ; or ,');
       }
       if (!subject.trim()) throw new Error('Email subject is required.');
+      setLiveOp({ open: true, stage: 1, message: 'Connecting to SMTP server...', progress: 18, logs: ['Connecting to SMTP server...'], failed: false });
       let attachmentName: string | undefined;
       let attachmentBase64: string | undefined;
       if (attachPdf && renderType) {
+        appendLog(1, `Step 1/3: Generating official PDF attachment (${referenceNo}.pdf)...`, 32);
         const res = await fetchAuthenticatedBlob(buildDocumentRenderUrl(renderType, referenceNo, 'PDF'), `${referenceNo}.pdf`);
         const bytes = new Uint8Array(await res.blob.arrayBuffer());
         let binary = '';
@@ -85,11 +129,13 @@ export function EmailDispatchModal({
         attachmentBase64 = btoa(binary);
         URL.revokeObjectURL(res.blobUrl);
       }
+      const loggedRecip = recipients.join(', ');
+      appendLog(1, `Step 1/3: Transmitting email to ${loggedRecip}...`, 55);
       const templateKey = entityType === 'SALE' ? 'sale' : entityType === 'QUOTATION' ? 'quote' : entityType === 'SALES_RETURN' ? 'sales_return' : undefined;
       const resp = await apiRequest<{ success?: boolean; message?: string }>('/api/authority/email', {
         method: 'POST',
         body: {
-          recipient: recipients.join(', '),
+          recipient: loggedRecip,
           recipientCc: cc.trim() || undefined,
           recipientBcc: bcc.trim() || undefined,
           subject: subject.trim(),
@@ -102,61 +148,119 @@ export function EmailDispatchModal({
           templateKey,
         },
       });
-      if (resp.data && resp.data.success !== false && entityType === 'SALE' && entityId > 0) {
+      if (resp.data && resp.data.success === false) {
+        throw new Error(resp.data.message ?? 'Email delivery rejected by server.');
+      }
+      appendLog(2, 'Step 2/3: Recording communication status in audit register...', 82);
+      if (entityType === 'SALE' && entityId > 0) {
         await apiRequest(`/api/operations/sales/email-sent/${entityId}`, { method: 'POST' }).catch(() => undefined);
       }
+      appendLog(3, `Step 3/3: Email delivery complete — ${referenceNo} sent to ${loggedRecip}`, 100);
       return resp;
     },
     onSuccess: (res) => {
-      if (res.data && res.data.success === false) {
-        pushToast({ tone: 'danger', title: 'Email Rejected', body: res.data.message });
-        return;
-      }
       pushToast({ tone: 'success', title: 'Email Sent', body: res.data?.message ?? `Dispatched to ${recipient}` });
       onSent?.();
-      onClose();
     },
-    onError: (err) => pushToast({ tone: 'danger', title: 'Email Failed', body: err instanceof Error ? err.message : 'Error' }),
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : 'Error';
+      appendLog(3, `Delivery failed: ${msg}`, 0, true);
+      pushToast({ tone: 'danger', title: 'Email Failed', body: msg });
+    },
   });
 
   return (
-    <ModalFrame open={open} size="lg" title={`Send Email — ${referenceNo}`} icon="email" onClose={onClose}>
-      <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); sendMut.mutate(); }}>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <FormField label="Recipient Email(s)" icon="email" required htmlFor="em-to">
-            <ErpInput id="em-to" value={recipient} placeholder="name@company.com; copy@company.com" onChange={(e) => setRecipient(e.target.value)} />
+    <>
+      <ModalFrame open={open && !liveOp.open} size="lg" title={`Send Email — ${referenceNo}`} subtitle={`Official ${entityType} transmission • ${settings.companyName}`} icon="email" onClose={onClose}>
+        <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); sendMut.mutate(); }}>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex-1 min-w-64">
+              <FormField label="Recipient Email(s)" icon="email" required htmlFor="em-to">
+                <ErpInput id="em-to" value={recipient} placeholder="name@company.com; copy@company.com" onChange={(e) => setRecipient(e.target.value)} />
+              </FormField>
+            </div>
+            <ErpButton size="sm" roleVariant="secondary" icon="edit" onClick={() => setShowCcBcc((v) => !v)}>
+              {showCcBcc ? 'Hide CC/BCC' : 'CC / BCC'}
+            </ErpButton>
+          </div>
+          {showCcBcc ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <FormField label="CC (optional)" icon="email" htmlFor="em-cc">
+                <ErpInput id="em-cc" value={cc} onChange={(e) => setCc(e.target.value)} />
+              </FormField>
+              <FormField label="BCC (optional)" icon="email" htmlFor="em-bcc">
+                <ErpInput id="em-bcc" value={bcc} onChange={(e) => setBcc(e.target.value)} />
+              </FormField>
+            </div>
+          ) : null}
+          <FormField label="Subject" icon="edit" required htmlFor="em-sub">
+            <ErpInput id="em-sub" value={subject} onChange={(e) => setSubject(e.target.value)} />
           </FormField>
-          <FormField label="CC (optional)" icon="email" htmlFor="em-cc">
-            <ErpInput id="em-cc" value={cc} onChange={(e) => setCc(e.target.value)} />
-          </FormField>
-          <FormField label="BCC (optional)" icon="email" htmlFor="em-bcc">
-            <ErpInput id="em-bcc" value={bcc} onChange={(e) => setBcc(e.target.value)} />
-          </FormField>
-        </div>
-        <FormField label="Subject" icon="edit" required htmlFor="em-sub">
-          <ErpInput id="em-sub" value={subject} onChange={(e) => setSubject(e.target.value)} />
-        </FormField>
-        <FormField label="Message Body" icon="edit" required htmlFor="em-body">
-          <ErpTextarea id="em-body" rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
-        </FormField>
-        {renderType ? (
-          <ErpButton
-            size="sm"
-            roleVariant={attachPdf ? 'primary' : 'ghost'}
-            icon="attachment"
-            onClick={() => setAttachPdf((v) => !v)}
-          >
-            {attachPdf ? `Attached: ${referenceNo}.pdf` : 'Attach Official PDF'}
-          </ErpButton>
-        ) : null}
-        <div className="flex justify-end gap-2">
-          <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
-          <ErpButton type="submit" roleVariant="comms" icon="send" disabled={sendMut.isPending || !recipient.trim()}>
-            {sendMut.isPending ? 'Sending...' : 'Send Email'}
-          </ErpButton>
-        </div>
-      </form>
-    </ModalFrame>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-2">
+              <ErpButton size="sm" roleVariant={modeTab === 'EDIT' ? 'primary' : 'ghost'} icon="edit" onClick={() => setModeTab('EDIT')}>Edit Text</ErpButton>
+              <ErpButton size="sm" roleVariant={modeTab === 'PREVIEW' ? 'primary' : 'ghost'} icon="view" onClick={() => setModeTab('PREVIEW')}>Executive Preview</ErpButton>
+            </div>
+            <ErpButton size="sm" roleVariant="secondary" icon="view" onClick={handlePreviewHtml}>Preview HTML in Browser</ErpButton>
+          </div>
+          {modeTab === 'EDIT' ? (
+            <FormField label="Message Body" icon="edit" required htmlFor="em-body">
+              <ErpTextarea id="em-body" rows={10} value={body} onChange={(e) => setBody(e.target.value)} />
+            </FormField>
+          ) : (
+            <div className="erp-card p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-base font-extrabold">{settings.companyName}</div>
+                  <div className="text-xs erp-fg-neutral">To: {recipient || '—'} {cc ? `• CC: ${cc}` : ''}</div>
+                </div>
+                <StatusBadge status={`${entityType} • ${referenceNo}`} tone="indigo" />
+              </div>
+              <div className="text-sm font-bold">{subject || '—'}</div>
+              <div className="text-xs whitespace-pre-wrap leading-relaxed">{body || '—'}</div>
+            </div>
+          )}
+          {renderType ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <ErpButton
+                size="sm"
+                roleVariant={attachPdf ? 'primary' : 'ghost'}
+                icon="attachment"
+                onClick={() => setAttachPdf((v) => !v)}
+              >
+                {attachPdf ? `Attached: ${referenceNo}.pdf` : 'Attach Official PDF'}
+              </ErpButton>
+              {attachPdf ? (
+                <ErpButton size="sm" roleVariant="view" icon="pdf" onClick={() => void handlePreviewPdf()}>
+                  Preview PDF
+                </ErpButton>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
+            <ErpButton type="submit" roleVariant="comms" icon="send" disabled={sendMut.isPending || !recipient.trim()}>
+              {sendMut.isPending ? 'Sending...' : 'Send Email'}
+            </ErpButton>
+          </div>
+        </form>
+      </ModalFrame>
+      <LiveOperationModal
+        open={liveOp.open}
+        title={`Sending ${entityType} Email`}
+        stage={liveOp.stage}
+        stageLabels={['1. SMTP & PDF', '2. Audit Register', '3. Complete']}
+        statusMessage={liveOp.message}
+        progressPercent={liveOp.progress}
+        logs={liveOp.logs}
+        failed={liveOp.failed}
+        onClose={() => {
+          const failed = liveOp.failed;
+          setLiveOp((p) => ({ ...p, open: false }));
+          if (!failed && liveOp.stage === 3) onClose();
+        }}
+      />
+    </>
   );
 }
 
@@ -193,6 +297,13 @@ export function WhatsappDispatchModal({
   const [phone, setPhone] = useState(defaultPhone);
   const [message, setMessage] = useState(defaultMessage);
   const [channelId, setChannelId] = useState('');
+  const [waLive, setWaLive] = useState<{ open: boolean; stage: 1 | 2 | 3; message: string; progress?: number; logs: string[]; failed: boolean }>({
+    open: false,
+    stage: 1,
+    message: 'Connecting to WhatsApp Business Engine...',
+    logs: [],
+    failed: false,
+  });
   const { pushToast } = useToast();
   const { isAdmin } = useAuth();
 
@@ -200,6 +311,7 @@ export function WhatsappDispatchModal({
     if (open) {
       setPhone(defaultPhone);
       setMessage(defaultMessage);
+      setWaLive({ open: false, stage: 1, message: 'Connecting to WhatsApp Business Engine...', logs: [], failed: false });
     }
   }, [open, defaultPhone, defaultMessage]);
 
@@ -219,67 +331,116 @@ export function WhatsappDispatchModal({
 
   const sendMut = useMutation({
     mutationFn: async () => {
-      if (documentType === 'ENQUIRY') {
-        return apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-text', {
-          method: 'POST',
-          body: { recipientPhone: phone.trim(), message, channelId: channelId ? Number(channelId) : undefined, templateKey: 'enquiry_client_ack', includeSignature: false },
-        });
-      }
-      const templateKey = documentType === 'SALE' ? 'sale' : documentType === 'QUOTATION' ? 'quote' : documentType === 'SALES_RETURN' ? 'sales_return' : undefined;
-      return apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-document', {
-        method: 'POST',
-        body: {
-          documentType,
-          documentNumber,
-          documentId,
-          channelId: channelId ? Number(channelId) : undefined,
-          recipientPhone: phone.trim(),
-          customMessage: message,
-          rowVersion,
-          templateKey,
-          includeSignature: false,
-        },
+      const phones = phone.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
+      if (phones.length === 0) throw new Error('Enter at least one recipient phone number.');
+      setWaLive({
+        open: true,
+        stage: 1,
+        message: `Step 1/3: Validating ${phones.length} recipient(s)...`,
+        progress: 25,
+        logs: ['Connecting to WhatsApp Business Engine...', `Step 1/3: Validating ${phones.length} recipient(s)...`],
+        failed: false,
       });
+      setWaLive((p) => ({
+        ...p,
+        stage: 2,
+        message: `Step 2/3: Transmitting ${documentType} ${documentNumber} to WhatsApp...`,
+        progress: 65,
+        logs: [...p.logs.slice(-3), `Step 2/3: Transmitting ${documentType} ${documentNumber} to WhatsApp...`],
+      }));
+      const resp = documentType === 'ENQUIRY'
+        ? await apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-text', {
+            method: 'POST',
+            body: { recipientPhone: phones.join(', '), message, channelId: channelId ? Number(channelId) : undefined, templateKey: 'enquiry_client_ack', includeSignature: false },
+          })
+        : await apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-document', {
+            method: 'POST',
+            body: {
+              documentType,
+              documentNumber,
+              documentId,
+              channelId: channelId ? Number(channelId) : undefined,
+              recipientPhone: phones.join(', '),
+              customMessage: message,
+              rowVersion,
+              templateKey: documentType === 'SALE' ? 'sale' : documentType === 'QUOTATION' ? 'quote' : documentType === 'SALES_RETURN' ? 'sales_return' : undefined,
+              includeSignature: false,
+            },
+          });
+      if (resp.data && resp.data.success === false) {
+        throw new Error(resp.data.message ?? 'WhatsApp delivery rejected by server.');
+      }
+      setWaLive((p) => ({
+        ...p,
+        stage: 3,
+        message: `Step 3/3: Dispatched via WhatsApp to ${phones.length} recipient(s)`,
+        progress: 100,
+        logs: [...p.logs.slice(-3), `Step 3/3: Dispatched via WhatsApp to ${phones.length} recipient(s)`],
+      }));
+      return resp;
     },
     onSuccess: (res) => {
-      if (res.data && res.data.success === false) {
-        pushToast({ tone: 'danger', title: 'WhatsApp Failed', body: res.data.message });
-        return;
-      }
       pushToast({ tone: 'success', title: 'WhatsApp Sent', body: res.data?.message ?? documentNumber });
       onSent?.();
-      onClose();
     },
-    onError: (err) => pushToast({ tone: 'danger', title: 'WhatsApp Failed', body: err instanceof Error ? err.message : 'Error' }),
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : 'Error';
+      setWaLive((p) => ({
+        open: true,
+        stage: 3,
+        message: `WhatsApp failed: ${msg}`,
+        progress: 0,
+        failed: true,
+        logs: [...p.logs.slice(-3), `WhatsApp failed: ${msg}`],
+      }));
+      pushToast({ tone: 'danger', title: 'WhatsApp Failed', body: msg });
+    },
   });
 
   return (
-    <ModalFrame open={open} title={`Send WhatsApp — ${documentNumber}`} icon="whatsapp" onClose={onClose}>
-      <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); sendMut.mutate(); }}>
-        <FormField label="Recipient Phone" icon="phone" required htmlFor="wa-ph">
-          <ErpInput id="wa-ph" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+9198XXXXXXXX" />
-        </FormField>
-        <FormField label="WhatsApp Channel" icon="whatsapp" htmlFor="wa-ch">
-          <ErpSelect id="wa-ch" value={channelId} onChange={(e) => setChannelId(e.target.value)}>
-            <option value="">Default Channel</option>
-            {(channelsQ.data ?? []).map((ch) => (
-              <option key={ch.id} value={String(ch.id)}>
-                {ch.displayName ?? ch.channelCode} ({ch.phoneNumber ?? '—'})
-              </option>
-            ))}
-          </ErpSelect>
-        </FormField>
-        <FormField label="Message" icon="chat" required htmlFor="wa-msg">
-          <ErpTextarea id="wa-msg" rows={4} value={message} onChange={(e) => setMessage(e.target.value)} />
-        </FormField>
-        <div className="flex justify-end gap-2">
-          <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
-          <ErpButton type="submit" roleVariant="save" icon="whatsapp" disabled={sendMut.isPending || !phone.trim()}>
-            {sendMut.isPending ? 'Sending...' : 'Send WhatsApp'}
-          </ErpButton>
-        </div>
-      </form>
-    </ModalFrame>
+    <>
+      <ModalFrame open={open && !waLive.open} size="lg" title={`Send WhatsApp — ${documentNumber}`} subtitle="Direct delivery via WhatsApp Business Engine" icon="whatsapp" onClose={onClose}>
+        <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); sendMut.mutate(); }}>
+          <FormField label="Recipient Phone" icon="phone" required htmlFor="wa-ph">
+            <ErpInput id="wa-ph" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+9198XXXXXXXX" />
+          </FormField>
+          <FormField label="WhatsApp Channel" icon="whatsapp" htmlFor="wa-ch">
+            <ErpSelect id="wa-ch" value={channelId} onChange={(e) => setChannelId(e.target.value)}>
+              <option value="">Default Channel</option>
+              {(channelsQ.data ?? []).map((ch) => (
+                <option key={ch.id} value={String(ch.id)}>
+                  {ch.displayName ?? ch.channelCode} ({ch.phoneNumber ?? '—'})
+                </option>
+              ))}
+            </ErpSelect>
+          </FormField>
+          <FormField label="Message" icon="chat" required htmlFor="wa-msg">
+            <ErpTextarea id="wa-msg" rows={9} value={message} onChange={(e) => setMessage(e.target.value)} />
+          </FormField>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
+            <ErpButton type="submit" roleVariant="save" icon="whatsapp" disabled={sendMut.isPending || !phone.trim()}>
+              {sendMut.isPending ? 'Sending...' : 'Send WhatsApp'}
+            </ErpButton>
+          </div>
+        </form>
+      </ModalFrame>
+      <LiveOperationModal
+        open={waLive.open}
+        title={`Sending WhatsApp — ${documentNumber}`}
+        stage={waLive.stage}
+        stageLabels={['1. Validate', '2. Transmit WAHA', '3. Complete']}
+        statusMessage={waLive.message}
+        progressPercent={waLive.progress}
+        logs={waLive.logs}
+        failed={waLive.failed}
+        onClose={() => {
+          const failed = waLive.failed;
+          setWaLive((p) => ({ ...p, open: false }));
+          if (!failed && waLive.stage === 3) onClose();
+        }}
+      />
+    </>
   );
 }
 
@@ -350,7 +511,7 @@ export function OfficialDocPreviewModal({
     >
       {loading ? <p className="text-xs erp-fg-neutral m-0">Rendering authenticated official PDF...</p> : null}
       {error ? <div className="erp-card p-3 erp-tone-danger text-xs font-semibold">{error}</div> : null}
-      {blobUrl ? <iframe title={docNumber} src={blobUrl} className="w-full h-[65vh] border rounded" /> : null}
+      {blobUrl ? <iframe title={docNumber} src={blobUrl} className="w-full h-[76vh] border rounded" /> : null}
     </ModalFrame>
   );
 }
