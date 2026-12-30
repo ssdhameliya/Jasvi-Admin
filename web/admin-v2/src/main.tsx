@@ -4,6 +4,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App } from './App';
 import './styles/index.css';
 
+const PRELOAD_RELOAD_KEY = 'jasvi.admin.preload_reload_at';
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const last = Number(window.sessionStorage.getItem(PRELOAD_RELOAD_KEY) ?? '0');
+    const now = Date.now();
+    if (now - last < 10_000) return;
+    window.sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(now));
+  } catch {
+    // Proceed with one-time reload even if sessionStorage is unavailable
+  }
+  event.preventDefault();
+  window.location.reload();
+});
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
