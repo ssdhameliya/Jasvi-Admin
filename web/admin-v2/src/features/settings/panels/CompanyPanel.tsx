@@ -1,0 +1,179 @@
+import {
+  ErpDatePicker,
+  ErpIcon,
+  ErpInput,
+  ErpSelect,
+  ErpToggleSwitch,
+  FormField,
+} from '../../../components/erp/ErpControls';
+import { AssetCard } from './AssetCard';
+import { getVal, isBool, type SettingsPanelProps } from './types';
+
+const BUSINESS_TYPES = [
+  'MANUFACTURING',
+  'TRADING',
+  'SERVICES',
+  'PROPRIETORSHIP',
+  'PARTNERSHIP',
+  'PRIVATE LIMITED',
+  'LLP',
+  'DISTRIBUTION',
+];
+
+const INDUSTRIES = [
+  'ENGINEERING',
+  'INDUSTRIAL VALVES & PIPING',
+  'CERAMICS & TILES',
+  'TEXTILES',
+  'CHEMICALS',
+  'AUTOMOTIVE',
+  'ELECTRONICS',
+  'PHARMACEUTICALS',
+  'OTHER',
+];
+
+const BG_SCOPES = [
+  { value: 'ALL_PANELS', label: 'All Panels (Startup, Auth & Workspace)' },
+  { value: 'AUTH_ONLY', label: 'Auth Screens Only (Splash, Login, Registration)' },
+  { value: 'WORKSPACE_ONLY', label: 'Main Workspace Only' },
+];
+
+const BG_INTENSITIES = [
+  { value: '0.12', label: 'Subtle (12%)' },
+  { value: '0.25', label: 'Balanced (25%)' },
+  { value: '0.40', label: 'Rich (40%)' },
+  { value: '0.55', label: 'Vivid (55%)' },
+];
+
+export function CompanyPanel({ values, draft, setField, saveImmediate }: SettingsPanelProps) {
+  const companyName = getVal(values, draft, 'company.name');
+  const bgEnabled = isBool(getVal(values, draft, 'ui.panelBackground.enabled', 'true'), true);
+
+  return (
+    <div className="space-y-4">
+      <div className="erp-settings-section space-y-3">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2 font-bold text-sm">
+            <ErpIcon name="company" size={16} tone="primary" />
+            <span>Company &amp; Billing</span>
+          </div>
+          <p className="erp-field-hint m-0">Business identity, primary contact details, statutory IDs, and application branding.</p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <FormField label="Company Name" icon="company" htmlFor="cmp-name" required>
+            <ErpInput id="cmp-name" value={companyName} placeholder="Enter company name" onChange={(e) => setField('company.name', e.target.value)} />
+          </FormField>
+          <FormField label="Phone" icon="phone" htmlFor="cmp-phone">
+            <ErpInput id="cmp-phone" value={getVal(values, draft, 'company.phone')} placeholder="Enter phone number" onChange={(e) => setField('company.phone', e.target.value)} />
+          </FormField>
+          <FormField label="Company Email" icon="email" htmlFor="cmp-email">
+            <ErpInput id="cmp-email" type="email" value={getVal(values, draft, 'company.email')} placeholder="company@example.com" onChange={(e) => setField('company.email', e.target.value)} />
+          </FormField>
+          <FormField label="GSTIN" icon="tax" htmlFor="cmp-gstin">
+            <ErpInput id="cmp-gstin" value={getVal(values, draft, 'company.gstin')} placeholder="15-digit GSTIN" onChange={(e) => setField('company.gstin', e.target.value.toUpperCase())} />
+          </FormField>
+
+          <FormField label="PAN" icon="key" htmlFor="cmp-pan">
+            <ErpInput id="cmp-pan" value={getVal(values, draft, 'company.pan')} placeholder="10-digit PAN" onChange={(e) => setField('company.pan', e.target.value.toUpperCase())} />
+          </FormField>
+          <FormField label="Business Type" icon="tag" htmlFor="cmp-btype">
+            <ErpSelect id="cmp-btype" value={getVal(values, draft, 'company.businessType', 'MANUFACTURING')} onChange={(e) => setField('company.businessType', e.target.value)}>
+              {BUSINESS_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </ErpSelect>
+          </FormField>
+          <FormField label="Industry" icon="layers" htmlFor="cmp-ind">
+            <ErpSelect id="cmp-ind" value={getVal(values, draft, 'company.industry', 'ENGINEERING')} onChange={(e) => setField('company.industry', e.target.value)}>
+              {INDUSTRIES.map((i) => <option key={i} value={i}>{i}</option>)}
+            </ErpSelect>
+          </FormField>
+          <FormField label="Financial Year Start" icon="calendar" htmlFor="cmp-fy">
+            <ErpDatePicker id="cmp-fy" value={getVal(values, draft, 'company.financialYearStart', '2026-04-01')} onChange={(v) => setField('company.financialYearStart', v)} />
+          </FormField>
+
+          <FormField label="Application Display Name" icon="dashboard" htmlFor="cmp-appname" hint="Inherited automatically from Company Name above">
+            <ErpInput id="cmp-appname" value={companyName} disabled placeholder="Uses Company Name" />
+          </FormField>
+          <FormField label="Application Tagline" icon="tag" htmlFor="cmp-apptag">
+            <ErpInput id="cmp-apptag" value={getVal(values, draft, 'application.tagline')} placeholder="Business Management Suite" onChange={(e) => setField('application.tagline', e.target.value)} />
+          </FormField>
+          <div className="md:col-span-2">
+            <FormField label="Startup Message" icon="activity" htmlFor="cmp-startmsg">
+              <ErpInput id="cmp-startmsg" value={getVal(values, draft, 'application.startingText')} placeholder="Starting your company..." onChange={(e) => setField('application.startingText', e.target.value)} />
+            </FormField>
+          </div>
+        </div>
+      </div>
+
+      <div className="erp-settings-section space-y-3">
+        <div className="flex items-center gap-2 font-bold text-sm">
+          <ErpIcon name="layers" size={16} tone="purple" />
+          <span>Application Branding</span>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          <div className="lg:col-span-2">
+            <AssetCard
+              title="Application Banner"
+              purpose="Wide application artwork • Recommended 1600 × 320"
+              resourceKey="application.banner"
+              configuredPath={values['application.bannerPath']}
+              emptyText="No application banner selected"
+              onUploaded={(name) => saveImmediate('application.bannerPath', name)}
+              onRemoved={() => saveImmediate('application.bannerPath', '')}
+            />
+          </div>
+          <AssetCard
+            title="Application Mark / Splash Logo"
+            purpose="Small square mark shown below the banner • Recommended 512 × 512"
+            resourceKey="application.mark"
+            configuredPath={values['application.markPath']}
+            emptyText="No application mark selected"
+            onUploaded={(name) => saveImmediate('application.markPath', name)}
+            onRemoved={() => saveImmediate('application.markPath', '')}
+          />
+        </div>
+
+        <div className="erp-settings-subcard space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-semibold text-xs">Screen Panel Background Image</div>
+              <div className="erp-field-hint">Subtle widescreen background shown behind whitespace areas • Recommended 1920 × 1080</div>
+            </div>
+            <ErpToggleSwitch
+              checked={bgEnabled}
+              onChange={(next) => setField('ui.panelBackground.enabled', String(next))}
+              label="Enable Screen Background"
+              tone="primary"
+            />
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <AssetCard
+              title="Panel Background Artwork"
+              purpose="Applied with automatic Light/Dark readability tint"
+              resourceKey="application.background"
+              configuredPath={values['ui.panelBackground.path']}
+              emptyText="No background image selected"
+              onUploaded={(name) => saveImmediate('ui.panelBackground.path', name)}
+              onRemoved={() => saveImmediate('ui.panelBackground.path', '')}
+            />
+            <div className="space-y-3">
+              <FormField label="Apply Background To" icon="dashboard" htmlFor="bg-scope">
+                <ErpSelect id="bg-scope" value={getVal(values, draft, 'ui.panelBackground.scope', 'ALL_PANELS')} onChange={(e) => setField('ui.panelBackground.scope', e.target.value)}>
+                  {BG_SCOPES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </ErpSelect>
+              </FormField>
+              <FormField label="Background Visibility" icon="view" htmlFor="bg-opacity">
+                <ErpSelect id="bg-opacity" value={getVal(values, draft, 'ui.panelBackground.opacity', '0.25')} onChange={(e) => setField('ui.panelBackground.opacity', e.target.value)}>
+                  {BG_INTENSITIES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </ErpSelect>
+              </FormField>
+              <div className="erp-settings-impact">
+                A Light/Dark readability tint automatically preserves card contrast and text legibility.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

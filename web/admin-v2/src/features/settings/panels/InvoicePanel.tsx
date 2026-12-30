@@ -1,0 +1,128 @@
+import { ErpIcon, ErpInput, ErpSelect, ErpTextarea, FormField } from '../../../components/erp/ErpControls';
+import { AssetCard } from './AssetCard';
+import { getVal, type SettingsPanelProps } from './types';
+
+const CURRENCIES = ['INR (₹)', 'USD ($)', 'EUR (€)', 'GBP (£)', 'AED'];
+const TIMEZONES = ['Asia/Kolkata', 'UTC', 'Asia/Dubai', 'Europe/London', 'America/New_York'];
+const DATE_FORMATS = ['DD-MM-YYYY', 'DD/MM/YYYY', 'DD MMM YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY'];
+const TIME_FORMATS = ['hh:mm:ss a', 'hh:mm a', 'HH:mm:ss', 'HH:mm'];
+const QR_MODES = [
+  { value: 'CHALLENGE_REQUIRED', label: 'Challenge Required (Mobile / Amount or Staff PIN)' },
+  { value: 'SUMMARY_ONLY', label: 'Summary Only (Hide Box Items)' },
+  { value: 'OPEN_PUBLIC', label: 'Open Public (Show Full Dispatch Details)' },
+];
+
+export function InvoicePanel({ values, draft, setField, saveImmediate }: SettingsPanelProps) {
+  return (
+    <div className="space-y-4">
+      <div className="erp-settings-section space-y-3">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2 font-bold text-sm">
+            <ErpIcon name="sales" size={16} tone="orange" />
+            <span>Invoice &amp; Delivery</span>
+          </div>
+          <p className="erp-field-hint m-0">
+            Company address, invoice identity, regional formatting (stored under canonical company.* keys), and dispatch QR privacy defaults.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <FormField label="Company Address" icon="company" htmlFor="inv-addr">
+            <ErpTextarea id="inv-addr" rows={3} value={getVal(values, draft, 'company.address')} onChange={(e) => setField('company.address', e.target.value)} />
+          </FormField>
+          <FormField label="Default Ship-to Address" icon="challan" htmlFor="inv-ship">
+            <ErpTextarea id="inv-ship" rows={3} value={getVal(values, draft, 'company.shipAddress')} onChange={(e) => setField('company.shipAddress', e.target.value)} />
+          </FormField>
+
+          <FormField label="State / Place of Supply" icon="warehouse" htmlFor="inv-state">
+            <ErpInput id="inv-state" value={getVal(values, draft, 'company.state')} placeholder="Gujarat (24)" onChange={(e) => setField('company.state', e.target.value)} />
+          </FormField>
+          <FormField label="Currency" icon="amount" htmlFor="inv-curr">
+            <ErpSelect id="inv-curr" value={getVal(values, draft, 'company.currency', 'INR (₹)')} onChange={(e) => setField('company.currency', e.target.value)}>
+              {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </ErpSelect>
+          </FormField>
+
+          <FormField label="Time Zone" icon="clock" htmlFor="inv-tz">
+            <ErpSelect id="inv-tz" value={getVal(values, draft, 'company.timeZone', 'Asia/Kolkata')} onChange={(e) => setField('company.timeZone', e.target.value)}>
+              {TIMEZONES.map((z) => <option key={z} value={z}>{z}</option>)}
+            </ErpSelect>
+          </FormField>
+          <FormField label="Date Format" icon="calendar" htmlFor="inv-df">
+            <ErpSelect id="inv-df" value={getVal(values, draft, 'company.dateFormat', 'DD-MM-YYYY')} onChange={(e) => setField('company.dateFormat', e.target.value)}>
+              {DATE_FORMATS.map((f) => <option key={f} value={f}>{f}</option>)}
+            </ErpSelect>
+          </FormField>
+
+          <FormField label="Time Format / Timestamp" icon="clock" htmlFor="inv-tf">
+            <ErpSelect id="inv-tf" value={getVal(values, draft, 'company.timeFormat', 'hh:mm:ss a')} onChange={(e) => setField('company.timeFormat', e.target.value)}>
+              {TIME_FORMATS.map((f) => <option key={f} value={f}>{f}</option>)}
+            </ErpSelect>
+          </FormField>
+          <FormField label="Company Website" icon="link" htmlFor="inv-web">
+            <ErpInput id="inv-web" value={getVal(values, draft, 'company.website')} placeholder="www.company.com" onChange={(e) => setField('company.website', e.target.value)} />
+          </FormField>
+
+          <FormField label="Business Tagline" icon="tag" htmlFor="inv-tag">
+            <ErpInput id="inv-tag" value={getVal(values, draft, 'company.tagline')} placeholder="Enter business tagline" onChange={(e) => setField('company.tagline', e.target.value)} />
+          </FormField>
+          <FormField label="Public URL for HTML View" icon="link" htmlFor="inv-puburl">
+            <ErpInput id="inv-puburl" value={getVal(values, draft, 'company.publicPortalUrl')} placeholder="https://api.jasviindustries.in" onChange={(e) => setField('company.publicPortalUrl', e.target.value)} />
+          </FormField>
+
+          <FormField
+            label="Dispatch QR Privacy Mode"
+            icon="qr"
+            htmlFor="inv-qrmode"
+            hint="Controls whether phone QR scans hide box items or require Customer Mobile / Staff PIN."
+          >
+            <ErpSelect id="inv-qrmode" value={getVal(values, draft, 'business.dispatch.qr.mode', 'CHALLENGE_REQUIRED')} onChange={(e) => setField('business.dispatch.qr.mode', e.target.value)}>
+              {QR_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </ErpSelect>
+          </FormField>
+          <FormField
+            label="Staff Dispatch QR PIN"
+            icon="lock"
+            htmlFor="inv-qrpin"
+            hint="Optional 4–8 digit unlock PIN for staff to view full box items on mobile."
+          >
+            <ErpInput id="inv-qrpin" type="password" value={getVal(values, draft, 'business.dispatch.qr.accessCode')} placeholder="Optional 4-8 digit unlock PIN" onChange={(e) => setField('business.dispatch.qr.accessCode', e.target.value)} />
+          </FormField>
+
+          <div className="md:col-span-2">
+            <FormField label="Invoice Terms" icon="ledger" htmlFor="inv-terms">
+              <ErpTextarea id="inv-terms" rows={4} value={getVal(values, draft, 'company.terms')} onChange={(e) => setField('company.terms', e.target.value)} />
+            </FormField>
+          </div>
+        </div>
+      </div>
+
+      <div className="erp-settings-section space-y-3">
+        <div className="flex items-center gap-2 font-bold text-sm">
+          <ErpIcon name="attachment" size={16} tone="purple" />
+          <span>Branding, Logo &amp; Signature</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <AssetCard
+            title="Invoice Logo"
+            purpose="Invoices, quotations, returns and generated PDFs • PNG preferred"
+            resourceKey="company.logo"
+            configuredPath={values['company.logoPath']}
+            emptyText="No logo selected"
+            onUploaded={(name) => saveImmediate('company.logoPath', name)}
+            onRemoved={() => saveImmediate('company.logoPath', '')}
+          />
+          <AssetCard
+            title="Authorized Signature"
+            purpose="Authorized sign-off on supported business documents • Transparent PNG preferred"
+            resourceKey="company.signature"
+            configuredPath={values['company.signaturePath']}
+            emptyText="No signature selected"
+            onUploaded={(name) => saveImmediate('company.signaturePath', name)}
+            onRemoved={() => saveImmediate('company.signaturePath', '')}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
