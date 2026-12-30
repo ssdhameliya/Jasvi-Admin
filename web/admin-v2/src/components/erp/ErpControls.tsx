@@ -148,3 +148,103 @@ export function ErpDatePicker({
     />
   );
 }
+
+export function ErpToggleSwitch({
+  checked,
+  onChange,
+  label,
+  description,
+  disabled,
+  id,
+  tone = 'success',
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+  id?: string;
+  tone?: SemanticTone;
+}) {
+  return (
+    <label className={`erp-switch ${disabled ? 'erp-switch-disabled' : ''}`.trim()} htmlFor={id}>
+      <input
+        id={id}
+        type="checkbox"
+        className="erp-switch-input"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className={`erp-switch-track ${checked ? `erp-switch-on-${tone}` : ''}`.trim()} aria-hidden="true">
+        <span className="erp-switch-thumb" />
+      </span>
+      <span className="erp-switch-copy">
+        <span className="erp-switch-label">{label}</span>
+        {description ? <span className="erp-field-hint">{description}</span> : null}
+      </span>
+    </label>
+  );
+}
+
+export function ErpProgressBar({
+  value,
+  max = 100,
+  tone = 'success',
+  label,
+}: {
+  value: number;
+  max?: number;
+  tone?: SemanticTone;
+  label?: string;
+}) {
+  const safeMax = max > 0 ? max : 100;
+  const clamped = Math.max(0, Math.min(safeMax, Number.isFinite(value) ? value : 0));
+  return (
+    <progress
+      className={`erp-progress erp-progress-${tone}`.trim()}
+      value={clamped}
+      max={safeMax}
+      aria-label={label ?? 'Progress'}
+    />
+  );
+}
+
+export function ErpFileButton({
+  accept,
+  onFile,
+  label = 'Add / Replace',
+  icon = 'import',
+  roleVariant = 'primary',
+  size = 'sm',
+  disabled,
+}: {
+  accept?: string;
+  onFile: (file: File) => void;
+  label?: string;
+  icon?: IconKey;
+  roleVariant?: ButtonRole;
+  size?: 'sm' | 'md' | 'lg';
+  disabled?: boolean;
+}) {
+  const sizeClass = size === 'sm' ? 'erp-btn-sm' : size === 'lg' ? 'erp-btn-lg' : '';
+  const iconEntry = getIconEntry(icon);
+  const IconComp = iconEntry.icon;
+  return (
+    <label className={`erp-btn erp-btn-${roleVariant} ${sizeClass} ${disabled ? 'opacity-50 pointer-events-none' : ''}`.trim()}>
+      <IconComp size={size === 'sm' ? 13 : 15} aria-hidden="true" />
+      <span>{label}</span>
+      <input
+        type="file"
+        accept={accept}
+        disabled={disabled}
+        className="erp-sr-only"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) onFile(file);
+        }}
+      />
+    </label>
+  );
+}
