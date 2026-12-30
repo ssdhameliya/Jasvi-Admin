@@ -1,0 +1,38 @@
+import { getIconEntry, type IconKey, type SemanticTone } from '../../core/ui/iconRegistry';
+
+export interface KpiCardItem {
+  id: string;
+  label: string;
+  value: string;
+  icon: IconKey;
+  tone: SemanticTone;
+  sublabel?: string;
+}
+
+export function KpiCardRow({ items }: { items: readonly KpiCardItem[] }) {
+  return (
+    <section className="erp-kpi-grid" aria-label="Key Performance Indicators">
+      {items.map((item) => {
+        const Icon = getIconEntry(item.icon).icon;
+        return (
+          <article key={item.id} className="erp-kpi-card" style={{ borderLeftColor: `var(--tone-${item.tone})` }}>
+            <div style={{ minWidth: 0 }}>
+              <div className={`erp-fg-${item.tone}`} style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                {item.label}
+              </div>
+              <div className={`erp-fg-${item.tone} erp-mono`} style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: '0.2rem' }}>
+                {item.value}
+              </div>
+              {item.sublabel ? (
+                <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>{item.sublabel}</div>
+              ) : null}
+            </div>
+            <div className={`erp-kpi-icon erp-tone-${item.tone}`}>
+              <Icon size={18} aria-hidden="true" />
+            </div>
+          </article>
+        );
+      })}
+    </section>
+  );
+}

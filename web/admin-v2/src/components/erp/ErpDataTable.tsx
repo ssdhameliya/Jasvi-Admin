@@ -1,0 +1,220 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import {
+  flexRender,
+  getCoreRowModel,
+  useReactTable,
+  type ColumnDef,
+  type RowSelectionState,
+  type VisibilityState,
+} from '@tanstack/react-table';
+import { Columns3, Download } from 'lucide-react';
+import { ErpButton } from './ErpControls';
+
+export interface ErpColumnMeta {
+  widthPercent?: number;
+  align?: 'left' | 'right' | 'center';
+}
+
+export interface ErpDataTableProps<TData extends { id: string | number }> {
+  data: readonly TData[];
+  columns: readonly ColumnDef<TData>[];
+  selectable?: boolean;
+  toolbarLeft?: ReactNode;
+  toolbarRight?: ReactNode;
+  footerTotals?: Record<string, ReactNode>;
+  page?: number;
+  pageSize?: number;
+  totalRows?: number;
+  onPageChange?: (nextPage: number) => void;
+  onExportCsv?: () => void;
+  emptyMessage?: string;
+}
+
+export function ErpDataTable<TData extends { id: string | number }>({
+  data,
+  columns,
+  selectable = false,
+  toolbarLeft,
+  toolbarRight,
+  footerTotals,
+  page = 1,
+  pageSize = 25,
+  totalRows,
+  onPageChange,
+  onExportCsv,
+  emptyMessage = 'No records match the current filters.',
+}: ErpDataTableProps<TData>) {
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
+  const [showColPicker, setShowColPicker] = useState(false);
+
+  const tableColumns = useMemo<ColumnDef<TData>[]>(() => {
+    if (!selectable) return [...columns];
+    const selectCol: ColumnDef<TData> = {
+      id: '__select',
+      header: ({ table }) => (
+        <input
+          type="checkbox"
+          aria-label="Select all rows"
+          checked={table.getIsAllRowsSelected()}
+          onChange={table.getToggleAllRowsSelectedHandler()}
+        />
+      ),
+      cell: ({ row }) => (
+        <input
+          type="checkbox"
+          aria-label={`Select row ${row.id}`}
+          checked={row.getIsSelected()}
+          onChange={row.getToggleSelectedHandler()}
+        />
+      ),
+      meta: { widthPercent: 4, align: 'center' } satisfies ErpColumnMeta,
+    };
+    return [selectCol, ...columns];
+  }, [columns, selectable]);
+
+  const table = useReactTable({
+    data: [...data],
+    columns: tableColumns,
+    state: { rowSelection, columnVisibility },
+    onRowSelectionChange: setRowSelection,
+    onColumnVisibilityChange: setColumnVisibility,
+    getCoreRowModel: getCoreRowModel(),
+    getRowId: (row) => String(row.id),
+  });
+
+  const total = totalRows ?? data.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const selectedCount = Object.values(rowSelection).filter(Boolean).length;
+
+  return (
+    <div className="erp-table-card">
+      <div className="erp-table-toolbar">
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+          {toolbarLeft}
+          {selectedCount > 0 ? <span className="erp-badge erp-tone-primary">{selectedCount} selected</span> : null}
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem', position: 'relative' }}>
+          {toolbarRight}
+          {onExportCsv ? (
+            <ErpButton roleVariant="export" size="sm" onClick={onExportCsv}>
+              <Download size={13} /> CSV
+            </ErpButton>
+          ) : null}
+          <ErpButton roleVariant="secondary" size="sm" onClick={() => setShowColPicker((p) => !p)}>
+            <Columns3 size={13} /> Columns
+          </ErpButton>
+          {showColPicker ? (
+            <div className="erp-action-menu-popover" style={{ position: 'absolute', top: '2.2rem', right: 0 }}>
+              {table
+                .getAllLeafColumns()
+                .filter((col) => col.id !== '__select')
+                .map((col) => (
+                  <label key={col.id} className="erp-action-menu-item" style={{ color: 'var(--text-primary)' }}>
+                    <input type="checkbox" checked={col.getIsVisible()} onChange={col.getToggleVisibilityHandler()} />
+                    <span>{typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id}</span>
+                  </label>
+                ))}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="erp-table-scroll">
+        <table className="erp-table">
+          <colgroup>
+            {table.getVisibleLeafColumns().map((col) => {
+              const meta = col.columnDef.meta as ErpColumnMeta | undefined;
+              return <col key={col.id} style={meta?.widthPercent ? { width: `${meta.widthPercent}%` } : undefined} />;
+            })}
+          </colgroup>
+          <thead>
+            {table.getHeaderGroups().map((hg) => (
+              <tr key={hg.id}>
+                {hg.headers.map((header) => {
+                  const meta = header.column.columnDef.meta as ErpColumnMeta | undefined;
+                  const alignClass =
+                    meta?.align === 'right'
+                      ? 'erp-table-align-right'
+                      : meta?.align === 'center'
+                        ? 'erp-table-align-center'
+                        : '';
+                  return (
+                    <th key={header.id} className={alignClass}>
+                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                    </th>
+                  );
+                })}
+              </tr>
+            ))}
+          </thead>
+          <tbody>
+            {table.getRowModel().rows.length === 0 ? (
+              <tr>
+                <td colSpan={table.getVisibleLeafColumns().length} className="erp-table-align-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>
+                  {emptyMessage}
+                </td>
+              </tr>
+            ) : (
+              table.getRowModel().rows.map((row) => (
+                <tr key={row.id}>
+                  {row.getVisibleCells().map((cell) => {
+                    const meta = cell.column.columnDef.meta as ErpColumnMeta | undefined;
+                    const alignClass =
+                      meta?.align === 'right'
+                        ? 'erp-table-align-right'
+                        : meta?.align === 'center'
+                          ? 'erp-table-align-center'
+                          : '';
+                    return (
+                      <td key={cell.id} className={alignClass}>
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))
+            )}
+          </tbody>
+          {footerTotals ? (
+            <tfoot>
+              <tr>
+                {table.getVisibleLeafColumns().map((col) => {
+                  const meta = col.columnDef.meta as ErpColumnMeta | undefined;
+                  const alignClass =
+                    meta?.align === 'right'
+                      ? 'erp-table-align-right'
+                      : meta?.align === 'center'
+                        ? 'erp-table-align-center'
+                        : '';
+                  return (
+                    <td key={col.id} className={alignClass}>
+                      {footerTotals[col.id] ?? null}
+                    </td>
+                  );
+                })}
+              </tr>
+            </tfoot>
+          ) : null}
+        </table>
+      </div>
+
+      <div className="erp-table-pagination">
+        <span>
+          Showing <strong>{data.length}</strong> of <strong>{total}</strong> records
+        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+          <ErpButton roleVariant="secondary" size="sm" disabled={page <= 1} onClick={() => onPageChange?.(page - 1)}>
+            Prev
+          </ErpButton>
+          <span>
+            Page <strong>{page}</strong> / {totalPages}
+          </span>
+          <ErpButton roleVariant="secondary" size="sm" disabled={page >= totalPages} onClick={() => onPageChange?.(page + 1)}>
+            Next
+          </ErpButton>
+        </div>
+      </div>
+    </div>
+  );
+}

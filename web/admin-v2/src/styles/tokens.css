@@ -1,0 +1,279 @@
+/* Single Source of Truth for Light & Dark Theme Parity (UI Lock 3 enforces 100% key match) */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --bg-app: #f1f5f9;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #f8fafc;
+  --bg-surface-elevated: #ffffff;
+  --bg-sidebar: #0f172a;
+  --bg-sidebar-hover: #1e293b;
+  --bg-sidebar-active: #0e7490;
+  --bg-topbar: #ffffff;
+  --bg-table-header: #f1f5f9;
+  --bg-table-row-hover: #ecfeff;
+  --bg-table-stripe: #f8fafc;
+  --bg-overlay: rgba(15, 23, 42, 0.55);
+
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --text-inverse: #f8fafc;
+  --text-sidebar: #cbd5e1;
+  --text-sidebar-active: #ffffff;
+
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --border-focus: #0891b2;
+
+  /* Semantic ERP tones (Rule 5, 6, 8, 11) */
+  --tone-primary: #0e7490;
+  --tone-primary-bg: #ecfeff;
+  --tone-primary-border: #a5f3fc;
+
+  --tone-success: #047857;
+  --tone-success-bg: #ecfdf5;
+  --tone-success-border: #a7f3d0;
+
+  --tone-warning: #b45309;
+  --tone-warning-bg: #fffbeb;
+  --tone-warning-border: #fde68a;
+
+  --tone-danger: #be123c;
+  --tone-danger-bg: #fff1f2;
+  --tone-danger-border: #fecdd3;
+
+  --tone-info: #1d4ed8;
+  --tone-info-bg: #eff6ff;
+  --tone-info-border: #bfdbfe;
+
+  --tone-indigo: #4338ca;
+  --tone-indigo-bg: #eef2ff;
+  --tone-indigo-border: #c7d2fe;
+
+  --tone-purple: #7e22ce;
+  --tone-purple-bg: #faf5ff;
+  --tone-purple-border: #e9d5ff;
+
+  --tone-teal: #0f766e;
+  --tone-teal-bg: #f0fdfa;
+  --tone-teal-border: #99f6e4;
+
+  --tone-orange: #c2410c;
+  --tone-orange-bg: #fff7ed;
+  --tone-orange-border: #fed7aa;
+
+  --tone-pink: #be185d;
+  --tone-pink-bg: #fdf2f8;
+  --tone-pink-border: #fbcfe8;
+
+  --tone-neutral: #475569;
+  --tone-neutral-bg: #f1f5f9;
+  --tone-neutral-border: #cbd5e1;
+
+  /* Button roles (13 semantic roles) */
+  --btn-primary-bg: #0e7490;
+  --btn-primary-fg: #ffffff;
+  --btn-success-bg: #059669;
+  --btn-success-fg: #ffffff;
+  --btn-danger-bg: #e11d48;
+  --btn-danger-fg: #ffffff;
+  --btn-warning-bg: #d97706;
+  --btn-warning-fg: #ffffff;
+  --btn-info-bg: #2563eb;
+  --btn-info-fg: #ffffff;
+  --btn-secondary-bg: #e2e8f0;
+  --btn-secondary-fg: #0f172a;
+
+  /* Environment badge */
+  --env-uat-bg: #fef3c7;
+  --env-uat-fg: #92400e;
+  --env-prod-bg: #d1fae5;
+  --env-prod-fg: #065f46;
+
+  /* Geometry & elevation */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 6px 18px rgba(15, 23, 42, 0.09);
+  --shadow-lg: 0 18px 42px rgba(15, 23, 42, 0.18);
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-app: #0b1120;
+  --bg-surface: #111827;
+  --bg-surface-muted: #172033;
+  --bg-surface-elevated: #1e293b;
+  --bg-sidebar: #070b14;
+  --bg-sidebar-hover: #172033;
+  --bg-sidebar-active: #0891b2;
+  --bg-topbar: #0f172a;
+  --bg-table-header: #1e293b;
+  --bg-table-row-hover: #163044;
+  --bg-table-stripe: #141c2d;
+  --bg-overlay: rgba(2, 6, 23, 0.74);
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-inverse: #0f172a;
+  --text-sidebar: #94a3b8;
+  --text-sidebar-active: #ffffff;
+
+  --border-subtle: #1e293b;
+  --border-strong: #334155;
+  --border-focus: #22d3ee;
+
+  --tone-primary: #22d3ee;
+  --tone-primary-bg: rgba(34, 211, 238, 0.14);
+  --tone-primary-border: rgba(34, 211, 238, 0.35);
+
+  --tone-success: #34d399;
+  --tone-success-bg: rgba(52, 211, 153, 0.14);
+  --tone-success-border: rgba(52, 211, 153, 0.35);
+
+  --tone-warning: #fbbf24;
+  --tone-warning-bg: rgba(251, 191, 36, 0.14);
+  --tone-warning-border: rgba(251, 191, 36, 0.35);
+
+  --tone-danger: #fb7185;
+  --tone-danger-bg: rgba(251, 113, 133, 0.14);
+  --tone-danger-border: rgba(251, 113, 133, 0.35);
+
+  --tone-info: #60a5fa;
+  --tone-info-bg: rgba(96, 165, 250, 0.14);
+  --tone-info-border: rgba(96, 165, 250, 0.35);
+
+  --tone-indigo: #818cf8;
+  --tone-indigo-bg: rgba(129, 140, 248, 0.14);
+  --tone-indigo-border: rgba(129, 140, 248, 0.35);
+
+  --tone-purple: #c084fc;
+  --tone-purple-bg: rgba(192, 132, 252, 0.14);
+  --tone-purple-border: rgba(192, 132, 252, 0.35);
+
+  --tone-teal: #2dd4bf;
+  --tone-teal-bg: rgba(45, 212, 191, 0.14);
+  --tone-teal-border: rgba(45, 212, 191, 0.35);
+
+  --tone-orange: #fb923c;
+  --tone-orange-bg: rgba(251, 146, 60, 0.14);
+  --tone-orange-border: rgba(251, 146, 60, 0.35);
+
+  --tone-pink: #f472b6;
+  --tone-pink-bg: rgba(244, 114, 182, 0.14);
+  --tone-pink-border: rgba(244, 114, 182, 0.35);
+
+  --tone-neutral: #94a3b8;
+  --tone-neutral-bg: rgba(148, 163, 184, 0.14);
+  --tone-neutral-border: rgba(148, 163, 184, 0.32);
+
+  --btn-primary-bg: #0891b2;
+  --btn-primary-fg: #ffffff;
+  --btn-success-bg: #059669;
+  --btn-success-fg: #ffffff;
+  --btn-danger-bg: #e11d48;
+  --btn-danger-fg: #ffffff;
+  --btn-warning-bg: #d97706;
+  --btn-warning-fg: #ffffff;
+  --btn-info-bg: #2563eb;
+  --btn-info-fg: #ffffff;
+  --btn-secondary-bg: #1e293b;
+  --btn-secondary-fg: #e2e8f0;
+
+  --env-uat-bg: rgba(251, 191, 36, 0.18);
+  --env-uat-fg: #fcd34d;
+  --env-prod-bg: rgba(52, 211, 153, 0.18);
+  --env-prod-fg: #6ee7b7;
+
+  --shadow-sm: 0 1px 2px rgba(2, 6, 23, 0.4);
+  --shadow-md: 0 8px 22px rgba(2, 6, 23, 0.5);
+  --shadow-lg: 0 22px 48px rgba(2, 6, 23, 0.65);
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+}
+
+/* Global base resets mapped to theme tokens */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Reusable semantic tone utilities */
+.erp-tone-primary { color: var(--tone-primary); background: var(--tone-primary-bg); border-color: var(--tone-primary-border); }
+.erp-tone-success { color: var(--tone-success); background: var(--tone-success-bg); border-color: var(--tone-success-border); }
+.erp-tone-warning { color: var(--tone-warning); background: var(--tone-warning-bg); border-color: var(--tone-warning-border); }
+.erp-tone-danger  { color: var(--tone-danger);  background: var(--tone-danger-bg);  border-color: var(--tone-danger-border); }
+.erp-tone-info    { color: var(--tone-info);    background: var(--tone-info-bg);    border-color: var(--tone-info-border); }
+.erp-tone-indigo  { color: var(--tone-indigo);  background: var(--tone-indigo-bg);  border-color: var(--tone-indigo-border); }
+.erp-tone-purple  { color: var(--tone-purple);  background: var(--tone-purple-bg);  border-color: var(--tone-purple-border); }
+.erp-tone-teal    { color: var(--tone-teal);    background: var(--tone-teal-bg);    border-color: var(--tone-teal-border); }
+.erp-tone-orange  { color: var(--tone-orange);  background: var(--tone-orange-bg);  border-color: var(--tone-orange-border); }
+.erp-tone-pink    { color: var(--tone-pink);    background: var(--tone-pink-bg);    border-color: var(--tone-pink-border); }
+.erp-tone-neutral { color: var(--tone-neutral); background: var(--tone-neutral-bg); border-color: var(--tone-neutral-border); }
+
+.erp-fg-primary { color: var(--tone-primary); }
+.erp-fg-success { color: var(--tone-success); }
+.erp-fg-warning { color: var(--tone-warning); }
+.erp-fg-danger  { color: var(--tone-danger); }
+.erp-fg-info    { color: var(--tone-info); }
+.erp-fg-indigo  { color: var(--tone-indigo); }
+.erp-fg-purple  { color: var(--tone-purple); }
+.erp-fg-teal    { color: var(--tone-teal); }
+.erp-fg-orange  { color: var(--tone-orange); }
+.erp-fg-pink    { color: var(--tone-pink); }
+.erp-fg-neutral { color: var(--tone-neutral); }
+
+.erp-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.erp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.erp-env-pill {
+  padding: 0.15rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.erp-env-uat { background: var(--env-uat-bg); color: var(--env-uat-fg); }
+.erp-env-prod { background: var(--env-prod-bg); color: var(--env-prod-fg); }
+
+.erp-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }

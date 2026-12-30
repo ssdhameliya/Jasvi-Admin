@@ -1,0 +1,113 @@
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { apiRequest } from '../api/httpClient';
+import { configureBusinessClock, type ClockConfig } from '../clock/businessClock';
+
+export const CORE_MODULE_FLAGS = [
+  'module.gl.enabled',
+  'module.gst.enabled',
+  'module.briefing.daily',
+  'module.briefing.email',
+  'module.briefing.whatsapp',
+  'module.inventory.batchSerialTracking',
+  'module.collections.enabled',
+  'module.bankRules.enabled',
+  'module.bankRules.autoApplyOnImport',
+  'module.bankRules.suggestOnImport',
+  'module.einvoice.liveApi',
+  'module.eway.automation',
+  'module.godown.perLineAllocation',
+  'module.sale.autoGodownSwitchPrompt',
+] as const;
+
+export const MAKER_CHECKER_FLAGS = [
+  'maker_checker.return.enabled',
+  'maker_checker.credit_debit_note.enabled',
+  'maker_checker.quotation.enabled',
+  'maker_checker.finance_voucher.enabled',
+  'maker_checker.journal.enabled',
+  'maker_checker.gst_statutory.enabled',
+  'maker_checker.item_master.enabled',
+  'maker_checker.party_master.enabled',
+  'maker_checker.master_data.enabled',
+  'maker_checker.stock_adjustment.enabled',
+  'maker_checker.document_delete_cancel.enabled',
+  'maker_checker.data_loader.enabled',
+] as const;
+
+export interface SettingsState {
+  values: Record<string, string>;
+  hydrated: boolean;
+  companyName: string;
+  environment: 'LOCAL' | 'UAT' | 'PROD';
+}
+
+interface SettingsContextValue {
+  state: SettingsState;
+  isFlagEnabled: (key: string, defaultValue?: boolean) => boolean;
+  getSetting: (key: string, fallback?: string) => string;
+  hydrateFromServer: () => Promise<void>;
+  applySnapshot: (values: Record<string, string>, meta?: Partial<Pick<SettingsState, 'companyName' | 'environment'>>) => void;
+}
+
+const SettingsContext = createContext<SettingsContextValue | null>(null);
+
+export function SettingsProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<SettingsState>({
+    values: {},
+    hydrated: false,
+    companyName: 'Jasvi Industries',
+    environment: 'UAT',
+  });
+
+  const applySnapshot = useCallback(
+    (values: Record<string, string>, meta?: Partial<Pick<SettingsState, 'companyName' | 'environment'>>) => {
+      const pattern = values['ui.date.pattern'] as ClockConfig['datePattern'] | undefined;
+      const tz = values['company.timezone'];
+      configureBusinessClock({
+        ...(tz ? { timezone: tz } : {}),
+        ...(pattern ? { datePattern: pattern } : {}),
+      });
+      setState((prev) => ({
+        values: { ...prev.values, ...values },
+        hydrated: true,
+        companyName: meta?.companyName ?? values['company.name'] ?? prev.companyName,
+        environment: meta?.environment ?? prev.environment,
+      }));
+    },
+    []
+  );
+
+  const hydrateFromServer = useCallback(async () => {
+    const res = await apiRequest<Record<string, string>>('/api/support/settings');
+    if (res.data && typeof res.data === 'object') {
+      applySnapshot(res.data);
+    }
+  }, [applySnapshot]);
+
+  const isFlagEnabled = useCallback(
+    (key: string, defaultValue = true) => {
+      const raw = state.values[key];
+      if (raw === undefined) return defaultValue;
+      return raw.toLowerCase() === 'true' || raw === '1';
+    },
+    [state.values]
+  );
+
+  const getSetting = useCallback(
+    (key: string, fallback = '') => state.values[key] ?? fallback,
+    [state.values]
+  );
+
+  const value = useMemo(
+    () => ({ state, isFlagEnabled, getSetting, hydrateFromServer, applySnapshot }),
+    [state, isFlagEnabled, getSetting, hydrateFromServer, applySnapshot]
+  );
+
+  return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
+}
+
+export function useSettings(): SettingsContextValue {
+  const ctx = useContext(SettingsContext);
+  if (!ctx) throw new Error('useSettings must be used within SettingsProvider');
+  return ctx;
+}

@@ -40,3 +40,10 @@ Downloads/
 # Python cache
 __pycache__/
 *.pyc
+
+# Web Admin v2 (Vite / Node)
+web/admin-v2/node_modules/
+web/admin-v2/dist/
+web/admin-v2/.vite/
+web/admin-v2/test-results/
+

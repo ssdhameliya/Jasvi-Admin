@@ -1,6 +1,9 @@
 name: Deploy Jasvi Web Admin Studio
 
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
@@ -26,13 +29,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy-uat:
-    name: 1. Deploy to UAT Testing Environment
+  ci-gate:
+    name: 1. Build & Verify Admin v2 (Quality Gate)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/admin-v2/package-lock.json
+
+      - name: Install Dependencies
+        working-directory: web/admin-v2
+        run: npm ci
+
+      - name: Run Full Quality Gate (Typecheck, ESLint Locks 1-2, Vitest Locks 3-4, Build)
+        working-directory: web/admin-v2
+        run: npm run gate
+
+      - name: Upload Verified Admin v2 Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-v2-dist
+          path: web/admin-v2/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy-uat:
+    name: 2. Deploy to UAT Testing Environment
+    needs: ci-gate
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download Verified Admin v2 Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: admin-v2-dist
+          path: dist
 
       - name: Setup SSH Authentication & Speed Optimizer
         run: |
@@ -51,22 +90,29 @@ jobs:
             StrictHostKeyChecking accept-new
           EOF
 
-      - name: Upload Web Assets to UAT (Admin Studio)
+      - name: Atomic Deploy Admin v2 to UAT (With One-Time Legacy Backup)
         run: |
-          # 1. Package Admin Studio locally
-          tar -czf /tmp/web_uat_admin.tar.gz -C web/admin .
-          # 2. Upload over multiplexed compressed SSH connection
-                    scp /tmp/web_uat_admin.tar.gz ${{ secrets.DSE_UAT_SSH_USER }}@${{ secrets.DSE_UAT_SSH_HOST }}:/tmp/web_uat_admin.tar.gz
-          
-          # 3. Fast unpack and permission sync
+          tar -czf /tmp/web_uat_admin.tar.gz -C dist .
+          scp /tmp/web_uat_admin.tar.gz ${{ secrets.DSE_UAT_SSH_USER }}@${{ secrets.DSE_UAT_SSH_HOST }}:/tmp/web_uat_admin.tar.gz
+
           ssh ${{ secrets.DSE_UAT_SSH_USER }}@${{ secrets.DSE_UAT_SSH_HOST }} '
-            sudo mkdir -p /srv/dse-erp/web/admin &&
-            sudo tar -xzf /tmp/web_uat_admin.tar.gz --no-same-owner -C /srv/dse-erp/web/admin/ &&
-            sudo ln -sfn . /srv/dse-erp/web/admin/admin &&
-            sudo chmod -R a+rX /srv/dse-erp/web/admin &&
+            set -euo pipefail
+            sudo rm -rf /srv/dse-erp/web/admin-next
+            sudo mkdir -p /srv/dse-erp/web/admin-next
+            sudo tar -xzf /tmp/web_uat_admin.tar.gz --no-same-owner -C /srv/dse-erp/web/admin-next/
+            sudo ln -sfn . /srv/dse-erp/web/admin-next/admin
+            sudo chmod -R a+rX /srv/dse-erp/web/admin-next
             if command -v chcon >/dev/null 2>&1; then
-              sudo chcon -R -t httpd_sys_content_t /srv/dse-erp/web/admin 2>/dev/null || true
-            fi &&
+              sudo chcon -R -t httpd_sys_content_t /srv/dse-erp/web/admin-next 2>/dev/null || true
+            fi
+            if [ -d /srv/dse-erp/web/admin ] && [ ! -e /srv/dse-erp/web/admin-legacy-backup ]; then
+              sudo cp -a /srv/dse-erp/web/admin /srv/dse-erp/web/admin-legacy-backup
+            fi
+            sudo rm -rf /srv/dse-erp/web/admin-prev
+            if [ -d /srv/dse-erp/web/admin ]; then
+              sudo mv /srv/dse-erp/web/admin /srv/dse-erp/web/admin-prev
+            fi
+            sudo mv /srv/dse-erp/web/admin-next /srv/dse-erp/web/admin
             rm -f /tmp/web_uat_admin.tar.gz
           '
 
@@ -74,6 +120,7 @@ jobs:
         run: |
           UAT_ERP=$(curl -fsSL https://erp-uat.jasviindustries.in)
           echo "$UAT_ERP" | grep -q "Jasvi Industries ERP"
+          echo "$UAT_ERP" | grep -q "/assets/"
           READY=0
           for i in {1..20}; do
             if curl -fsSL https://erp-uat.jasviindustries.in/api/runtime/health 2>/dev/null | grep -q '"ready":true'; then
@@ -86,20 +133,20 @@ jobs:
             echo "UAT backend runtime did not report ready within 40s"
             exit 1
           fi
-          echo "UAT Web Admin Studio and Backend Runtime verified and LIVE!"
+          echo "UAT Web Admin v2 and Backend Runtime verified and LIVE!"
 
   deploy-prod:
-    name: 2. Deploy to Production Environment (After UAT)
+    name: 3. Deploy to Production Environment (Manual Approval Only)
     needs: deploy-uat
     runs-on: ubuntu-latest
-    if: |
-      startsWith(github.ref, 'refs/tags/web-v') ||
-      github.ref == 'refs/heads/main' ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'uat-then-prod')
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'uat-then-prod'
     timeout-minutes: 10
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+      - name: Download Verified Admin v2 Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: admin-v2-dist
+          path: dist
 
       - name: Setup SSH Authentication & Speed Optimizer
         run: |
@@ -118,22 +165,29 @@ jobs:
             StrictHostKeyChecking accept-new
           EOF
 
-      - name: Upload Web Assets to PROD (Admin Studio)
+      - name: Atomic Deploy Admin v2 to PROD (With One-Time Legacy Backup)
         run: |
-          # 1. Package Admin Studio locally
-          tar -czf /tmp/web_prod_admin.tar.gz -C web/admin .
-          # 2. Upload over multiplexed compressed SSH connection
-                    scp /tmp/web_prod_admin.tar.gz ${{ secrets.DSE_PROD_SSH_USER }}@${{ secrets.DSE_PROD_SSH_HOST }}:/tmp/web_prod_admin.tar.gz
-          
-          # 3. Fast unpack and permission sync
+          tar -czf /tmp/web_prod_admin.tar.gz -C dist .
+          scp /tmp/web_prod_admin.tar.gz ${{ secrets.DSE_PROD_SSH_USER }}@${{ secrets.DSE_PROD_SSH_HOST }}:/tmp/web_prod_admin.tar.gz
+
           ssh ${{ secrets.DSE_PROD_SSH_USER }}@${{ secrets.DSE_PROD_SSH_HOST }} '
-            sudo mkdir -p /srv/dse-erp/web/admin &&
-            sudo tar -xzf /tmp/web_prod_admin.tar.gz --no-same-owner -C /srv/dse-erp/web/admin/ &&
-            sudo ln -sfn . /srv/dse-erp/web/admin/admin &&
-            sudo chmod -R a+rX /srv/dse-erp/web/admin &&
+            set -euo pipefail
+            sudo rm -rf /srv/dse-erp/web/admin-next
+            sudo mkdir -p /srv/dse-erp/web/admin-next
+            sudo tar -xzf /tmp/web_prod_admin.tar.gz --no-same-owner -C /srv/dse-erp/web/admin-next/
+            sudo ln -sfn . /srv/dse-erp/web/admin-next/admin
+            sudo chmod -R a+rX /srv/dse-erp/web/admin-next
             if command -v chcon >/dev/null 2>&1; then
-              sudo chcon -R -t httpd_sys_content_t /srv/dse-erp/web/admin 2>/dev/null || true
-            fi &&
+              sudo chcon -R -t httpd_sys_content_t /srv/dse-erp/web/admin-next 2>/dev/null || true
+            fi
+            if [ -d /srv/dse-erp/web/admin ] && [ ! -e /srv/dse-erp/web/admin-legacy-backup ]; then
+              sudo cp -a /srv/dse-erp/web/admin /srv/dse-erp/web/admin-legacy-backup
+            fi
+            sudo rm -rf /srv/dse-erp/web/admin-prev
+            if [ -d /srv/dse-erp/web/admin ]; then
+              sudo mv /srv/dse-erp/web/admin /srv/dse-erp/web/admin-prev
+            fi
+            sudo mv /srv/dse-erp/web/admin-next /srv/dse-erp/web/admin
             rm -f /tmp/web_prod_admin.tar.gz
           '
 
@@ -141,6 +195,7 @@ jobs:
         run: |
           PROD_ERP=$(curl -fsSL https://erp.jasviindustries.in)
           echo "$PROD_ERP" | grep -q "Jasvi Industries ERP"
+          echo "$PROD_ERP" | grep -q "/assets/"
           READY=0
           for i in {1..20}; do
             if curl -fsSL https://erp.jasviindustries.in/api/runtime/health 2>/dev/null | grep -q '"ready":true'; then
@@ -153,4 +208,4 @@ jobs:
             echo "PROD backend runtime did not report ready within 40s"
             exit 1
           fi
-          echo "PROD Web Admin Studio and Backend Runtime verified and LIVE!"
+          echo "PROD Web Admin v2 and Backend Runtime verified and LIVE!"
