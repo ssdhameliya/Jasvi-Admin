@@ -24,7 +24,6 @@ import type {
 import { useAuth } from '../../core/auth/permissions';
 import { addDaysToIso, formatBusinessDate, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
 import { handleWorkflowEnterKey } from '../../core/keyboard/shortcuts';
-import { indianRupeesInWords } from '../../core/math/amountInWords';
 import { calculateDocumentTotals, calculateLine } from '../../core/math/calculationEngine';
 import { useSettings } from '../../core/settings/settingsStore';
 import { DispatchBarcodeModal } from './components/SalesDialogs';
@@ -86,6 +85,8 @@ interface EditableLine {
   rate: string;
   discountPercent: string;
   gstPercent: string;
+  unitCostSnapshot: number;
+  isHydrated?: boolean;
   warehouseId: string;
   warehouseName: string;
 }
@@ -98,7 +99,6 @@ interface EditableCharge {
 }
 
 const LEGACY_PO_RE = /^PO\/\d{2}-\d{2}-\d{4}\/\d{4}$/;
-const SALESPERSON_PRESETS = ['Admin', 'Ajay Shah', 'Rahul Mehta'] as const;
 
 const EMPTY_LINE: EditableLine = {
   itemCode: '',
@@ -111,6 +111,8 @@ const EMPTY_LINE: EditableLine = {
   rate: '0',
   discountPercent: '0',
   gstPercent: '0',
+  unitCostSnapshot: 0,
+  isHydrated: false,
   warehouseId: '',
   warehouseName: '',
 };
@@ -127,6 +129,8 @@ function toEditableLine(l: SaleLineDto): EditableLine {
     rate: String(l.rate ?? 0),
     discountPercent: String(l.discountPercent ?? 0),
     gstPercent: String(l.gstPercent ?? 0),
+    unitCostSnapshot: Number(l.unitCostSnapshot ?? 0),
+    isHydrated: true,
     warehouseId: l.warehouseId != null ? String(l.warehouseId) : '',
     warehouseName: l.warehouseName ?? '',
   };
@@ -201,6 +205,7 @@ export function SaleEditorPage({
     queryKey: ['inventory', 'godown-stock'],
     queryFn: async ({ signal }) => (await apiRequest<Record<string, unknown>[]>('/api/inventory/godown-stock', { signal })).data ?? [],
   });
+  void allGodownStockQ;
 
   const resolvedNextNo = typeof nextNoQ.data === 'string' ? nextNoQ.data : nextNoQ.data?.value ?? '';
   const activeWarehouses = useMemo(() => (warehousesQ.data ?? []).filter((w) => w.active !== false), [warehousesQ.data]);
@@ -221,7 +226,7 @@ export function SaleEditorPage({
   const [gstType, setGstType] = useState(initialSale?.gstType || '');
   const [warehouseId, setWarehouseId] = useState<string>(initialSale?.warehouseId ? String(initialSale.warehouseId) : '');
   const [paymentTerms, setPaymentTerms] = useState(initialSale?.paymentTerms || '');
-  const [salesperson, setSalesperson] = useState(initialSale?.salesperson || 'Admin');
+  const [salesperson] = useState(initialSale?.salesperson || 'Admin');
   const [orderNo, setOrderNo] = useState(() => {
     const raw = initialSale?.orderNo ?? '';
     return LEGACY_PO_RE.test(raw.trim()) ? '' : raw;
@@ -237,15 +242,15 @@ export function SaleEditorPage({
   const [transporter, setTransporter] = useState(initialSale?.transporter ?? '');
   const [transporterGstin, setTransporterGstin] = useState(initialSale?.transporterGstin ?? '');
   const [vehicleNumber, setVehicleNumber] = useState(initialSale?.vehicleNumber ?? '');
-  const [transportNote, setTransportNote] = useState(initialSale?.transportNote ?? '');
+  const [notes, setNotes] = useState(initialSale?.notes ?? '');
   const [lines, setLines] = useState<EditableLine[]>(initialSale ? [] : [{ ...EMPTY_LINE }]);
   const [charges, setCharges] = useState<EditableCharge[]>([]);
 
   const [pendingAttachment, setPendingAttachment] = useState<File | null>(null);
   const [removeAttachmentFlag, setRemoveAttachmentFlag] = useState(false);
   const [barcodeOpen, setBarcodeOpen] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
   const [creditConfirmOpen, setCreditConfirmOpen] = useState(false);
+  const [confirmBackOpen, setConfirmBackOpen] = useState(false);
   const [godownSwitchMsg, setGodownSwitchMsg] = useState<string | null>(null);
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   const [newCustForm, setNewCustForm] = useState({ name: '', phone: '', email: '', gstin: '', address: '' });
@@ -303,7 +308,6 @@ export function SaleEditorPage({
       if (byName) setWarehouseId(String(byName.id));
     }
     setPaymentTerms(d.paymentTerms || '15 Days');
-    setSalesperson(d.salesperson || 'Admin');
     setOrderNo(LEGACY_PO_RE.test((d.orderNo ?? '').trim()) ? '' : d.orderNo ?? '');
     setPoDate(d.poDate ?? '');
     setBillingGstin(d.billingGstin || d.gstin || d.customer?.gstin || '');
@@ -316,7 +320,7 @@ export function SaleEditorPage({
     setTransporter(d.transporter ?? '');
     setTransporterGstin(d.transporterGstin ?? '');
     setVehicleNumber(d.vehicleNumber ?? '');
-    setTransportNote(d.transportNote ?? '');
+    setNotes(d.notes ?? '');
     setLines((d.lines ?? []).map(toEditableLine));
     setCharges((d.charges ?? []).map((c) => ({ chargeType: c.chargeType, amount: String(c.amount), taxable: Boolean(c.taxable), gstPercent: String(c.gstPercent ?? 0) })));
     setDirty(false);
@@ -377,7 +381,8 @@ export function SaleEditorPage({
 
   const currentSale = detailQ.data ?? initialSale;
   const prevDocBalance = currentSale ? Math.max(0, Number(currentSale.totalAmount ?? 0) - Number(currentSale.paidAmount ?? 0)) : 0;
-  const projectedExposure = Math.max(0, Number(creditHealthQ.data?.netReceivable ?? 0) - prevDocBalance) + calc.grandTotal;
+  const draftBalance = currentSale ? Math.max(0, calc.grandTotal - Number(currentSale.paidAmount ?? 0)) : calc.grandTotal;
+  const projectedExposure = Math.max(0, Number(creditHealthQ.data?.netReceivable ?? 0) - prevDocBalance) + draftBalance;
   const effectiveCreditLimit = Number((selectedParty as MasterPartyDto | null)?.creditLimit ?? creditHealthQ.data?.creditLimit ?? defaultCreditLimit) || defaultCreditLimit;
   const creditUsedPct = effectiveCreditLimit > 0 ? (projectedExposure / effectiveCreditLimit) * 100 : 0;
 
@@ -390,7 +395,7 @@ export function SaleEditorPage({
       .reduce((s, l) => s + Number(l.quantity ?? 0), 0);
   };
 
-  const fetchItemPricing = async (idx: number, itemCode: string, qty: number) => {
+  const fetchItemPricing = async (idx: number, itemCode: string, qty: number, allowOverwrite = true) => {
     if (!selectedCustomerId || !itemCode) return;
     try {
       const res = await apiRequest<ItemPricingDto>(
@@ -398,7 +403,7 @@ export function SaleEditorPage({
       );
       if (!res.data) return;
       setPricingInsights((prev) => ({ ...prev, [idx]: res.data as ItemPricingDto }));
-      if (res.data.matchedRule) {
+      if (allowOverwrite && res.data.matchedRule) {
         const patch: Partial<EditableLine> = {};
         if (res.data.matchedRule.specialRate != null && res.data.matchedRule.specialRate > 0) {
           patch.rate = String(res.data.matchedRule.specialRate);
@@ -488,7 +493,7 @@ export function SaleEditorPage({
       const disc = Number(l.discountPercent);
       const gst = Number(l.gstPercent);
       if (!Number.isFinite(qty) || qty <= 0) throw new Error(`Quantity must be > 0 for ${l.itemCode || l.itemDescription}.`);
-      if (!Number.isFinite(rate) || rate < 0) throw new Error(`Rate cannot be negative for ${l.itemCode || l.itemDescription}.`);
+      if (!Number.isFinite(rate) || rate <= 0) throw new Error(`Selling rate must be greater than zero for ${l.itemCode || l.itemDescription}.`);
       if (!Number.isFinite(disc) || disc < 0 || disc > 100) throw new Error(`Discount % must be 0–100 for ${l.itemCode || l.itemDescription}.`);
       if (!Number.isFinite(gst) || gst < 0 || gst > 100) throw new Error(`GST % must be 0–100 for ${l.itemCode || l.itemDescription}.`);
       if (l.itemCode && availabilityQ.data && l.itemCode in availabilityQ.data) {
@@ -519,8 +524,8 @@ export function SaleEditorPage({
       const { validLines, effDeliveryAddr, effDeliveryGstin } = validateBeforeSave();
       const finalInvNo = (invoiceNo || resolvedNextNo).trim();
       if (!initialSale && finalInvNo) {
-        const existsRes = await apiRequest<boolean>(`/api/operations/sales/exists?invoiceNo=${encodeURIComponent(finalInvNo)}`);
-        if (existsRes.data === true) {
+        const existsRes = await apiRequest<{ exists?: boolean }>(`/api/operations/sales/exists?invoiceNo=${encodeURIComponent(finalInvNo)}`);
+        if (existsRes.data?.exists === true) {
           throw new Error(`Invoice # ${finalInvNo} already exists. Refresh to get the next number.`);
         }
       }
@@ -556,10 +561,12 @@ export function SaleEditorPage({
           discountAmount: lr.discountAmount,
           gstPercent: Number(l.gstPercent) || 0,
           totalAmount: lr.totalAmount,
+          unitCostSnapshot: Number(l.unitCostSnapshot ?? 0),
           warehouseId: lineWhId,
           warehouseName: lineWhName,
         };
       });
+      const totalQuantity = validLines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
 
       const res = await apiRequest<SaleDto>('/api/operations/sales', {
         method: initialSale ? 'PUT' : 'POST',
@@ -574,9 +581,18 @@ export function SaleEditorPage({
           discountAmount: calc.discountAmount,
           gstAmount: calc.totalTax,
           totalAmount: calc.grandTotal,
+          paidAmount: Number(currentSale?.paidAmount ?? 0),
+          pendingApprovalPaymentAmount: Number(currentSale?.pendingApprovalPaymentAmount ?? 0),
+          quantity: totalQuantity,
+          emailSent: Boolean(currentSale?.emailSent),
+          whatsappSent: Boolean(currentSale?.whatsappSent),
           gstType: gstType || 'GST',
           paymentTerms: paymentTerms.trim(),
           salesperson: salesperson.trim() || 'Admin',
+          notes: notes.trim(),
+          remarks: currentSale?.remarks ?? '',
+          referenceNo: currentSale?.referenceNo ?? '',
+          doorDelivery: currentSale?.doorDelivery ?? '',
           orderNo: orderNo.trim(),
           poDate: poDate || null,
           gstin: billingGstin.trim(),
@@ -590,14 +606,14 @@ export function SaleEditorPage({
           transporter: transporter.trim(),
           transporterGstin: transporterGstin.trim(),
           vehicleNumber: vehicleNumber.trim(),
-          transportNote: transportNote.trim(),
+          transportNote: currentSale?.transportNote ?? '',
           warehouseId: selectedWarehouse?.id ?? currentSale?.warehouseId ?? null,
           warehouseName: selectedWarehouse?.warehouseName ?? currentSale?.warehouseName ?? null,
           chargeType: chargeDtos[0]?.chargeType ?? '',
           chargeAmount: chargeDtos.reduce((s, c) => s + c.amount, 0),
           charges: chargeDtos,
           lines: lineDtos,
-          rowVersion: currentSale?.rowVersion ?? 0,
+          rowVersion: Number(currentSale?.rowVersion ?? 0),
         },
       });
 
@@ -644,11 +660,9 @@ export function SaleEditorPage({
   const triggerSave = () => {
     if (saveMut.isPending || (Boolean(initialSale) && detailQ.isLoading)) return;
     const overdueCount = Number(creditHealthQ.data?.overdueCount ?? 0);
-    if ((creditHardStop || overdueCount > 0 || projectedExposure > effectiveCreditLimit) && selectedCustomerId) {
-      if (projectedExposure > effectiveCreditLimit || overdueCount > 0) {
-        setCreditConfirmOpen(true);
-        return;
-      }
+    if (creditHardStop && selectedCustomerId && (projectedExposure > effectiveCreditLimit || overdueCount > 0)) {
+      setCreditConfirmOpen(true);
+      return;
     }
     saveMut.mutate();
   };
@@ -696,8 +710,7 @@ export function SaleEditorPage({
 
   const handleBack = () => {
     if (dirty) {
-      setCreditConfirmOpen(false);
-      onDone();
+      setConfirmBackOpen(true);
       return;
     }
     onDone();
@@ -705,23 +718,21 @@ export function SaleEditorPage({
 
   const busy = saveMut.isPending || (Boolean(initialSale) && detailQ.isLoading);
   const chargeTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
-  const salespersonOptions = Array.from(new Set([...SALESPERSON_PRESETS, salesperson].filter(Boolean)));
   const taxHeader = isIgst ? 'IGST %' : 'GST %';
 
   return (
     <>
       <DocumentEntryTemplate
         title={initialSale ? `Edit Sale Invoice — ${initialSale.invoiceNo}` : 'Create Sale Invoice'}
-        subtitle="1:1 Jasvi-Desktop Sale entry — master bootstrap, live godown stock, credit health & exact HALF_UP totals"
+        subtitle={initialSale ? 'Edit existing sale invoice' : 'Create a new sale invoice for your customer'}
         icon="sales"
         actions={
           <div className="flex flex-wrap gap-2">
+            <ErpButton roleVariant="secondary" size="sm" icon="cancel" disabled={saveMut.isPending} onClick={handleBack}>Cancel</ErpButton>
             <ErpButton roleVariant="secondary" size="sm" icon="barcode" disabled={busy} onClick={() => setBarcodeOpen(true)}>Dispatch Barcode</ErpButton>
-            <ErpButton roleVariant="view" size="sm" icon="view" disabled={busy} onClick={() => setPreviewOpen(true)}>Preview</ErpButton>
             <ErpButton roleVariant="save" size="sm" icon="save" disabled={busy || !canSavePerm} onClick={triggerSave}>
-              {saveMut.isPending ? 'Saving...' : 'Save Invoice'}
+              {saveMut.isPending ? 'Saving...' : 'Save'}
             </ErpButton>
-            <ErpButton roleVariant="secondary" size="sm" icon="cancel" disabled={saveMut.isPending} onClick={handleBack}>Back</ErpButton>
           </div>
         }
         primaryColumn={
@@ -735,7 +746,7 @@ export function SaleEditorPage({
               <div className="erp-card p-3 text-xs erp-fg-info">Loading invoice details before enabling edit...</div>
             ) : null}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <FormField label="Invoice #" icon="sales" required htmlFor="se-no">
                 <ErpInput id="se-no" value={invoiceNo} readOnly placeholder={nextNoQ.isLoading ? 'Loading...' : ''} />
               </FormField>
@@ -750,14 +761,11 @@ export function SaleEditorPage({
                   ))}
                 </ErpSelect>
               </FormField>
-              <FormField label="Computed Due Date" icon="calendar" htmlFor="se-due">
-                <ErpInput id="se-due" value={formatBusinessDate(dueDate)} readOnly />
-              </FormField>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="flex items-end gap-1.5">
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                   <FormField label="Customer" icon="customer" required htmlFor="se-cust">
                     <ErpSelect id="se-cust" value={selectedCustomerId} disabled={busy} onChange={(e) => handleCustomerPick(e.target.value)}>
                       <option value="">Select Customer...</option>
@@ -770,7 +778,7 @@ export function SaleEditorPage({
                     </ErpSelect>
                   </FormField>
                 </div>
-                <ErpButton size="sm" roleVariant="create" icon="create" disabled={busy} onClick={() => setNewCustomerOpen(true)}>New</ErpButton>
+                <ErpButton size="sm" roleVariant="create" icon="create" className="shrink-0" disabled={busy} onClick={() => setNewCustomerOpen(true)}>+ New Customer</ErpButton>
               </div>
               <FormField label="Tax Mode" icon="tax" htmlFor="se-tax">
                 <ErpSelect id="se-tax" value={gstType} disabled={busy} onChange={(e) => { setDirty(true); setGstType(e.target.value); }}>
@@ -785,11 +793,6 @@ export function SaleEditorPage({
                   {activeWarehouses.map((w) => (
                     <option key={w.id} value={String(w.id)}>{w.warehouseName}{w.isDefault ? ' (Default)' : ''}</option>
                   ))}
-                </ErpSelect>
-              </FormField>
-              <FormField label="Salesperson" icon="customer" htmlFor="se-sp">
-                <ErpSelect id="se-sp" value={salesperson} disabled={busy} onChange={(e) => { setDirty(true); setSalesperson(e.target.value); }}>
-                  {salespersonOptions.map((sp) => <option key={sp} value={sp}>{sp}</option>)}
                 </ErpSelect>
               </FormField>
             </div>
@@ -895,8 +898,8 @@ export function SaleEditorPage({
 
                 return (
                   <div key={idx} className="erp-card p-3 space-y-2">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 items-end">
-                      <div className="col-span-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-12 gap-2 items-end">
+                      <div className="col-span-2 sm:col-span-3 lg:col-span-3 min-w-0">
                         <FormField label="Item" icon="item" htmlFor={`ln-pick-${idx}`}>
                           <ErpSelect id={`ln-pick-${idx}`} value={l.itemCode} disabled={busy} onChange={(e) => handleItemPick(idx, e.target.value)}>
                             <option value="">Select Item...</option>
@@ -906,37 +909,45 @@ export function SaleEditorPage({
                           </ErpSelect>
                         </FormField>
                       </div>
-                      <div className="col-span-2">
+                      <div className="col-span-2 sm:col-span-3 lg:col-span-3 min-w-0">
                         <FormField label="Description" htmlFor={`ln-d-${idx}`}>
                           <ErpInput id={`ln-d-${idx}`} value={l.itemDescription} disabled={busy} onChange={(e) => updateLine(idx, { itemDescription: e.target.value })} />
                         </FormField>
                       </div>
-                      <FormField label="Qty" htmlFor={`ln-q-${idx}`}>
-                        <ErpInput
-                          id={`ln-q-${idx}`}
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          disabled={busy}
-                          value={l.quantity}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            updateLine(idx, { quantity: v });
-                            if (l.itemCode) void fetchItemPricing(idx, l.itemCode, Number(v) || 1);
-                          }}
-                        />
-                      </FormField>
-                      <FormField label="Rate ₹" htmlFor={`ln-r-${idx}`}>
-                        <ErpInput id={`ln-r-${idx}`} type="number" step="0.01" min="0" disabled={busy} value={l.rate} onChange={(e) => updateLine(idx, { rate: e.target.value })} />
-                      </FormField>
-                      <FormField label="Disc %" htmlFor={`ln-ds-${idx}`}>
-                        <ErpInput id={`ln-ds-${idx}`} type="number" step="0.01" min="0" max="100" disabled={busy} value={l.discountPercent} onChange={(e) => updateLine(idx, { discountPercent: e.target.value })} />
-                      </FormField>
-                      <div className="flex items-end gap-1">
+                      <div className="min-w-0 lg:col-span-1">
+                        <FormField label="Qty" htmlFor={`ln-q-${idx}`}>
+                          <ErpInput
+                            id={`ln-q-${idx}`}
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            disabled={busy}
+                            value={l.quantity}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              updateLine(idx, { quantity: v });
+                              if (l.itemCode && !l.isHydrated) void fetchItemPricing(idx, l.itemCode, Number(v) || 1, true);
+                            }}
+                          />
+                        </FormField>
+                      </div>
+                      <div className="min-w-0 lg:col-span-2">
+                        <FormField label="Rate ₹" htmlFor={`ln-r-${idx}`}>
+                          <ErpInput id={`ln-r-${idx}`} type="number" step="0.01" min="0.01" disabled={busy} value={l.rate} onChange={(e) => updateLine(idx, { rate: e.target.value })} />
+                        </FormField>
+                      </div>
+                      <div className="min-w-0 lg:col-span-1">
+                        <FormField label="Disc %" htmlFor={`ln-ds-${idx}`}>
+                          <ErpInput id={`ln-ds-${idx}`} type="number" step="0.01" min="0" max="100" disabled={busy} value={l.discountPercent} onChange={(e) => updateLine(idx, { discountPercent: e.target.value })} />
+                        </FormField>
+                      </div>
+                      <div className="min-w-0 lg:col-span-1">
                         <FormField label={taxHeader} htmlFor={`ln-g-${idx}`}>
                           <ErpInput id={`ln-g-${idx}`} type="number" step="0.01" min="0" max="100" disabled={busy} value={l.gstPercent} onChange={(e) => updateLine(idx, { gstPercent: e.target.value })} />
                         </FormField>
-                        <ErpButton roleVariant="delete" size="sm" icon="delete" disabled={busy || lines.length <= 1} onClick={() => { setDirty(true); setLines((prev) => prev.filter((_, i) => i !== idx)); }}>X</ErpButton>
+                      </div>
+                      <div className="flex items-end justify-end lg:col-span-1">
+                        <ErpButton roleVariant="delete" size="sm" icon="delete" className="shrink-0" disabled={busy || lines.length <= 1} onClick={() => { setDirty(true); setLines((prev) => prev.filter((_, i) => i !== idx)); }}>Remove</ErpButton>
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs erp-fg-neutral">
@@ -1013,7 +1024,7 @@ export function SaleEditorPage({
 
             <div className="erp-card p-3 space-y-2">
               <strong className="text-xs">Transport Details</strong>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <FormField label="Transporter" icon="challan" htmlFor="se-tr">
                   <ErpSelect
                     id="se-tr"
@@ -1023,8 +1034,12 @@ export function SaleEditorPage({
                       const val = e.target.value;
                       setDirty(true);
                       setTransporter(val);
-                      const found = transporterOptions.find((t) => t.lookupValue === val);
-                      if (found?.description) setTransporterGstin(found.description.trim().toUpperCase());
+                      if (!val) {
+                        setTransporterGstin('');
+                      } else {
+                        const found = transporterOptions.find((t) => t.lookupValue === val);
+                        if (found?.description) setTransporterGstin(found.description.trim().toUpperCase());
+                      }
                     }}
                   >
                     <option value="">Select Transporter...</option>
@@ -1039,14 +1054,14 @@ export function SaleEditorPage({
                 <FormField label="Vehicle #" htmlFor="se-vh">
                   <ErpInput id="se-vh" value={vehicleNumber} disabled={busy} onChange={(e) => { setDirty(true); setVehicleNumber(e.target.value.toUpperCase()); }} />
                 </FormField>
-                <FormField label="Transport Note" htmlFor="se-tn">
-                  <ErpInput id="se-tn" value={transportNote} disabled={busy} onChange={(e) => { setDirty(true); setTransportNote(e.target.value); }} />
-                </FormField>
               </div>
             </div>
 
             <div className="erp-card p-3 space-y-2 text-xs">
-              <strong>Attachment</strong>
+              <strong>Notes & Attachment</strong>
+              <FormField label="Invoice Note" icon="edit" htmlFor="se-notes">
+                <ErpTextarea id="se-notes" rows={2} disabled={busy} placeholder="Optional invoice note..." value={notes} onChange={(e) => { setDirty(true); setNotes(e.target.value); }} />
+              </FormField>
               <div className="flex flex-wrap items-center gap-2">
                 <ErpInput type="file" disabled={busy} onChange={(e) => { setDirty(true); setPendingAttachment(e.target.files?.[0] ?? null); setRemoveAttachmentFlag(false); }} />
                 {currentSale?.attachmentPath && !removeAttachmentFlag ? (
@@ -1077,33 +1092,30 @@ export function SaleEditorPage({
         }
         summaryColumn={
           <div className="space-y-2 text-sm">
-            <div className="font-extrabold">Invoice Totals</div>
-            <div className="flex justify-between"><span>Total Items</span><strong className="erp-mono">{lines.filter((l) => l.itemCode || l.itemDescription).length}</strong></div>
-            <div className="flex justify-between"><span>Discount</span><strong className="erp-mono erp-fg-danger">-{formatInr(calc.discountAmount)}</strong></div>
-            <div className="flex justify-between"><span>Item Taxable</span><strong className="erp-mono">{formatInr(calc.itemTaxable)}</strong></div>
-            <div className="flex justify-between"><span>Charges</span><strong className="erp-mono">{formatInr(calc.chargeAmount)}</strong></div>
-            <div className="flex justify-between"><span>Taxable Total</span><strong className="erp-mono">{formatInr(calc.taxableAmount)}</strong></div>
+            <div className="font-extrabold">Invoice Summary</div>
+            <div className="flex justify-between"><span>Sub Total</span><strong className="erp-mono">{formatInr(calc.grossItems)}</strong></div>
+            <div className="flex justify-between"><span>Total Discount</span><strong className="erp-mono erp-fg-danger">{formatInr(calc.discountAmount)}</strong></div>
+            <div className="flex justify-between"><span>Taxable Amount</span><strong className="erp-mono">{formatInr(calc.taxableAmount)}</strong></div>
+            <div className="flex justify-between"><span>Additional Charges • {charges.length}</span><strong className="erp-mono">{formatInr(calc.chargeAmount)}</strong></div>
             <div className="flex justify-between"><span>Total GST</span><strong className="erp-mono erp-fg-warning">{formatInr(calc.totalTax)}</strong></div>
             <div className="flex justify-between pt-2 border-t text-base">
-              <strong>Grand Total</strong>
+              <strong>Total Amount</strong>
               <strong className="erp-mono erp-fg-success">{formatInr(calc.grandTotal)}</strong>
             </div>
-            <div className="text-xs erp-fg-neutral">{indianRupeesInWords(calc.grandTotal)}</div>
 
             {selectedParty ? (
               <div className="pt-2 border-t text-xs space-y-1">
                 <div className="font-bold">{selectedParty.name}</div>
-                <div className="erp-fg-neutral">Code: {selectedParty.partyCode || '—'}</div>
                 <div>Projected Exposure: <strong className="erp-mono erp-fg-warning">{formatInr(projectedExposure)}</strong></div>
                 <div>Credit Limit: <strong className="erp-mono">{formatInr(effectiveCreditLimit)}</strong> ({creditUsedPct.toFixed(1)}%)</div>
                 <div>Overdue: <strong className="erp-mono erp-fg-danger">{creditHealthQ.data?.overdueCount ?? 0} ({formatInr(creditHealthQ.data?.overdueAmount ?? 0)})</strong></div>
-                {creditHealthQ.data?.lastPaymentDate ? (
-                  <div className="erp-fg-neutral">Last Payment: {formatInr(creditHealthQ.data.lastPaymentAmount ?? 0)} ({formatBusinessDate(creditHealthQ.data.lastPaymentDate)})</div>
-                ) : null}
+                <div className="erp-fg-neutral">
+                  Last Pay:{' '}
+                  {Number(creditHealthQ.data?.lastPaymentAmount ?? 0) > 0.01
+                    ? `${formatInr(creditHealthQ.data?.lastPaymentAmount ?? 0)}${creditHealthQ.data?.lastPaymentDate ? ` (${formatBusinessDate(creditHealthQ.data.lastPaymentDate)})` : ''}`
+                    : 'No payments yet'}
+                </div>
               </div>
-            ) : null}
-            {allGodownStockQ.data?.length ? (
-              <div className="pt-2 border-t text-xs erp-fg-neutral">All-Godown SKUs cached: {allGodownStockQ.data.length}</div>
             ) : null}
           </div>
         }
@@ -1137,11 +1149,13 @@ export function SaleEditorPage({
         </div>
       </ModalFrame>
 
-      <ModalFrame open={previewOpen} size="lg" title={`Invoice Preview — ${invoiceNo || 'DRAFT'}`} icon="view" onClose={() => setPreviewOpen(false)}>
-        <div className="space-y-2 text-xs">
-          <div>Customer: <strong>{selectedParty?.name ?? '—'}</strong> • Date: {formatBusinessDate(invoiceDate)} • Due: {formatBusinessDate(dueDate)}</div>
-          <div>Taxable: <strong className="erp-mono">{formatInr(calc.taxableAmount)}</strong> • GST: <strong className="erp-mono">{formatInr(calc.totalTax)}</strong> • Grand Total: <strong className="erp-mono erp-fg-success">{formatInr(calc.grandTotal)}</strong></div>
-          <div className="flex justify-end"><ErpButton roleVariant="ghost" onClick={() => setPreviewOpen(false)}>Close</ErpButton></div>
+      <ModalFrame open={confirmBackOpen} title="Discard Unsaved Changes?" icon="warning" onClose={() => setConfirmBackOpen(false)}>
+        <div className="space-y-3 text-xs">
+          <p className="m-0">You have unsaved changes on this invoice. Are you sure you want to leave?</p>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={() => setConfirmBackOpen(false)}>Keep Editing</ErpButton>
+            <ErpButton roleVariant="delete" onClick={() => { setConfirmBackOpen(false); setDirty(false); onDone(); }}>Discard & Leave</ErpButton>
+          </div>
         </div>
       </ModalFrame>
 

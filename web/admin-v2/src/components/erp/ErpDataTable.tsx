@@ -24,6 +24,8 @@ export interface ErpDataTableProps<TData extends { id: string | number }> {
   footerTotals?: Record<string, ReactNode>;
   page?: number;
   pageSize?: number;
+  pageSizeOptions?: readonly number[];
+  onPageSizeChange?: (nextSize: number) => void;
   totalRows?: number;
   onPageChange?: (nextPage: number) => void;
   onExportCsv?: () => void;
@@ -40,6 +42,8 @@ export function ErpDataTable<TData extends { id: string | number }>({
   footerTotals,
   page = 1,
   pageSize = 25,
+  pageSizeOptions,
+  onPageSizeChange,
   totalRows,
   onPageChange,
   onExportCsv,
@@ -219,7 +223,22 @@ export function ErpDataTable<TData extends { id: string | number }>({
         <span>
           Showing <strong>{data.length}</strong> of <strong>{total}</strong> records
         </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
+          {pageSizeOptions && onPageSizeChange ? (
+            <select
+              className="erp-select"
+              aria-label="Rows per page"
+              value={String(pageSize)}
+              onChange={(e) => onPageSizeChange(Number(e.target.value))}
+            >
+              {pageSizeOptions.map((sz) => (
+                <option key={sz} value={String(sz)}>{sz} / page</option>
+              ))}
+            </select>
+          ) : null}
+          <ErpButton roleVariant="secondary" size="sm" disabled={page <= 1} onClick={() => onPageChange?.(1)}>
+            First
+          </ErpButton>
           <ErpButton roleVariant="secondary" size="sm" disabled={page <= 1} onClick={() => onPageChange?.(page - 1)}>
             Prev
           </ErpButton>
@@ -228,6 +247,9 @@ export function ErpDataTable<TData extends { id: string | number }>({
           </span>
           <ErpButton roleVariant="secondary" size="sm" disabled={page >= totalPages} onClick={() => onPageChange?.(page + 1)}>
             Next
+          </ErpButton>
+          <ErpButton roleVariant="secondary" size="sm" disabled={page >= totalPages} onClick={() => onPageChange?.(totalPages)}>
+            Last
           </ErpButton>
         </div>
       </div>

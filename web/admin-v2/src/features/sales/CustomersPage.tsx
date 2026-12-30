@@ -1,15 +1,17 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
 import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
+import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { MasterCrudTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
 import { formatBusinessDate, formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
 import { useAuth } from '../../core/auth/permissions';
+import { validateGstin } from '../../core/validation/gstin';
 import type { MasterPartyDto } from '../../core/api/salesTypes';
 
 interface C360Quotation { id: number; no: string; date?: string; valid?: string; salesperson?: string; amount?: number; status?: string; }
@@ -20,14 +22,13 @@ interface C360Note { id: number; note: string; createdBy?: string; createdAt?: s
 interface C360CreditHealth { openingBalance?: number; unpaidInvoicesTotal?: number; netReceivable?: number; overdueCount?: number; overdueAmount?: number; creditLimit?: number; creditUsedPercent?: number; lastPaymentAmount?: number; lastPaymentDate?: string; }
 interface C360PriceRule { id: number; itemCode: string; itemDescription?: string; minQty: number; specialRate: number; discountPercent: number; validFrom?: string; validTo?: string; notes?: string; active: boolean; rowVersion: number; }
 interface C360Summary { outstandingReceivable?: number; openQuotationValue?: number; openQuotationCount?: number; totalSales?: number; lastPaymentAmount?: number; lastPaymentDate?: string; recentQuotations?: C360Quotation[]; recentInvoices?: C360Invoice[]; }
-interface C360Attachment { id: number; fileName?: string; contentType?: string; fileSize?: number; uploadedAt?: string; uploadedBy?: string; }
+interface C360Attachment { id: number; documentType?: string; documentId?: number; fileName?: string; createdAt?: string; createdBy?: string; }
 interface CommPrefsDto { partyId?: number; autoCcBccEnabled: boolean; defaultCc: string; defaultBcc: string; defaultWhatsappCopy: string; }
 
-type C360Tab = 'SUMMARY' | 'INVOICES' | 'QUOTATIONS' | 'PAYMENTS' | 'CONTACTS' | 'NOTES' | 'DOCUMENTS' | 'CREDIT_RULES';
+type C360Tab = 'SUMMARY' | 'CONTACTS' | 'QUOTATIONS' | 'INVOICES' | 'PAYMENTS' | 'NOTES' | 'DOCUMENTS';
 type CustomerRow = Omit<MasterPartyDto, 'id'> & { id: number; realId?: number };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 function isValidEmailList(raw: string): boolean {
   const items = raw.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
@@ -70,14 +71,15 @@ const EMPTY_RULE = { id: undefined as number | undefined, itemCode: '', minQty: 
 
 export function CustomersPage() {
   const [search, setSearch] = useState('');
+  const [enquiryOnlyFilter, setEnquiryOnlyFilter] = useState(false);
   const [editModal, setEditModal] = useState<MasterPartyDto | null>(null);
   const [skipGstin, setSkipGstin] = useState(false);
   const [customer360, setCustomer360] = useState<MasterPartyDto | null>(null);
+  const [priceListOpen, setPriceListOpen] = useState(false);
   const [cTab, setCTab] = useState<C360Tab>('SUMMARY');
 
   const [contactForm, setContactForm] = useState(EMPTY_CONTACT);
-  const [commPrefs, setCommPrefs] = useState<CommPrefsDto>({ autoCcBccEnabled: false, defaultCc: '', defaultBcc: '', defaultWhatsappCopy: '' });
-  const [commPrefsHydratedFor, setCommPrefsHydratedFor] = useState<number | null>(null);
+  const [commPrefs, setCommPrefs] = useState<CommPrefsDto>({ autoCcBccEnabled: true, defaultCc: '', defaultBcc: '', defaultWhatsappCopy: '' });
   const [noteForm, setNoteForm] = useState<{ id?: number; note: string; rowVersion: number }>({ note: '', rowVersion: 0 });
   const [ruleForm, setRuleForm] = useState(EMPTY_RULE);
   const [docFile, setDocFile] = useState<File | null>(null);
@@ -89,6 +91,7 @@ export function CustomersPage() {
   const canCreate = hasPermission('CUSTOMERS.CREATE');
   const canEdit = hasPermission('CUSTOMERS.EDIT');
   const canDelete = hasPermission('CUSTOMERS.DELETE');
+  const canPriceRules = canEdit || hasPermission('ITEMS.EDIT') || hasPermission('SALES.EDIT');
 
   const query = useQuery({
     queryKey: ['master', 'parties', 'CUSTOMER'],
@@ -98,8 +101,8 @@ export function CustomersPage() {
   const openAddCustomer = async () => {
     setSkipGstin(false);
     try {
-      const next = await apiRequest<{ value?: string }>('/api/master/parties/next-code?type=CUSTOMER');
-      setEditModal({ ...EMPTY_PARTY, partyCode: next.data?.value ?? '' });
+      const next = await apiRequest<{ code?: string }>('/api/master/parties/next-code?type=CUSTOMER');
+      setEditModal({ ...EMPTY_PARTY, partyCode: next.data?.code ?? '' });
     } catch {
       setEditModal({ ...EMPTY_PARTY });
     }
@@ -113,8 +116,8 @@ export function CustomersPage() {
   const contacts360 = useQuery({ queryKey: ['c360', cId, 'contacts'], enabled: Boolean(cId) && cTab === 'CONTACTS', queryFn: async ({ signal }) => (await apiRequest<C360Contact[]>(`/api/customer-360/${cId}/contacts`, { signal })).data ?? [] });
   const notes360 = useQuery({ queryKey: ['c360', cId, 'notes'], enabled: Boolean(cId) && cTab === 'NOTES', queryFn: async ({ signal }) => (await apiRequest<C360Note[]>(`/api/customer-360/${cId}/notes`, { signal })).data ?? [] });
   const docs360 = useQuery({ queryKey: ['c360', cId, 'documents'], enabled: Boolean(cId) && cTab === 'DOCUMENTS', queryFn: async ({ signal }) => (await apiRequest<C360Attachment[]>(`/api/support/documents/CUSTOMER/${cId}/attachments`, { signal })).data ?? [] });
-  const credit360 = useQuery({ queryKey: ['c360', cId, 'credit-health'], enabled: Boolean(cId) && (cTab === 'CREDIT_RULES' || cTab === 'SUMMARY'), queryFn: async ({ signal }) => (await apiRequest<C360CreditHealth>(`/api/customer-360/${cId}/credit-health`, { signal })).data });
-  const rules360 = useQuery({ queryKey: ['c360', cId, 'price-rules'], enabled: Boolean(cId) && cTab === 'CREDIT_RULES', queryFn: async ({ signal }) => (await apiRequest<C360PriceRule[]>(`/api/customer-360/${cId}/price-rules`, { signal })).data ?? [] });
+  const credit360 = useQuery({ queryKey: ['c360', cId, 'credit-health'], enabled: Boolean(cId) && cTab === 'SUMMARY', queryFn: async ({ signal }) => (await apiRequest<C360CreditHealth>(`/api/customer-360/${cId}/credit-health`, { signal })).data });
+  const rules360 = useQuery({ queryKey: ['c360', cId, 'price-rules'], enabled: Boolean(cId) && priceListOpen, queryFn: async ({ signal }) => (await apiRequest<C360PriceRule[]>(`/api/customer-360/${cId}/price-rules`, { signal })).data ?? [] });
 
   const commPrefsQ = useQuery({
     queryKey: ['party-comm-prefs', cId],
@@ -122,16 +125,16 @@ export function CustomersPage() {
     queryFn: async ({ signal }) => (await apiRequest<Partial<CommPrefsDto>>(`/api/party-communication-prefs/${cId}`, { signal })).data,
   });
 
-  if (commPrefsQ.data && cId && commPrefsHydratedFor !== cId) {
-    setCommPrefsHydratedFor(cId);
+  useEffect(() => {
+    if (!cId || !commPrefsQ.data) return;
     setCommPrefs({
       partyId: cId,
-      autoCcBccEnabled: Boolean(commPrefsQ.data.autoCcBccEnabled),
+      autoCcBccEnabled: commPrefsQ.data.autoCcBccEnabled !== false,
       defaultCc: commPrefsQ.data.defaultCc ?? '',
       defaultBcc: commPrefsQ.data.defaultBcc ?? '',
       defaultWhatsappCopy: commPrefsQ.data.defaultWhatsappCopy ?? '',
     });
-  }
+  }, [cId, commPrefsQ.data]);
 
   const saveMut = useMutation({
     mutationFn: async (p: MasterPartyDto) => {
@@ -145,10 +148,12 @@ export function CustomersPage() {
       }
       const cleanGstin = (p.gstin ?? '').trim().toUpperCase();
       if (!skipGstin && !p.enquiryOnly) {
-        if (!cleanGstin) throw new Error('GSTIN is required (or enable Skip GSTIN / Enquiry Only).');
-        if (!GSTIN_RE.test(cleanGstin)) throw new Error('Enter a valid 15-character GSTIN.');
-      } else if (cleanGstin && !GSTIN_RE.test(cleanGstin)) {
-        throw new Error('Enter a valid 15-character GSTIN.');
+        if (!cleanGstin) throw new Error('GSTIN is required (or enable Skip GSTIN).');
+        const gstCheck = validateGstin(cleanGstin);
+        if (!gstCheck.valid) throw new Error(gstCheck.error ?? 'Enter a valid 15-character GSTIN.');
+      } else if (cleanGstin) {
+        const gstCheck = validateGstin(cleanGstin);
+        if (!gstCheck.valid) throw new Error(gstCheck.error ?? 'Enter a valid 15-character GSTIN.');
       }
       const isEdit = p.id != null && p.id > 0;
       return apiRequest('/api/master/parties', {
@@ -173,6 +178,10 @@ export function CustomersPage() {
     },
     onSuccess: (res) => {
       pushToast({ tone: res.staged ? 'warning' : 'success', title: res.staged ? 'Staged (HTTP 202)' : 'Customer Saved', body: res.staged?.userMessage });
+      if (editModal?.id && cId === editModal.id) {
+        setCustomer360({ ...editModal });
+        void qc.invalidateQueries({ queryKey: ['c360', cId] });
+      }
       setEditModal(null);
       void qc.invalidateQueries({ queryKey: ['master', 'parties', 'CUSTOMER'] });
     },
@@ -197,10 +206,9 @@ export function CustomersPage() {
         const pe = validatePhone(contactForm.mobile);
         if (pe) throw new Error(pe);
       }
-      const isEdit = contactForm.id != null;
-      return apiRequest(`/api/customer-360/${cId}/contacts${isEdit ? `/${contactForm.id}` : ''}`, {
-        method: isEdit ? 'PUT' : 'POST',
-        body: { ...contactForm, name: contactForm.name.trim() },
+      return apiRequest(`/api/customer-360/${cId}/contacts`, {
+        method: 'POST',
+        body: { ...contactForm, id: contactForm.id ?? null, name: contactForm.name.trim() },
       });
     },
     onSuccess: () => {
@@ -230,10 +238,9 @@ export function CustomersPage() {
   const saveNoteMut = useMutation({
     mutationFn: async () => {
       if (!noteForm.note.trim()) throw new Error('Note text is required.');
-      const isEdit = noteForm.id != null;
-      return apiRequest(`/api/customer-360/${cId}/notes${isEdit ? `/${noteForm.id}` : ''}`, {
-        method: isEdit ? 'PUT' : 'POST',
-        body: { note: noteForm.note.trim(), rowVersion: noteForm.rowVersion },
+      return apiRequest(`/api/customer-360/${cId}/notes`, {
+        method: 'POST',
+        body: { id: noteForm.id ?? null, note: noteForm.note.trim(), rowVersion: noteForm.rowVersion },
       });
     },
     onSuccess: () => {
@@ -252,7 +259,7 @@ export function CustomersPage() {
   const uploadDocMut = useMutation({
     mutationFn: async () => {
       if (!docFile || !cId) throw new Error('Choose a file first.');
-      return uploadBinary(`/api/support/documents/CUSTOMER/${cId}/attachments`, docFile, docFile.name);
+      return uploadBinary(`/api/support/documents/CUSTOMER/${cId}/attachments`, docFile, docFile.name, undefined, undefined, 'POST');
     },
     onSuccess: () => {
       setDocFile(null);
@@ -282,16 +289,16 @@ export function CustomersPage() {
       if (ruleForm.validFrom && ruleForm.validTo && ruleForm.validTo < ruleForm.validFrom) {
         throw new Error('Valid To cannot be before Valid From.');
       }
-      const isEdit = ruleForm.id != null;
-      return apiRequest(`/api/customer-360/${cId}/price-rules${isEdit ? `/${ruleForm.id}` : ''}`, {
-        method: isEdit ? 'PUT' : 'POST',
+      return apiRequest(`/api/customer-360/${cId}/price-rules`, {
+        method: 'POST',
         body: {
+          id: ruleForm.id ?? null,
           itemCode: ruleForm.itemCode.trim(),
           minQty,
           specialRate,
           discountPercent: disc,
-          validFrom: ruleForm.validFrom || null,
-          validTo: ruleForm.validTo || null,
+          validFrom: ruleForm.validFrom || '',
+          validTo: ruleForm.validTo || '',
           notes: ruleForm.notes.trim(),
           active: ruleForm.active,
           rowVersion: ruleForm.rowVersion,
@@ -311,33 +318,38 @@ export function CustomersPage() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['c360', cId, 'price-rules'] }),
   });
 
-  const filtered: CustomerRow[] = (query.data ?? [])
+  const allCustomers = query.data ?? [];
+  const filtered: CustomerRow[] = allCustomers
     .filter((r) => {
+      if (enquiryOnlyFilter && !r.enquiryOnly && (r.gstin ?? '').trim()) return false;
       const q = search.trim().toLowerCase();
       return !q || `${r.partyCode ?? ''} ${r.name ?? ''} ${r.contactPerson ?? ''} ${r.email ?? ''} ${r.phone ?? ''} ${r.gstin ?? ''}`.toLowerCase().includes(q);
     })
     .map((r, i) => ({ ...r, id: r.id ?? -(i + 1), realId: r.id }));
 
+  const masterKpis: KpiCardItem[] = [
+    { id: 'tot', label: 'Total Customers', value: String(allCustomers.length), icon: 'customer', tone: 'primary' },
+    { id: 'act', label: 'Active', value: String(allCustomers.filter((c) => c.active).length), icon: 'approve', tone: 'success' },
+    { id: 'gst', label: 'GST Registered', value: String(allCustomers.filter((c) => (c.gstin ?? '').trim().length >= 15).length), icon: 'company', tone: 'info', sublabel: `${allCustomers.filter((c) => !c.gstin?.trim() || c.enquiryOnly).length} missing/enquiry` },
+    { id: 'ob', label: 'Opening Balance', value: formatInr(allCustomers.reduce((s, c) => s + Number(c.openingBalance ?? 0), 0)), icon: 'wallet', tone: 'warning' },
+  ];
+
   const openC360 = (row: CustomerRow) => {
     setCTab('SUMMARY');
-    setCommPrefsHydratedFor(null);
     setCustomer360({ ...row, id: row.realId });
   };
 
   const columns = useMemo<ColumnDef<CustomerRow>[]>(
     () => [
-      { accessorKey: 'partyCode', header: 'Code', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.partyCode}</span>, meta: { widthPercent: 11 } },
-      { accessorKey: 'name', header: 'Customer Name', meta: { widthPercent: 24 } },
-      { accessorKey: 'contactPerson', header: 'Contact', meta: { widthPercent: 14 } },
-      { accessorKey: 'phone', header: 'Phone', meta: { widthPercent: 12 } },
-      { accessorKey: 'gstin', header: 'GSTIN', cell: ({ row }) => <span className="erp-mono">{row.original.gstin || '—'}</span>, meta: { widthPercent: 15 } },
-      { accessorKey: 'active', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.active ? 'ACTIVE' : 'INACTIVE'} />, meta: { widthPercent: 9, align: 'center' } },
-      {
-        accessorKey: 'creditLimit',
-        header: 'Credit Limit',
-        cell: ({ row }) => <span className="erp-mono">{row.original.creditLimit != null ? formatInr(row.original.creditLimit) : '—'}</span>,
-        meta: { widthPercent: 7, align: 'right' },
-      },
+      { accessorKey: 'partyCode', header: 'Customer Code', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.partyCode}</span>, meta: { widthPercent: 10 } },
+      { accessorKey: 'name', header: 'Customer Name', meta: { widthPercent: 17 } },
+      { accessorKey: 'contactPerson', header: 'Contact Person', meta: { widthPercent: 11 } },
+      { accessorKey: 'phone', header: 'Mobile', meta: { widthPercent: 10 } },
+      { accessorKey: 'email', header: 'Email', meta: { widthPercent: 13 } },
+      { accessorKey: 'gstin', header: 'GSTIN', cell: ({ row }) => row.original.gstin ? <span className="erp-mono">{row.original.gstin}</span> : <StatusBadge status={row.original.enquiryOnly ? 'ENQUIRY • NO GSTIN' : 'Missing GSTIN'} tone="warning" />, meta: { widthPercent: 12 } },
+      { accessorKey: 'address', header: 'Address', meta: { widthPercent: 11 } },
+      { accessorKey: 'openingBalance', header: 'Opening Balance', cell: ({ row }) => <span className="erp-mono">{formatInr(row.original.openingBalance ?? 0)}</span>, meta: { widthPercent: 7, align: 'right' } },
+      { accessorKey: 'active', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.active ? 'ACTIVE' : 'INACTIVE'} />, meta: { widthPercent: 5, align: 'center' } },
       {
         id: 'actions',
         header: 'Actions',
@@ -350,7 +362,7 @@ export function CustomersPage() {
             ]}
           />
         ),
-        meta: { widthPercent: 8, align: 'center' },
+        meta: { widthPercent: 4, align: 'center' },
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -364,8 +376,8 @@ export function CustomersPage() {
   return (
     <>
       <MasterCrudTemplate
-        title="Customers & Customer 360"
-        subtitle="Customer directory & 8-tab Customer 360 matching Jasvi-Desktop"
+        title="Customers Master"
+        subtitle="Manage customer contacts, tax details and opening balances"
         icon="customer"
         actions={
           <div className="flex gap-2">
@@ -373,7 +385,19 @@ export function CustomersPage() {
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }
-        toolbar={<ErpInput placeholder="Search code, name, contact, phone, email, GSTIN..." value={search} onChange={(e) => setSearch(e.target.value)} />}
+        toolbar={
+          <div className="space-y-3">
+            <KpiCardRow items={masterKpis} />
+            <div className="flex flex-wrap gap-2 items-center">
+              <div className="flex-1 min-w-0">
+                <ErpInput placeholder="Search code, name, contact, phone, email, GSTIN..." value={search} onChange={(e) => setSearch(e.target.value)} />
+              </div>
+              <ErpButton size="sm" roleVariant={enquiryOnlyFilter ? 'warning' : 'ghost'} onClick={() => setEnquiryOnlyFilter((v) => !v)}>
+                {enquiryOnlyFilter ? 'Enquiry / Missing GSTIN: ON' : 'Enquiry / Missing GSTIN'}
+              </ErpButton>
+            </div>
+          </div>
+        }
         content={<ErpDataTable data={filtered} columns={columns} onRowClick={openC360} emptyMessage={query.isLoading ? 'Loading customers...' : 'No customers found.'} />}
       />
 
@@ -381,7 +405,7 @@ export function CustomersPage() {
         {editModal ? (
           <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); saveMut.mutate(editModal); }}>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              <FormField label="Code" icon="tag" required htmlFor="cu-code"><ErpInput id="cu-code" value={editModal.partyCode} onChange={(e) => setEditModal((p) => (p ? { ...p, partyCode: e.target.value } : p))} /></FormField>
+              <FormField label="Code" icon="tag" htmlFor="cu-code"><ErpInput id="cu-code" value={editModal.partyCode} readOnly /></FormField>
               <FormField label="Name" icon="customer" required htmlFor="cu-name"><ErpInput id="cu-name" value={editModal.name} onChange={(e) => setEditModal((p) => (p ? { ...p, name: e.target.value } : p))} /></FormField>
               <FormField label="Contact Person" icon="customer" htmlFor="cu-cp"><ErpInput id="cu-cp" value={editModal.contactPerson} onChange={(e) => setEditModal((p) => (p ? { ...p, contactPerson: e.target.value } : p))} /></FormField>
               <FormField label="Phone" icon="phone" required htmlFor="cu-ph"><ErpInput id="cu-ph" value={editModal.phone} onChange={(e) => setEditModal((p) => (p ? { ...p, phone: e.target.value } : p))} /></FormField>
@@ -400,7 +424,7 @@ export function CustomersPage() {
               <ErpButton size="sm" roleVariant={skipGstin ? 'warning' : 'ghost'} onClick={() => setSkipGstin((v) => !v)}>
                 {skipGstin ? 'Skip GSTIN: ON' : 'Skip GSTIN'}
               </ErpButton>
-              <ErpButton size="sm" roleVariant={editModal.enquiryOnly ? 'warning' : 'ghost'} onClick={() => setEditModal((p) => (p ? { ...p, enquiryOnly: !p.enquiryOnly } : p))}>
+              <ErpButton size="sm" roleVariant={editModal.enquiryOnly ? 'warning' : 'ghost'} disabled={!isEditingCustomer || Boolean((editModal.gstin ?? '').trim())} onClick={() => setEditModal((p) => (p ? { ...p, enquiryOnly: !p.enquiryOnly } : p))}>
                 {editModal.enquiryOnly ? 'Enquiry Only: YES' : 'Enquiry Only: NO'}
               </ErpButton>
             </div>
@@ -419,22 +443,22 @@ export function CustomersPage() {
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  ['SUMMARY', 'Summary'],
-                  ['INVOICES', 'Invoices'],
-                  ['QUOTATIONS', 'Quotations'],
-                  ['PAYMENTS', 'Payments'],
+                  ['SUMMARY', 'Overview'],
                   ['CONTACTS', 'Contacts'],
+                  ['QUOTATIONS', 'Quotations'],
+                  ['INVOICES', 'Invoices'],
+                  ['PAYMENTS', 'Payments'],
                   ['NOTES', 'Notes'],
                   ['DOCUMENTS', 'Documents'],
-                  ['CREDIT_RULES', 'Credit & Price Rules'],
                 ] as const
               ).map(([k, lbl]) => (
                 <ErpButton key={k} size="sm" roleVariant={cTab === k ? 'primary' : 'ghost'} onClick={() => setCTab(k)}>{lbl}</ErpButton>
               ))}
             </div>
             <div className="flex gap-1.5">
+              {canPriceRules && customer360 ? <ErpButton size="sm" roleVariant="secondary" icon="tag" onClick={() => setPriceListOpen(true)}>Price List</ErpButton> : null}
               {canEdit && customer360 ? <ErpButton size="sm" roleVariant="edit" icon="edit" onClick={() => { setSkipGstin(!customer360.gstin); setEditModal({ ...EMPTY_PARTY, ...customer360, partyType: 'CUSTOMER' }); }}>Edit Customer</ErpButton> : null}
-              <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void qc.invalidateQueries({ queryKey: ['c360', cId] })}>Refresh</ErpButton>
+              <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { void qc.invalidateQueries({ queryKey: ['c360', cId] }); void qc.invalidateQueries({ queryKey: ['party-comm-prefs', cId] }); }}>Refresh</ErpButton>
             </div>
           </div>
 
@@ -614,7 +638,7 @@ export function CustomersPage() {
                 <div key={d.id} className="erp-card p-2.5 flex items-center justify-between gap-2">
                   <div>
                     <strong>{d.fileName || `Document #${d.id}`}</strong>
-                    <div className="erp-fg-neutral">{d.uploadedBy ?? '—'} • {formatBusinessDateTime(d.uploadedAt)}</div>
+                    <div className="erp-fg-neutral">{d.createdBy ?? '—'} • {formatBusinessDateTime(d.createdAt)}</div>
                   </div>
                   <div className="flex gap-1.5">
                     <ErpButton
@@ -625,6 +649,7 @@ export function CustomersPage() {
                         try {
                           const blob = await fetchAuthenticatedBlob(`/api/support/documents/CUSTOMER/${cId}/attachments/${d.id}`, d.fileName || 'document');
                           window.open(blob.blobUrl, '_blank', 'noopener');
+                          window.setTimeout(() => URL.revokeObjectURL(blob.blobUrl), 60_000);
                         } catch (err) {
                           pushToast({ tone: 'danger', title: 'Preview Failed', body: err instanceof Error ? err.message : 'Error' });
                         }
@@ -639,52 +664,52 @@ export function CustomersPage() {
               {(docs360.data ?? []).length === 0 ? <p className="text-xs erp-fg-neutral m-0">No documents uploaded.</p> : null}
             </div>
           ) : null}
+        </div>
+      </ModalFrame>
 
-          {cTab === 'CREDIT_RULES' ? (
-            <div className="space-y-3 text-xs">
-              {ch ? (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Opening</div><strong className="erp-mono">{formatInr(ch.openingBalance ?? 0)}</strong></div>
-                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Unpaid Invoices</div><strong className="erp-mono erp-fg-danger">{formatInr(ch.unpaidInvoicesTotal ?? 0)}</strong></div>
-                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Net Receivable</div><strong className="erp-mono erp-fg-warning">{formatInr(ch.netReceivable ?? 0)}</strong></div>
-                  <div className="erp-card p-2.5"><div className="erp-fg-neutral">Credit Limit</div><strong className="erp-mono erp-fg-primary">{formatInr(ch.creditLimit ?? 0)}</strong></div>
-                </div>
-              ) : null}
-              {canEdit ? (
-                <form className="erp-card p-3 space-y-2" onSubmit={(e: FormEvent) => { e.preventDefault(); saveRuleMut.mutate(); }}>
-                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
-                    <ErpInput placeholder="Item Code*" value={ruleForm.itemCode} onChange={(e) => setRuleForm((p) => ({ ...p, itemCode: e.target.value }))} />
-                    <ErpInput type="number" step="0.01" placeholder="Min Qty" value={ruleForm.minQty} onChange={(e) => setRuleForm((p) => ({ ...p, minQty: e.target.value }))} />
-                    <ErpInput type="number" step="0.01" placeholder="Rate ₹" value={ruleForm.specialRate} onChange={(e) => setRuleForm((p) => ({ ...p, specialRate: e.target.value }))} />
-                    <ErpInput type="number" step="0.01" placeholder="Disc %" value={ruleForm.discountPercent} onChange={(e) => setRuleForm((p) => ({ ...p, discountPercent: e.target.value }))} />
-                    <ErpDatePicker value={ruleForm.validFrom} onChange={(v) => setRuleForm((p) => ({ ...p, validFrom: v }))} />
-                    <ErpDatePicker value={ruleForm.validTo} onChange={(v) => setRuleForm((p) => ({ ...p, validTo: v }))} />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <ErpInput placeholder="Rule notes" value={ruleForm.notes} onChange={(e) => setRuleForm((p) => ({ ...p, notes: e.target.value }))} />
-                    <div className="flex gap-1.5">
-                      <ErpButton size="sm" roleVariant={ruleForm.active ? 'approve' : 'ghost'} onClick={() => setRuleForm((p) => ({ ...p, active: !p.active }))}>{ruleForm.active ? 'Active' : 'Inactive'}</ErpButton>
-                      {ruleForm.id != null ? <ErpButton size="sm" roleVariant="ghost" onClick={() => setRuleForm(EMPTY_RULE)}>Cancel Edit</ErpButton> : null}
-                      <ErpButton type="submit" size="sm" roleVariant="save" icon="save">{ruleForm.id != null ? 'Update Rule' : 'Add Rule'}</ErpButton>
-                    </div>
-                  </div>
-                </form>
-              ) : null}
-              {(rules360.data ?? []).map((r) => (
-                <div key={r.id} className="erp-card p-2.5 flex items-center justify-between gap-2">
-                  <div>
-                    <strong className="erp-mono erp-fg-primary">{r.itemCode}</strong> {r.itemDescription ?? ''} • Min {r.minQty} • Rate {formatInr(r.specialRate)} • Disc {r.discountPercent}% • {r.active ? 'Active' : 'Inactive'}
-                  </div>
-                  {canEdit ? (
-                    <div className="flex gap-1.5">
-                      <ErpButton size="sm" roleVariant="edit" icon="edit" onClick={() => setRuleForm({ id: r.id, itemCode: r.itemCode, minQty: String(r.minQty), specialRate: String(r.specialRate), discountPercent: String(r.discountPercent), validFrom: r.validFrom ?? '', validTo: r.validTo ?? '', notes: r.notes ?? '', active: r.active, rowVersion: r.rowVersion })}>Edit</ErpButton>
-                      <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => setConfirmState({ title: 'Delete Price Rule', message: `Remove price rule for ${r.itemCode}?`, onConfirm: () => delRuleMut.mutate(r) })}>Remove</ErpButton>
-                    </div>
-                  ) : null}
-                </div>
-              ))}
+      <ModalFrame open={priceListOpen} size="lg" title={`Customer Price List — ${customer360?.name ?? ''}`} icon="tag" onClose={() => setPriceListOpen(false)}>
+        <div className="space-y-3 text-xs">
+          {ch ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Opening</div><strong className="erp-mono">{formatInr(ch.openingBalance ?? 0)}</strong></div>
+              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Unpaid Invoices</div><strong className="erp-mono erp-fg-danger">{formatInr(ch.unpaidInvoicesTotal ?? 0)}</strong></div>
+              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Net Receivable</div><strong className="erp-mono erp-fg-warning">{formatInr(ch.netReceivable ?? 0)}</strong></div>
+              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Credit Limit</div><strong className="erp-mono erp-fg-primary">{formatInr(ch.creditLimit ?? 0)}</strong></div>
             </div>
           ) : null}
+          {canPriceRules ? (
+            <form className="erp-card p-3 space-y-2" onSubmit={(e: FormEvent) => { e.preventDefault(); saveRuleMut.mutate(); }}>
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+                <ErpInput placeholder="Item Code*" value={ruleForm.itemCode} onChange={(e) => setRuleForm((p) => ({ ...p, itemCode: e.target.value }))} />
+                <ErpInput type="number" step="0.01" placeholder="Min Qty" value={ruleForm.minQty} onChange={(e) => setRuleForm((p) => ({ ...p, minQty: e.target.value }))} />
+                <ErpInput type="number" step="0.01" placeholder="Rate ₹" value={ruleForm.specialRate} onChange={(e) => setRuleForm((p) => ({ ...p, specialRate: e.target.value }))} />
+                <ErpInput type="number" step="0.01" placeholder="Disc %" value={ruleForm.discountPercent} onChange={(e) => setRuleForm((p) => ({ ...p, discountPercent: e.target.value }))} />
+                <ErpDatePicker value={ruleForm.validFrom} onChange={(v) => setRuleForm((p) => ({ ...p, validFrom: v }))} />
+                <ErpDatePicker value={ruleForm.validTo} onChange={(v) => setRuleForm((p) => ({ ...p, validTo: v }))} />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ErpInput placeholder="Rule notes" value={ruleForm.notes} onChange={(e) => setRuleForm((p) => ({ ...p, notes: e.target.value }))} />
+                <div className="flex gap-1.5">
+                  <ErpButton size="sm" roleVariant={ruleForm.active ? 'approve' : 'ghost'} onClick={() => setRuleForm((p) => ({ ...p, active: !p.active }))}>{ruleForm.active ? 'Active' : 'Inactive'}</ErpButton>
+                  {ruleForm.id != null ? <ErpButton size="sm" roleVariant="ghost" onClick={() => setRuleForm(EMPTY_RULE)}>Cancel Edit</ErpButton> : null}
+                  <ErpButton type="submit" size="sm" roleVariant="save" icon="save">{ruleForm.id != null ? 'Update Rule' : 'Add Rule'}</ErpButton>
+                </div>
+              </div>
+            </form>
+          ) : null}
+          {(rules360.data ?? []).map((r) => (
+            <div key={r.id} className="erp-card p-2.5 flex items-center justify-between gap-2">
+              <div>
+                <strong className="erp-mono erp-fg-primary">{r.itemCode}</strong> {r.itemDescription ?? ''} • Min {r.minQty} • Rate {formatInr(r.specialRate)} • Disc {r.discountPercent}% • {r.active ? 'Active' : 'Inactive'}
+              </div>
+              {canPriceRules ? (
+                <div className="flex gap-1.5">
+                  <ErpButton size="sm" roleVariant="edit" icon="edit" onClick={() => setRuleForm({ id: r.id, itemCode: r.itemCode, minQty: String(r.minQty), specialRate: String(r.specialRate), discountPercent: String(r.discountPercent), validFrom: r.validFrom ?? '', validTo: r.validTo ?? '', notes: r.notes ?? '', active: r.active, rowVersion: r.rowVersion })}>Edit</ErpButton>
+                  <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => setConfirmState({ title: 'Delete Price Rule', message: `Remove price rule for ${r.itemCode}?`, onConfirm: () => delRuleMut.mutate(r) })}>Remove</ErpButton>
+                </div>
+              ) : null}
+            </div>
+          ))}
         </div>
       </ModalFrame>
 

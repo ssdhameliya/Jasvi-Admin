@@ -61,8 +61,9 @@ function docStatusOf(row: SaleDto): string {
 function payStatusOf(row: SaleDto): string {
   const ds = docStatusOf(row);
   if (ds === 'REJECTED' || ds === 'CANCELLED' || ds === 'DELETED') return 'N/A';
-  if (Number(row.pendingApprovalPaymentAmount ?? 0) > 0.009) return 'PAYMENT APPROVAL PENDING';
   const raw = (row.paymentStatus ?? '').trim().toUpperCase();
+  if (raw.includes('PAID') || raw.includes('RETURN')) return raw;
+  if (Number(row.pendingApprovalPaymentAmount ?? 0) > 0.009) return 'PAYMENT APPROVAL PENDING';
   return raw || 'PENDING';
 }
 
@@ -77,11 +78,22 @@ function isApprovalLockedSale(row: SaleDto): boolean {
 }
 
 function isFinanciallyLockedSale(row: SaleDto): boolean {
-  return Number(row.paidAmount ?? 0) > 0.009 || Number(row.pendingApprovalPaymentAmount ?? 0) > 0.009;
+  const ps = (row.paymentStatus ?? '').toUpperCase();
+  return Number(row.paidAmount ?? 0) > 0.009 || Number(row.pendingApprovalPaymentAmount ?? 0) > 0.009 || /PAID|SETTLED|PARTIAL/.test(ps);
 }
 
-function isReturnEligibleSale(row: SaleDto): boolean {
-  return !isInactiveSale(row) && !isApprovalLockedSale(row);
+function isReturnEligibleSale(row: SaleDto, settlement?: ReturnSettlementDto): boolean {
+  if (docStatusOf(row) !== 'APPROVED') return false;
+  const total = Number(row.totalAmount ?? 0);
+  const paid = Number(row.paidAmount ?? 0);
+  const ps = (row.paymentStatus ?? '').toUpperCase();
+  const isFullyPaid = ps === 'PAID' || ps === 'SETTLED' || (total > 0 && paid + 0.009 >= total);
+  if (!isFullyPaid) return false;
+  const rs = (settlement?.returnStatus ?? '').toUpperCase();
+  if (['FULLY RETURNED', 'RETURNED', 'RETURN APPROVAL PENDING', 'RETURN PENDING', 'RETURN PARTIAL'].some((x) => rs.includes(x) || ps.includes(x))) {
+    return false;
+  }
+  return true;
 }
 
 export function SalesRegisterPage({
@@ -92,9 +104,10 @@ export function SalesRegisterPage({
   onNavigate?: (view: 'sales-returns' | 'credit-notes') => void;
 }) {
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [preset, setPreset] = useState<QuickDatePreset>('THIS_FY');
-  const [customFrom, setCustomFrom] = useState<string | null>(null);
-  const [customTo, setCustomTo] = useState<string | null>(null);
+  const [fromDate, setFromDate] = useState(() => resolveDatePreset('THIS_FY').from ?? '');
+  const [toDate, setToDate] = useState(() => resolveDatePreset('THIS_FY').to ?? '');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [invoiceFilter, setInvoiceFilter] = useState('');
@@ -148,9 +161,8 @@ export function SalesRegisterPage({
     return () => window.clearTimeout(t);
   }, [searchInput]);
 
-  const presetRange = resolveDatePreset(preset);
-  const activeFrom = customFrom ?? presetRange.from;
-  const activeTo = customTo ?? presetRange.to;
+  const activeFrom = fromDate || null;
+  const activeTo = toDate || null;
 
   const buildFilterParams = (pNum: number, pSize: number, includeSummary: boolean) => {
     const params = new URLSearchParams({
@@ -166,6 +178,7 @@ export function SalesRegisterPage({
     if (statusFilter) params.set('paymentStatus', statusFilter);
     if (docStatusFilter) params.set('documentStatus', docStatusFilter);
     if (returnStatusFilter) params.set('returnStatus', returnStatusFilter);
+    params.set('due', 'All');
     if (mailFilter) params.set('mail', mailFilter);
     if (waFilter) params.set('whatsapp', waFilter);
     if (invoiceTypeFilter) params.set('invoiceType', invoiceTypeFilter);
@@ -177,9 +190,9 @@ export function SalesRegisterPage({
   };
 
   const queryUrl = useMemo(
-    () => `/api/operations/sales/page?${buildFilterParams(page, 25, true).toString()}`,
+    () => `/api/operations/sales/page?${buildFilterParams(page, pageSize, true).toString()}`,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [page, search, invoiceFilter, customerFilter, statusFilter, docStatusFilter, returnStatusFilter, mailFilter, waFilter, invoiceTypeFilter, minAmount, maxAmount, activeFrom, activeTo]
+    [page, pageSize, search, invoiceFilter, customerFilter, statusFilter, docStatusFilter, returnStatusFilter, mailFilter, waFilter, invoiceTypeFilter, minAmount, maxAmount, activeFrom, activeTo]
   );
 
   const salesQuery = useQuery({
@@ -252,10 +265,12 @@ export function SalesRegisterPage({
 
   const saveViewMut = useMutation({
     mutationFn: async () => {
-      const data = [searchInput, invoiceFilter, customerFilter, activeFrom ?? '', activeTo ?? '', statusFilter, '', mailFilter, waFilter, invoiceTypeFilter, docStatusFilter, returnStatusFilter, minAmount, maxAmount].join('|');
+      // Exact Desktop SalesListController.java:854 14-field order:
+      // [invoice, customer, from, to, paymentStatus, 'All', mail, whatsapp, invoiceType, minAmount, maxAmount, docStatus, search, returnStatus]
+      const data = [invoiceFilter, customerFilter, activeFrom ?? '', activeTo ?? '', statusFilter, 'All', mailFilter, waFilter, invoiceTypeFilter, minAmount, maxAmount, docStatusFilter, searchInput, returnStatusFilter].join('|');
       return apiRequest('/api/support/saved-views', {
         method: 'POST',
-        body: { screen: 'SALES_REGISTER', name: viewName.trim(), data },
+        body: { userId: null, screen: 'SALES_REGISTER', name: viewName.trim(), data },
       });
     },
     onSuccess: () => {
@@ -269,27 +284,28 @@ export function SalesRegisterPage({
 
   const applySavedView = (data: string) => {
     const p = data.split('|');
-    setSearchInput(p[0] ?? '');
-    setSearch(p[0] ?? '');
-    setInvoiceFilter(p[1] ?? '');
-    setCustomerFilter(p[2] ?? '');
-    setCustomFrom(p[3] || null);
-    setCustomTo(p[4] || null);
-    setStatusFilter(p[5] ?? '');
-    setMailFilter(p[7] ?? '');
-    setWaFilter(p[8] ?? '');
-    setInvoiceTypeFilter(p[9] ?? '');
-    setDocStatusFilter(p[10] ?? '');
-    setReturnStatusFilter(p[11] ?? '');
-    setMinAmount(p[12] ?? '');
-    setMaxAmount(p[13] ?? '');
+    setInvoiceFilter(p[0] ?? '');
+    setCustomerFilter(p[1] ?? '');
+    setFromDate(p[2] ?? '');
+    setToDate(p[3] ?? '');
+    setStatusFilter(p[4] ?? '');
+    setMailFilter(p[6] ?? '');
+    setWaFilter(p[7] ?? '');
+    setInvoiceTypeFilter(p[8] ?? '');
+    setMinAmount(p[9] ?? '');
+    setMaxAmount(p[10] ?? '');
+    setDocStatusFilter(p[11] ?? '');
+    setSearchInput(p[12] ?? '');
+    setSearch(p[12] ?? '');
+    setReturnStatusFilter(p[13] ?? '');
     setPage(1);
   };
 
   const resetFilters = () => {
+    const fy = resolveDatePreset('THIS_FY');
     setPreset('THIS_FY');
-    setCustomFrom(null);
-    setCustomTo(null);
+    setFromDate(fy.from ?? '');
+    setToDate(fy.to ?? '');
     setSearchInput('');
     setSearch('');
     setInvoiceFilter('');
@@ -352,26 +368,45 @@ export function SalesRegisterPage({
     }
   };
 
+  const handleDuplicateToEditor = async (row: SaleDto) => {
+    try {
+      const det = await apiRequest<SaleDto>(`/api/operations/sales/by-invoice?invoiceNo=${encodeURIComponent(row.invoiceNo)}`);
+      const src = det.data ?? row;
+      onOpenEditor({
+        ...src,
+        id: 0,
+        invoiceNo: '',
+        paidAmount: 0,
+        pendingApprovalPaymentAmount: 0,
+        emailSent: false,
+        whatsappSent: false,
+        documentStatus: 'DRAFT',
+        rowVersion: 0,
+      });
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Duplicate Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
   const buildRowActions = (row: SaleDto): readonly ActionMenuItem[] => {
     const ds = docStatusOf(row);
     const inactive = isInactiveSale(row);
     const approvalLocked = isApprovalLockedSale(row);
     const finLocked = isFinanciallyLockedSale(row);
-    const returnEligible = isReturnEligibleSale(row);
-    const due = saleDueAmount(row);
+    const returnEligible = isReturnEligibleSale(row, settlementByInvoice.get(row.invoiceNo));
     return [
       { id: 'view', label: 'View Sale', icon: 'view', onSelect: () => setInspected(row) },
       { id: 'audit', label: 'Audit Trail', icon: 'audit', onSelect: () => setAuditSale(row) },
       ...(canEdit ? [{ id: 'edit', label: 'Edit Sale', icon: 'edit' as const, disabled: inactive || finLocked, onSelect: () => onOpenEditor(row) }] : []),
       ...(canDuplicate
-        ? [{ id: 'duplicate', label: ds === 'REJECTED' ? 'Clone & Fix as New Sale' : 'Duplicate Sale', icon: 'duplicate' as const, onSelect: () => actionMut.mutate({ url: `/api/support/sales/${row.id}/duplicate`, method: 'POST' }) }]
+        ? [{ id: 'duplicate', label: ds === 'REJECTED' ? 'Clone & Fix as New Sale' : 'Duplicate Sale', icon: 'duplicate' as const, onSelect: () => void handleDuplicateToEditor(row) }]
         : []),
       { id: 'pdf', label: 'View / Print Tax Invoice', icon: 'pdf', dividerBefore: true, onSelect: () => setPreviewDocNo(row.invoiceNo) },
       { id: 'barcode', label: 'Print Dispatch Barcode Label', icon: 'barcode', onSelect: () => setBarcodeSale(row) },
       { id: 'excel', label: 'View / Download Excel', icon: 'excel', onSelect: () => void handleDownload(row, 'XLSX') },
       ...(canEmail ? [{ id: 'email', label: 'Send Email', icon: 'email' as const, dividerBefore: true, disabled: inactive || approvalLocked, onSelect: () => setEmailSale(row) }] : []),
       ...(canWhatsapp ? [{ id: 'whatsapp', label: 'Send WhatsApp', icon: 'whatsapp' as const, disabled: inactive || approvalLocked, onSelect: () => setWaSale(row) }] : []),
-      { id: 'payment', label: 'View / Record Payments', icon: 'payment', dividerBefore: true, disabled: inactive || approvalLocked || due <= 0.009, onSelect: () => setPaymentSale(row) },
+      { id: 'payment', label: 'View / Record Payments', icon: 'payment', dividerBefore: true, disabled: inactive || approvalLocked, onSelect: () => setPaymentSale(row) },
       ...(canReturn ? [{ id: 'return', label: 'Create Sales Return', icon: 'return' as const, disabled: !returnEligible, onSelect: () => setReturnSale(row) }] : []),
       ...(onNavigate ? [{ id: 'ret-reg', label: 'View Returns & Approvals', icon: 'folder' as const, onSelect: () => onNavigate('sales-returns') }] : []),
       { id: 'live', label: 'Copy Live Status Link', icon: 'link', onSelect: () => setLiveStatusSale(row) },
@@ -431,7 +466,7 @@ export function SalesRegisterPage({
         header: 'Return Status',
         cell: ({ row }) => {
           const rs = settlementByInvoice.get(row.original.invoiceNo)?.returnStatus ?? 'N/A';
-          return <StatusBadge status={rs} tone={rs === 'N/A' ? 'neutral' : 'warning'} />;
+          return <StatusBadge status={rs} tone={rs === 'FULLY RETURNED' ? 'success' : rs === 'N/A' ? 'neutral' : 'warning'} />;
         },
         meta: { widthPercent: 8, align: 'center' },
       },
@@ -460,7 +495,7 @@ export function SalesRegisterPage({
     <>
       <RegisterPageTemplate
         title="Sales Register"
-        subtitle="Manage sales invoices, collections, returns, and dispatch status"
+        subtitle="Manage all sales invoices, collections and customer communication"
         icon="sales"
         actions={
           <div className="flex flex-wrap gap-2">
@@ -479,19 +514,21 @@ export function SalesRegisterPage({
         }
         filters={
           <div className="space-y-2.5">
-            <QuickDatePresetsBar value={preset} onChange={(p) => { setPreset(p); setCustomFrom(null); setCustomTo(null); setPage(1); }} />
+            <QuickDatePresetsBar value={preset} onChange={(p) => { const r = resolveDatePreset(p); setPreset(p); setFromDate(r.from ?? ''); setToDate(r.to ?? ''); setPage(1); }} />
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
-              <ErpInput placeholder="Search invoices, parties..." value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
-              <ErpInput placeholder="Invoice #" value={invoiceFilter} onChange={(e) => { setInvoiceFilter(e.target.value); setPage(1); }} />
+              <ErpInput placeholder="Search invoice, customer, mobile or GSTIN..." value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
+              <ErpInput placeholder="Invoice No." value={invoiceFilter} onChange={(e) => { setInvoiceFilter(e.target.value); setPage(1); }} />
               <ErpSelect value={customerFilter} onChange={(e) => { setCustomerFilter(e.target.value); setPage(1); }}>
                 <option value="">All customers</option>
                 {customerChoices.map((c) => <option key={c} value={c}>{c}</option>)}
               </ErpSelect>
-              <ErpDatePicker value={activeFrom ?? ''} onChange={(v) => { setCustomFrom(v || null); setPage(1); }} />
-              <ErpDatePicker value={activeTo ?? ''} onChange={(v) => { setCustomTo(v || null); setPage(1); }} />
-              <ErpButton roleVariant="ghost" size="sm" icon="cancel" onClick={resetFilters}>Reset Filters</ErpButton>
+              <ErpDatePicker value={fromDate} onChange={(v) => { setFromDate(v); setPage(1); }} />
+              <ErpDatePicker value={toDate} onChange={(v) => { setToDate(v); setPage(1); }} />
+              <ErpButton roleVariant="ghost" size="sm" icon="cancel" onClick={resetFilters}>Reset</ErpButton>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+              <ErpInput type="number" step="0.01" placeholder="Amount From" value={minAmount} onChange={(e) => { setMinAmount(e.target.value); setPage(1); }} />
+              <ErpInput type="number" step="0.01" placeholder="Amount To" value={maxAmount} onChange={(e) => { setMaxAmount(e.target.value); setPage(1); }} />
               <ErpSelect value={docStatusFilter} onChange={(e) => { setDocStatusFilter(e.target.value); setPage(1); }}>
                 <option value="">Document Status</option>
                 <option value="DRAFT">DRAFT</option>
@@ -547,8 +584,10 @@ export function SalesRegisterPage({
           <ErpDataTable
             data={rows}
             columns={columns}
-            page={page}
-            pageSize={25}
+            page={Math.min(page, Math.max(1, salesQuery.data?.totalPages ?? 1))}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 25, 50, 100]}
+            onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
             totalRows={salesQuery.data?.totalRows ?? rows.length}
             onPageChange={setPage}
             onRowClick={(r) => setInspected(r)}
@@ -556,6 +595,7 @@ export function SalesRegisterPage({
               invoiceNo: `Totals (${totals?.rows ?? rows.length})`,
               paidAmount: <span className="erp-mono erp-fg-primary">{formatInr(sumPaid)}</span>,
               totalAmount: <span className="erp-mono erp-fg-success">{formatInr(sumTotal)}</span>,
+              returnStatus: <span className="erp-mono erp-fg-danger">Bal: {formatInr(sumBalance)}</span>,
             }}
             emptyMessage={salesQuery.isLoading ? 'Loading live invoices...' : 'No invoices match current filters.'}
           />
@@ -571,8 +611,8 @@ export function SalesRegisterPage({
           badges={[detail.gstType ?? 'GST', docStatusOf(detail), ...(detail.warehouseName ? [detail.warehouseName] : [])]}
           overviewCards={[
             { label: 'Order Value', value: formatInr(detail.totalAmount ?? 0), tone: 'success', icon: 'amount' },
-            { label: 'Order Cost (COGS)', value: formatInr(netCost), tone: 'warning', icon: 'tax' },
-            { label: 'Order Profit (ex-GST)', value: `${formatInr(netProfit)} (${marginPct.toFixed(1)}%)`, tone: netProfit >= 0 ? 'primary' : 'danger', icon: 'statement' },
+            { label: 'Order Cost (COGS)', value: inspectDetailQ.isLoading ? 'Calculating…' : formatInr(netCost), tone: 'warning', icon: 'tax' },
+            { label: 'Order Profit (ex-GST)', value: inspectDetailQ.isLoading ? 'Calculating…' : `${formatInr(netProfit)} (${marginPct.toFixed(1)}%)`, tone: netProfit >= 0 ? 'primary' : 'danger', icon: 'statement' },
             { label: 'Collection Due', value: formatInr(saleDueAmount(detail)), tone: 'danger', icon: 'wallet' },
           ]}
           tabs={[

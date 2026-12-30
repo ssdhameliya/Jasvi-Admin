@@ -5,15 +5,17 @@
 
 export interface ClockConfig {
   timezone: string;
-  datePattern: 'DD-MM-YYYY' | 'DD/MM/YYYY' | 'YYYY-MM-DD' | 'MM/DD/YYYY';
+  datePattern: 'DD-MM-YYYY' | 'DD/MM/YYYY' | 'YYYY-MM-DD' | 'MM/DD/YYYY' | 'DD MMM YYYY';
   time24h: boolean;
 }
 
 const DEFAULT_CONFIG: ClockConfig = {
   timezone: 'Asia/Kolkata',
-  datePattern: 'DD-MM-YYYY',
+  datePattern: 'DD/MM/YYYY',
   time24h: false,
 };
+
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 
 let currentConfig: ClockConfig = DEFAULT_CONFIG;
 
@@ -31,12 +33,45 @@ export function todayBusinessIso(offsetDays = 0, now = new Date()): string {
   return `${p.yyyy}-${p.mm}-${p.dd}`;
 }
 
+export function monthsAgoBusinessIso(months: number, now = new Date()): string {
+  const today = todayBusinessIso(0, now);
+  const [yStr = '2026', mStr = '01', dStr = '01'] = today.split('-');
+  const d = new Date(Date.UTC(Number(yStr), Number(mStr) - 1 - months, Number(dStr)));
+  return d.toISOString().slice(0, 10);
+}
+
 export function addDaysToIso(isoDate: string, days: number): string {
   if (!isoDate) return '';
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
   if (!m) return isoDate;
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days));
   return d.toISOString().slice(0, 10);
+}
+
+function parseCalendarParts(input: string): { dd: string; mm: string; yyyy: string } | null {
+  const s = input.trim();
+  let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (m) return { yyyy: m[1] ?? '1970', mm: m[2] ?? '01', dd: m[3] ?? '01' };
+  m = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(s);
+  if (m) return { dd: m[1] ?? '01', mm: m[2] ?? '01', yyyy: m[3] ?? '1970' };
+  return null;
+}
+
+function formatParts(dd: string, mm: string, yyyy: string, pattern: ClockConfig['datePattern']): string {
+  switch (pattern) {
+    case 'DD/MM/YYYY':
+      return `${dd}/${mm}/${yyyy}`;
+    case 'YYYY-MM-DD':
+      return `${yyyy}-${mm}-${dd}`;
+    case 'MM/DD/YYYY':
+      return `${mm}/${dd}/${yyyy}`;
+    case 'DD MMM YYYY': {
+      const idx = Math.max(0, Math.min(11, Number.parseInt(mm, 10) - 1));
+      return `${dd} ${MONTHS_SHORT[idx] ?? mm} ${yyyy}`;
+    }
+    default:
+      return `${dd}-${mm}-${yyyy}`;
+  }
 }
 
 function dateParts(date: Date, timezone = currentConfig.timezone) {
@@ -66,19 +101,14 @@ function dateParts(date: Date, timezone = currentConfig.timezone) {
 
 export function formatBusinessDate(input: Date | string | null | undefined, cfg: ClockConfig = currentConfig): string {
   if (!input) return '—';
+  if (typeof input === 'string') {
+    const cal = parseCalendarParts(input);
+    if (cal) return formatParts(cal.dd, cal.mm, cal.yyyy, cfg.datePattern);
+  }
   const d = typeof input === 'string' ? new Date(input) : input;
   if (Number.isNaN(d.getTime())) return '—';
   const { dd, mm, yyyy } = dateParts(d, cfg.timezone);
-  switch (cfg.datePattern) {
-    case 'DD/MM/YYYY':
-      return `${dd}/${mm}/${yyyy}`;
-    case 'YYYY-MM-DD':
-      return `${yyyy}-${mm}-${dd}`;
-    case 'MM/DD/YYYY':
-      return `${mm}/${dd}/${yyyy}`;
-    default:
-      return `${dd}-${mm}-${yyyy}`;
-  }
+  return formatParts(dd, mm, yyyy, cfg.datePattern);
 }
 
 export function formatBusinessDateTime(input: Date | string | null | undefined, cfg: ClockConfig = currentConfig): string {
@@ -120,36 +150,24 @@ export const QUICK_DATE_PRESETS: readonly { key: QuickDatePreset; label: string 
 ];
 
 export function resolveDatePreset(preset: QuickDatePreset, now = new Date()): { from: string | null; to: string | null } {
-  const toIso = (d: Date) => {
-    const p = dateParts(d);
-    return `${p.yyyy}-${p.mm}-${p.dd}`;
-  };
   if (preset === 'ALL') return { from: null, to: null };
-  const today = new Date(now);
-  if (preset === 'TODAY') return { from: toIso(today), to: toIso(today) };
+  const todayIso = todayBusinessIso(0, now);
+  if (preset === 'TODAY') return { from: todayIso, to: todayIso };
   if (preset === 'YESTERDAY') {
-    const y = new Date(now);
-    y.setDate(y.getDate() - 1);
-    return { from: toIso(y), to: toIso(y) };
+    const y = todayBusinessIso(-1, now);
+    return { from: y, to: y };
   }
-  if (preset === '7D') {
-    const f = new Date(now);
-    f.setDate(f.getDate() - 6);
-    return { from: toIso(f), to: toIso(today) };
-  }
-  if (preset === '30D') {
-    const f = new Date(now);
-    f.setDate(f.getDate() - 29);
-    return { from: toIso(f), to: toIso(today) };
-  }
-  const month = now.getMonth(); // 0-indexed
-  const year = now.getFullYear();
+  if (preset === '7D') return { from: todayBusinessIso(-6, now), to: todayIso };
+  if (preset === '30D') return { from: todayBusinessIso(-29, now), to: todayIso };
+  const [yStr = '2026', mStr = '01'] = todayIso.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr) - 1; // 0-indexed
   if (preset === 'THIS_FY') {
     const fyStartYear = month >= 3 ? year : year - 1;
     return { from: `${fyStartYear}-04-01`, to: `${fyStartYear + 1}-03-31` };
   }
   const qStartMonth = Math.floor(month / 3) * 3;
-  const qStart = new Date(year, qStartMonth, 1);
-  const qEnd = new Date(year, qStartMonth + 3, 0);
-  return { from: toIso(qStart), to: toIso(qEnd) };
+  const qStart = new Date(Date.UTC(year, qStartMonth, 1));
+  const qEnd = new Date(Date.UTC(year, qStartMonth + 3, 0));
+  return { from: qStart.toISOString().slice(0, 10), to: qEnd.toISOString().slice(0, 10) };
 }

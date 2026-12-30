@@ -367,7 +367,7 @@ export function SalesReturnsPage() {
     <>
       <RegisterPageTemplate
         title="Sales Return Register"
-        subtitle="1:1 Jasvi-Desktop Sales Returns — slash-safe *-by-no API, Maker/Checker, Refunds & Offsets"
+        subtitle="Manage customer sales returns, approvals and refunds"
         icon="return"
         actions={
           <div className="flex gap-2">

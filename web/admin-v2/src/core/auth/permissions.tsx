@@ -80,6 +80,7 @@ export interface AuthSession {
 interface AuthContextValue {
   session: AuthSession | null;
   hasPermission: (key: string) => boolean;
+  allowedSubSection: (moduleKey: string, subKey: string) => boolean;
   isSuperAdmin: boolean;
   isAdmin: boolean;
 }
@@ -99,9 +100,24 @@ export function AuthProvider({ session, children }: { session: AuthSession | nul
     [session, isSuperAdmin]
   );
 
+  const allowedSubSection = useCallback(
+    (moduleKey: string, subKey: string) => {
+      if (!session) return false;
+      if (isSuperAdmin) return true;
+      const prefix = `${moduleKey}.TAB_`;
+      const explicitKey = `${prefix}${subKey}`;
+      if (session.permissions.has(explicitKey)) return true;
+      for (const perm of session.permissions) {
+        if (perm.startsWith(prefix)) return false;
+      }
+      return session.permissions.has(`${moduleKey}.VIEW`);
+    },
+    [session, isSuperAdmin]
+  );
+
   const value = useMemo(
-    () => ({ session, hasPermission, isSuperAdmin, isAdmin }),
-    [session, hasPermission, isSuperAdmin, isAdmin]
+    () => ({ session, hasPermission, allowedSubSection, isSuperAdmin, isAdmin }),
+    [session, hasPermission, allowedSubSection, isSuperAdmin, isAdmin]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
