@@ -11,7 +11,7 @@ import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import type { QuotationPageDto, QuoteDto, QuoteLineDto, WarehouseDto } from '../../core/api/salesTypes';
 import { useAuth } from '../../core/auth/permissions';
-import { formatBusinessDate, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
+import { formatBusinessDate, formatInr, monthsAgoBusinessIso, todayBusinessIso } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
 import { useLookupValues } from '../../core/lookups/useLookups';
 import { useSettings } from '../../core/settings/settingsStore';
@@ -20,9 +20,14 @@ import { EmailDispatchModal, OfficialDocPreviewModal, WhatsappDispatchModal } fr
 
 export function QuotationsPage() {
   const [page, setPage] = useState(1);
-  const [fromDate, setFromDate] = useState(() => todayBusinessIso(-180));
+  const [fromDate, setFromDate] = useState(() => monthsAgoBusinessIso(6));
   const [toDate, setToDate] = useState(() => todayBusinessIso());
   const [q, setQ] = useState('');
+  const [numberFilter, setNumberFilter] = useState('');
+  const [customerFilter, setCustomerFilter] = useState('');
+  const [validFilter, setValidFilter] = useState('');
+  const [minAmount, setMinAmount] = useState('');
+  const [maxAmount, setMaxAmount] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [salespersonFilter, setSalespersonFilter] = useState('');
@@ -40,7 +45,7 @@ export function QuotationsPage() {
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { session, hasPermission } = useAuth();
+  const { session, hasPermission, allowedSubSection } = useAuth();
   const { getSetting } = useSettings();
   const companyName = getSetting('company.name', '');
   const actor = session?.displayName || session?.username || 'System';
@@ -49,10 +54,10 @@ export function QuotationsPage() {
   const canEdit = hasPermission('QUOTATION.EDIT');
   const canExport = hasPermission('QUOTATION.EXPORT');
   const canDelete = hasPermission('QUOTATION.DELETE');
-  const canEmail = hasPermission('QUOTATION.TAB_EMAIL') || hasPermission('QUOTATION.VIEW');
-  const canWhatsapp = hasPermission('QUOTATION.TAB_WHATSAPP') || hasPermission('QUOTATION.VIEW');
-  const canConvert = hasPermission('QUOTATION.TAB_CONVERT_SALE') || hasPermission('QUOTATION.VIEW');
-  const canDuplicate = hasPermission('QUOTATION.TAB_DUPLICATE') || hasPermission('QUOTATION.VIEW');
+  const canEmail = allowedSubSection('QUOTATION', 'EMAIL');
+  const canWhatsapp = allowedSubSection('QUOTATION', 'WHATSAPP');
+  const canConvert = allowedSubSection('QUOTATION', 'CONVERT_SALE') && canEdit && hasPermission('SALES.CREATE');
+  const canDuplicate = allowedSubSection('QUOTATION', 'DUPLICATE') && canCreate;
 
   const sourcesQ = useLookupValues('QUOTATION_SOURCE');
 
@@ -62,12 +67,17 @@ export function QuotationsPage() {
   }, [q]);
 
   const query = useQuery({
-    queryKey: ['quotations', page, debouncedQ, statusFilter, salespersonFilter, sourceFilter, followUpFilter, fromDate, toDate],
+    queryKey: ['quotations', page, debouncedQ, numberFilter, customerFilter, validFilter, minAmount, maxAmount, statusFilter, salespersonFilter, sourceFilter, followUpFilter, fromDate, toDate],
     enabled: !editorState.open,
     staleTime: 60_000,
     queryFn: async ({ signal }) => {
       const p = new URLSearchParams({ page: String(Math.max(0, page - 1)), size: '25' });
       if (debouncedQ) p.set('q', debouncedQ);
+      if (numberFilter.trim()) p.set('number', numberFilter.trim());
+      if (customerFilter) p.set('customer', customerFilter);
+      if (validFilter) p.set('valid', validFilter);
+      if (minAmount.trim()) p.set('minAmount', minAmount.trim());
+      if (maxAmount.trim()) p.set('maxAmount', maxAmount.trim());
       if (statusFilter) p.set('status', statusFilter);
       if (salespersonFilter) p.set('salesperson', salespersonFilter);
       if (sourceFilter) p.set('source', sourceFilter);
@@ -90,6 +100,32 @@ export function QuotationsPage() {
     enabled: Boolean(convertTarget),
     queryFn: async ({ signal }) => (await apiRequest<WarehouseDto[]>('/api/inventory/warehouses', { signal })).data ?? [],
   });
+
+  const convertLinesQ = useQuery({
+    queryKey: ['quotations', 'lines', convertTarget?.row.id],
+    enabled: Boolean(convertTarget?.row.id),
+    queryFn: async ({ signal }) =>
+      (await apiRequest<QuoteLineDto[]>(`/api/quotations/${convertTarget?.row.id}/lines`, { signal })).data ?? [],
+  });
+
+  const convertStockQ = useQuery({
+    queryKey: ['inventory', 'godown-stock'],
+    enabled: Boolean(convertTarget),
+    queryFn: async ({ signal }) =>
+      (await apiRequest<{ warehouseId?: number; itemCode?: string; quantity?: number }[]>('/api/inventory/godown-stock', { signal })).data ?? [],
+  });
+
+  const whReadiness = (whId: number): string => {
+    const qLines = convertLinesQ.data ?? [];
+    if (qLines.length === 0) return '';
+    const stock = convertStockQ.data ?? [];
+    let ready = 0;
+    for (const l of qLines) {
+      const row = stock.find((s) => s.warehouseId === whId && (s.itemCode ?? '').toUpperCase() === (l.code ?? '').toUpperCase());
+      if (Number(row?.quantity ?? 0) >= Number(l.quantity ?? 0)) ready += 1;
+    }
+    return ready === qLines.length ? ' — Stock Ready' : ` — ${ready}/${qLines.length} lines ready`;
+  };
 
   const activeWarehouses = useMemo(() => (whQ.data ?? []).filter((w) => w.active !== false), [whQ.data]);
 
@@ -122,28 +158,29 @@ export function QuotationsPage() {
   const m = query.data?.metrics;
   const totalCount = m?.totalCount ?? query.data?.totalRows ?? 0;
   const totalValue = m?.totalValue ?? query.data?.filteredAmount ?? 0;
-  const avgValue = totalCount > 0 ? totalValue / totalCount : 0;
 
   const kpis: KpiCardItem[] = [
-    { id: 'tot', label: 'Total Value', value: formatInr(totalValue), icon: 'quotation', tone: 'primary', sublabel: `${totalCount} quotes` },
+    { id: 'tot', label: 'Total Value', value: formatInr(totalValue), icon: 'quotation', tone: 'primary', sublabel: `${totalCount} quotations` },
     { id: 'pend', label: 'Pending', value: formatInr(m?.pendingValue ?? 0), icon: 'clock', tone: 'warning', sublabel: `${m?.pendingCount ?? 0} open` },
     { id: 'acc', label: 'Accepted', value: formatInr(m?.acceptedValue ?? 0), icon: 'approve', tone: 'success', sublabel: `${m?.acceptedCount ?? 0} won` },
-    { id: 'conv', label: 'Conversion Rate', value: `${Number(m?.conversionRate ?? 0).toFixed(1)}%`, icon: 'statement', tone: 'indigo' },
-    { id: 'avg', label: 'Average Quote', value: formatInr(avgValue), icon: 'amount', tone: 'info' },
+    { id: 'exp', label: 'Expired', value: formatInr(m?.expiredValue ?? 0), icon: 'cancel', tone: 'danger', sublabel: `${m?.expiredCount ?? 0} quotations` },
+    { id: 'conv', label: 'Conversion Rate', value: `${Number(m?.conversionRate ?? 0).toFixed(1)}%`, icon: 'statement', tone: 'indigo', sublabel: `Accepted / ${totalCount} total` },
+    { id: 'avg', label: 'Average Value', value: formatInr(m?.average ?? 0), icon: 'amount', tone: 'info', sublabel: 'All quotations' },
   ];
 
   const columns = useMemo<ColumnDef<QuoteDto>[]>(
     () => [
-      { accessorKey: 'no', header: 'Quotation #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.no}</span>, meta: { widthPercent: 13 } },
+      { accessorKey: 'no', header: 'Quotation #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.no}</span>, meta: { widthPercent: 12 } },
       { accessorKey: 'date', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.date), meta: { widthPercent: 8 } },
       { accessorKey: 'valid', header: 'Valid Till', cell: ({ row }) => formatBusinessDate(row.original.valid), meta: { widthPercent: 8 } },
-      { accessorKey: 'customer', header: 'Customer', meta: { widthPercent: 16 } },
-      { accessorKey: 'salesperson', header: 'Salesperson', meta: { widthPercent: 9 } },
+      { accessorKey: 'customer', header: 'Customer', meta: { widthPercent: 15 } },
+      { accessorKey: 'salesperson', header: 'Salesperson', meta: { widthPercent: 8 } },
       { accessorKey: 'followUp', header: 'Follow Up', cell: ({ row }) => formatBusinessDate(row.original.followUp), meta: { widthPercent: 8 } },
-      { accessorKey: 'sourceEnquiryNo', header: 'Enquiry', cell: ({ row }) => <span className="erp-mono erp-fg-indigo">{row.original.sourceEnquiryNo || '—'}</span>, meta: { widthPercent: 9 } },
+      { accessorKey: 'sourceEnquiryNo', header: 'Enquiry', cell: ({ row }) => <span className="erp-mono erp-fg-indigo">{row.original.sourceEnquiryNo || '—'}</span>, meta: { widthPercent: 8 } },
       { accessorKey: 'converted', header: 'Converted', cell: ({ row }) => <span className="erp-mono">{row.original.converted || '—'}</span>, meta: { widthPercent: 8 } },
-      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'DRAFT'} />, meta: { widthPercent: 7, align: 'center' } },
-      { accessorKey: 'amount', header: 'Total', cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{formatInr(row.original.amount ?? 0)}</span>, meta: { widthPercent: 8, align: 'right' } },
+      { accessorKey: 'createdBy', header: 'Created By', meta: { widthPercent: 7 } },
+      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'DRAFT'} />, meta: { widthPercent: 6, align: 'center' } },
+      { accessorKey: 'amount', header: 'Total', cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{formatInr(row.original.amount ?? 0)}</span>, meta: { widthPercent: 7, align: 'right' } },
       {
         id: 'actions',
         header: 'Actions',
@@ -164,7 +201,7 @@ export function QuotationsPage() {
                 ] : []),
                 ...(canEmail ? [{ id: 'em', label: 'Send Email', icon: 'email' as const, dividerBefore: true, onSelect: () => setEmailRow(r) }] : []),
                 ...(canWhatsapp ? [{ id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp' as const, onSelect: () => setWaRow(r) }] : []),
-                ...(!isConverted ? [{ id: 'fu', label: 'Create Follow-Up', icon: 'clock' as const, dividerBefore: true, onSelect: () => setFollowTarget({ row: r, date: r.followUp || todayBusinessIso(1), notes: `Follow up for ${r.no}` }) }] : []),
+                ...(canEdit && !isConverted ? [{ id: 'fu', label: 'Create Follow-Up', icon: 'clock' as const, dividerBefore: true, onSelect: () => setFollowTarget({ row: r, date: r.followUp || todayBusinessIso(1), notes: `Follow up for ${r.no}` }) }] : []),
                 ...(canConvertRow ? [{ id: 'conv', label: 'Convert to Sale', icon: 'transfer' as const, onSelect: () => setConvertTarget({ row: r, warehouseId: '' }) }] : []),
                 ...(canDuplicate ? [{ id: 'dup', label: 'Duplicate', icon: 'duplicate' as const, onSelect: () => setConfirmState({ title: 'Duplicate Quotation', message: `Duplicate ${r.no}?`, onConfirm: () => mut.mutate({ url: `/api/quotations/${r.id}/duplicate?user=${encodeURIComponent(actor)}`, method: 'POST' }) }) }] : []),
                 ...(canDeleteRow ? [{
@@ -200,7 +237,7 @@ export function QuotationsPage() {
     <>
       <RegisterPageTemplate
         title="Quotation Register"
-        subtitle={`Filtered Total: ${formatInr(query.data?.filteredAmount ?? 0)}`}
+        subtitle="Manage all quotations, follow-ups, conversion and customer communication"
         icon="quotation"
         actions={
           <div className="flex gap-2">
@@ -210,37 +247,61 @@ export function QuotationsPage() {
         }
         kpis={<KpiCardRow items={kpis} />}
         filters={
-          <div className="grid grid-cols-1 sm:grid-cols-4 lg:grid-cols-8 gap-2 items-end">
-            <ErpInput placeholder="Search quotation #, customer..." value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
-            <ErpSelect value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
-              <option value="">All Statuses</option>
-              <option value="DRAFT">DRAFT</option>
-              <option value="SENT">SENT</option>
-              <option value="ACCEPTED">ACCEPTED</option>
-              <option value="REJECTED">REJECTED</option>
-              <option value="EXPIRED">EXPIRED</option>
-            </ErpSelect>
-            <ErpSelect value={salespersonFilter} onChange={(e) => { setSalespersonFilter(e.target.value); setPage(1); }}>
-              <option value="">All Salespersons</option>
-              {(query.data?.salespersons ?? []).map((sp) => <option key={sp} value={sp}>{sp}</option>)}
-            </ErpSelect>
-            <ErpSelect value={sourceFilter} onChange={(e) => { setSourceFilter(e.target.value); setPage(1); }}>
-              <option value="">All Sources</option>
-              {(sourcesQ.data ?? []).map((s) => <option key={s} value={s}>{s}</option>)}
-            </ErpSelect>
-            <ErpSelect value={followUpFilter} onChange={(e) => { setFollowUpFilter(e.target.value); setPage(1); }}>
-              <option value="">All Follow-Ups</option>
-              <option value="Overdue">Overdue</option>
-              <option value="Today">Today</option>
-              <option value="Next 7 Days">Next 7 Days</option>
-              <option value="Not Set">Not Set</option>
-            </ErpSelect>
-            <ErpDatePicker value={fromDate} onChange={(v) => { setFromDate(v); setPage(1); }} />
-            <ErpDatePicker value={toDate} onChange={(v) => { setToDate(v); setPage(1); }} />
-            <ErpButton roleVariant="ghost" size="sm" icon="cancel" onClick={() => { setQ(''); setStatusFilter(''); setSalespersonFilter(''); setSourceFilter(''); setFollowUpFilter(''); setFromDate(todayBusinessIso(-180)); setToDate(todayBusinessIso()); setPage(1); }}>Reset</ErpButton>
+          <div className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-end">
+              <ErpInput placeholder="Search quotation #, customer..." value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+              <ErpInput placeholder="Quotation No." value={numberFilter} onChange={(e) => { setNumberFilter(e.target.value); setPage(1); }} />
+              <ErpSelect value={customerFilter} onChange={(e) => { setCustomerFilter(e.target.value); setPage(1); }}>
+                <option value="">All Customers</option>
+                {(query.data?.customers ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
+              </ErpSelect>
+              <ErpSelect value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+                <option value="">All Statuses</option>
+                <option value="DRAFT">DRAFT</option>
+                <option value="SENT">SENT</option>
+                <option value="ACCEPTED">ACCEPTED</option>
+                <option value="REJECTED">REJECTED</option>
+                <option value="EXPIRED">EXPIRED</option>
+              </ErpSelect>
+              <ErpSelect value={salespersonFilter} onChange={(e) => { setSalespersonFilter(e.target.value); setPage(1); }}>
+                <option value="">All Salespersons</option>
+                {(query.data?.salespersons ?? []).map((sp) => <option key={sp} value={sp}>{sp}</option>)}
+              </ErpSelect>
+              <ErpSelect value={sourceFilter} onChange={(e) => { setSourceFilter(e.target.value); setPage(1); }}>
+                <option value="">All Sources</option>
+                {(sourcesQ.data ?? []).map((s) => <option key={s} value={s}>{s}</option>)}
+              </ErpSelect>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-7 gap-2 items-end">
+              <ErpSelect value={followUpFilter} onChange={(e) => { setFollowUpFilter(e.target.value); setPage(1); }}>
+                <option value="">All Follow-Ups</option>
+                <option value="Overdue">Overdue</option>
+                <option value="Today">Today</option>
+                <option value="Next 7 Days">Next 7 Days</option>
+                <option value="Not Set">Not Set</option>
+              </ErpSelect>
+              <ErpDatePicker value={fromDate} onChange={(v) => { setFromDate(v); setPage(1); }} />
+              <ErpDatePicker value={toDate} onChange={(v) => { setToDate(v); setPage(1); }} />
+              <ErpDatePicker value={validFilter} onChange={(v) => { setValidFilter(v); setPage(1); }} />
+              <ErpInput type="number" step="0.01" placeholder="Amount From" value={minAmount} onChange={(e) => { setMinAmount(e.target.value); setPage(1); }} />
+              <ErpInput type="number" step="0.01" placeholder="Amount To" value={maxAmount} onChange={(e) => { setMaxAmount(e.target.value); setPage(1); }} />
+              <ErpButton roleVariant="ghost" size="sm" icon="cancel" onClick={() => { setQ(''); setNumberFilter(''); setCustomerFilter(''); setValidFilter(''); setMinAmount(''); setMaxAmount(''); setStatusFilter(''); setSalespersonFilter(''); setSourceFilter(''); setFollowUpFilter(''); setFromDate(monthsAgoBusinessIso(6)); setToDate(todayBusinessIso()); setPage(1); }}>Reset</ErpButton>
+            </div>
           </div>
         }
-        table={<ErpDataTable data={query.data?.rows ?? []} columns={columns} page={page} pageSize={25} totalRows={query.data?.totalRows ?? 0} onPageChange={setPage} onRowClick={(r) => setInspected(r)} emptyMessage={query.isLoading ? 'Loading quotations...' : 'No quotations found.'} />}
+        table={
+          <ErpDataTable
+            data={query.data?.rows ?? []}
+            columns={columns}
+            page={page}
+            pageSize={25}
+            totalRows={query.data?.totalRows ?? 0}
+            onPageChange={setPage}
+            toolbarLeft={<span className="text-xs erp-fg-neutral">Filtered Total: <strong className="erp-mono erp-fg-success">{formatInr(query.data?.filteredAmount ?? 0)}</strong></span>}
+            onRowClick={(r) => setInspected(r)}
+            emptyMessage={query.isLoading ? 'Loading quotations...' : 'No quotations found.'}
+          />
+        }
       />
 
       <ModalFrame open={Boolean(inspected)} size="lg" title={`Quotation — ${inspected?.no ?? ''}`} icon="quotation" onClose={() => setInspected(null)}>
@@ -299,7 +360,7 @@ export function QuotationsPage() {
           <FormField label="Source Godown / Warehouse" icon="warehouse" required htmlFor="cv-wh">
             <ErpSelect id="cv-wh" value={convertTarget?.warehouseId ?? ''} onChange={(e) => setConvertTarget((p) => (p ? { ...p, warehouseId: e.target.value } : p))}>
               <option value="">Select Warehouse...</option>
-              {activeWarehouses.map((w) => <option key={w.id} value={String(w.id)}>{w.warehouseName}{w.isDefault ? ' (Default)' : ''}</option>)}
+              {activeWarehouses.map((w) => <option key={w.id} value={String(w.id)}>{w.warehouseName}{w.isDefault ? ' (Default)' : ''}{whReadiness(w.id)}</option>)}
             </ErpSelect>
           </FormField>
           <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setConvertTarget(null)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="approve" disabled={mut.isPending}>Convert Now</ErpButton></div>
@@ -311,7 +372,7 @@ export function QuotationsPage() {
           <p className="m-0">{confirmState?.message}</p>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setConfirmState(null)}>Cancel</ErpButton>
-            <ErpButton roleVariant="delete" onClick={() => { const fn = confirmState?.onConfirm; setConfirmState(null); fn?.(); }}>Confirm</ErpButton>
+            <ErpButton roleVariant={confirmState?.title.includes('Delete') ? 'delete' : 'primary'} onClick={() => { const fn = confirmState?.onConfirm; setConfirmState(null); fn?.(); }}>Confirm</ErpButton>
           </div>
         </div>
       </ModalFrame>

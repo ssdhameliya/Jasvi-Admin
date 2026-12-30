@@ -155,6 +155,10 @@ export function DocumentInspectionModal({
   onClose: () => void;
 }) {
   const [activeTabId, setActiveTabId] = useState<string>(tabs[0]?.id ?? '');
+  useEffect(() => {
+    setActiveTabId(tabs[0]?.id ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docNumber]);
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
 
   return (

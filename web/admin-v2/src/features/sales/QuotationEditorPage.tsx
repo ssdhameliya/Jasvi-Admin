@@ -68,7 +68,7 @@ export function QuotationEditorPage({
   const [customerId, setCustomerId] = useState('');
   const [date, setDate] = useState(() => todayBusinessIso());
   const [valid, setValid] = useState(() => todayBusinessIso(30));
-  const [salesperson, setSalesperson] = useState(actor);
+  const [salesperson] = useState(actor);
   const [source, setSource] = useState('');
   const [followUp, setFollowUp] = useState(() => todayBusinessIso(7));
   const [remarks, setRemarks] = useState(initialEnquiry?.suggestedRemarks ?? initialEnquiry?.subject ?? '');
@@ -89,7 +89,6 @@ export function QuotationEditorPage({
       setCustomerId(String(b.quote.customerId));
       if (b.quote.date) setDate(b.quote.date);
       setValid(b.quote.valid ?? todayBusinessIso(30));
-      setSalesperson(b.quote.salesperson || actor);
       setSource(b.quote.source ?? '');
       setFollowUp(b.quote.followUp ?? '');
       setRemarks(b.quote.remarks ?? '');
@@ -185,7 +184,9 @@ export function QuotationEditorPage({
       void qc.invalidateQueries({ queryKey: ['quotations'] });
       void qc.invalidateQueries({ queryKey: ['enquiries'] });
       if (res.staged) {
-        pushToast({ tone: 'warning', title: 'Staged (HTTP 202)', body: res.staged.userMessage });
+        if (pendingAttachment || removeAttachmentFlag) {
+          pushToast({ tone: 'warning', title: 'Attachment Not Staged', body: 'Apply attachment changes after Maker/Checker approval.' });
+        }
         return;
       }
       if (attWarn) {
@@ -233,7 +234,7 @@ export function QuotationEditorPage({
     ? `${bootQ.data.quote.no} | ${bootQ.data.quote.customer}`
     : initialEnquiry
       ? `Enquiry ${initialEnquiry.enquiryNo ?? initialEnquiry.enquiryId} | ${initialEnquiry.customerName ?? ''}`
-      : 'Live /api/quotations/editor-bootstrap & /api/quotations/items/search (exact paise HALF_UP)';
+      : 'Create a customer quotation using Master Data values';
 
   return (
     <DocumentEntryTemplate
@@ -242,10 +243,10 @@ export function QuotationEditorPage({
       icon="quotation"
       actions={
         <div className="flex gap-2">
-          <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveMut.isPending} onClick={() => saveMut.mutate()}>
-            {saveMut.isPending ? 'Saving...' : 'Save Quotation'}
+          <ErpButton roleVariant="secondary" size="sm" icon="cancel" disabled={saveMut.isPending} onClick={onDone}>Cancel</ErpButton>
+          <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveMut.isPending || (Boolean(quotationId) && bootQ.isLoading)} onClick={() => saveMut.mutate()}>
+            {saveMut.isPending ? 'Saving...' : 'Save'}
           </ErpButton>
-          <ErpButton roleVariant="secondary" size="sm" icon="cancel" disabled={saveMut.isPending} onClick={onDone}>Back</ErpButton>
         </div>
       }
       primaryColumn={
@@ -263,7 +264,6 @@ export function QuotationEditorPage({
             </FormField>
             <FormField label="Quote Date" icon="calendar" required htmlFor="qe-d"><ErpDatePicker id="qe-d" value={date} disabled={saveMut.isPending} onChange={setDate} /></FormField>
             <FormField label="Valid Until" icon="calendar" required htmlFor="qe-v"><ErpDatePicker id="qe-v" value={valid} disabled={saveMut.isPending} onChange={setValid} /></FormField>
-            <FormField label="Salesperson" icon="customer" htmlFor="qe-sp"><ErpInput id="qe-sp" value={salesperson} readOnly /></FormField>
             <FormField label="Source" icon="tag" required htmlFor="qe-src">
               <ErpSelect id="qe-src" value={source} disabled={saveMut.isPending} onChange={(e) => setSource(e.target.value)}>
                 <option value="">Select Source...</option>
@@ -317,15 +317,17 @@ export function QuotationEditorPage({
       summaryColumn={
         <div className="space-y-3 text-sm">
           <div className="space-y-2">
-            <div className="font-extrabold">Quotation Totals</div>
-            <div className="flex justify-between"><span>Taxable</span><strong className="erp-mono">{formatInr(calc.taxableAmount)}</strong></div>
+            <div className="font-extrabold">Quotation Summary</div>
+            <div className="flex justify-between"><span>Subtotal</span><strong className="erp-mono">{formatInr(calc.grossItems)}</strong></div>
             <div className="flex justify-between"><span>Discount</span><strong className="erp-mono erp-fg-danger">-{formatInr(calc.discountAmount)}</strong></div>
+            <div className="flex justify-between"><span>Taxable</span><strong className="erp-mono">{formatInr(calc.taxableAmount)}</strong></div>
             <div className="flex justify-between"><span>GST</span><strong className="erp-mono erp-fg-warning">{formatInr(calc.totalTax)}</strong></div>
             <div className="flex justify-between pt-2 border-t text-base"><strong>Grand Total</strong><strong className="erp-mono erp-fg-success">{formatInr(calc.grandTotal)}</strong></div>
+            <div className="text-xs erp-fg-neutral">Saving keeps the quotation as a draft. Send/convert actions remain in the Quotation Register.</div>
           </div>
           <div className="pt-2 border-t space-y-2 text-xs">
-            <strong>Attachment</strong>
-            <ErpInput type="file" disabled={saveMut.isPending} onChange={(e) => { setPendingAttachment(e.target.files?.[0] ?? null); setRemoveAttachmentFlag(false); }} />
+            <strong>Notes & Attachment</strong>
+            <ErpInput type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt" disabled={saveMut.isPending} onChange={(e) => { setPendingAttachment(e.target.files?.[0] ?? null); setRemoveAttachmentFlag(false); }} />
             {pendingAttachment ? <StatusBadge status={`Pending: ${pendingAttachment.name}`} tone="info" /> : null}
             {savedQuoteId ? (
               <div className="flex gap-1.5">

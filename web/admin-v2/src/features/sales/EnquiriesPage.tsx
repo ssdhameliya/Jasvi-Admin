@@ -13,13 +13,13 @@ import { type EnquiryPageDto, type EnquiryRowDto } from '../../core/api/salesTyp
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDateTime } from '../../core/clock/businessClock';
 import { useSettings } from '../../core/settings/settingsStore';
+import { validateGstin } from '../../core/validation/gstin';
 import { QuotationEditorPage } from './QuotationEditorPage';
 import { EmailDispatchModal, WhatsappDispatchModal } from './components/SalesDialogs';
 
 const ENQUIRY_STATUSES = ['NEW', 'IN_REVIEW', 'QUOTED', 'WON', 'LOST', 'SPAM'] as const;
 const FEEDBACK_STATUSES = ['NEW', 'IN_REVIEW', 'WON', 'SPAM'] as const;
 const PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
-const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 interface EnquiryMetricsDto {
   totalCount?: number;
@@ -29,17 +29,31 @@ interface EnquiryMetricsDto {
   inReviewCount?: number;
   quotedCount?: number;
   wonCount?: number;
-  avgRating?: number;
+  averageRating?: number;
 }
 
-interface EnquiryDetailDto extends EnquiryRowDto {
-  activity?: { id?: number; action?: string; note?: string; actor?: string; createdAt?: string }[];
+interface EnquiryActivityItem {
+  id?: number;
+  actionType?: string;
+  detail?: string;
+  actorUsername?: string;
+  createdAt?: string;
+}
+
+interface EnquiryDetailResponse {
+  enquiry?: EnquiryRowDto;
+  activity?: EnquiryActivityItem[];
 }
 
 interface CustomerMatchCandidate {
   id: number;
-  partyCode?: string;
+  code?: string;
   name?: string;
+  contactPerson?: string;
+  phone?: string;
+  email?: string;
+  active?: boolean;
+  matchReason?: string;
   gstin?: string;
   enquiryOnly?: boolean;
 }
@@ -53,6 +67,7 @@ interface PrepareQuotationResponse {
   enquiryId: number;
   enquiryNo?: string;
   customerId?: number;
+  customerCode?: string;
   customerName?: string;
   suggestedSource?: string;
   suggestedRemarks?: string;
@@ -78,7 +93,7 @@ export function EnquiriesPage() {
   const [workflowDraft, setWorkflowDraft] = useState({ status: 'NEW', priority: 'NORMAL', internalNotes: '' });
   const [statusEdit, setStatusEdit] = useState<{ row: EnquiryRowDto; status: string; priority: string; internalNotes: string } | null>(null);
 
-  const [resolveModal, setResolveModal] = useState<{ row: EnquiryRowDto; match: CustomerMatchDto; selectedPartyId: string; createNew: boolean; customerName: string; gstin: string; phone: string; email: string; address: string } | null>(null);
+  const [resolveModal, setResolveModal] = useState<{ row: EnquiryRowDto; match: CustomerMatchDto; selectedPartyId: string; createNew: boolean; customerName: string; contactPerson: string; gstin: string; phone: string; email: string; address: string } | null>(null);
   const [prepareSeed, setPrepareSeed] = useState<PrepareQuotationResponse | null>(null);
   const [emailRow, setEmailRow] = useState<EnquiryRowDto | null>(null);
   const [waRow, setWaRow] = useState<EnquiryRowDto | null>(null);
@@ -118,12 +133,12 @@ export function EnquiriesPage() {
     queryKey: ['enquiries', 'detail', inspected?.id],
     enabled: Boolean(inspected?.id),
     queryFn: async ({ signal }) =>
-      (await apiRequest<EnquiryDetailDto>(`/api/enquiries/${inspected?.id}`, { signal })).data,
+      (await apiRequest<EnquiryDetailResponse>(`/api/enquiries/${inspected?.id}`, { signal })).data,
   });
 
   const statusMut = useMutation({
     mutationFn: async (v: { row: EnquiryRowDto; status: string; priority: string; internalNotes: string }) =>
-      apiRequest(`/api/enquiries/${v.row.id}/status`, {
+      apiRequest<EnquiryRowDto>(`/api/enquiries/${v.row.id}/status`, {
         method: 'PUT',
         body: {
           status: v.status,
@@ -134,9 +149,10 @@ export function EnquiriesPage() {
           rowVersion: v.row.rowVersion,
         },
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       pushToast({ tone: 'success', title: 'Enquiry Updated' });
       setStatusEdit(null);
+      if (res.data) setInspected(res.data);
       void qc.invalidateQueries({ queryKey: ['enquiries'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Update Failed', body: err instanceof Error ? err.message : 'Error' }),
@@ -146,7 +162,7 @@ export function EnquiriesPage() {
     mutationFn: async (payload: { row: EnquiryRowDto; body: Record<string, unknown> }) =>
       apiRequest<PrepareQuotationResponse>(`/api/enquiries/${payload.row.id}/prepare-quotation`, {
         method: 'POST',
-        body: { ...payload.body, rowVersion: payload.row.rowVersion },
+        body: payload.body,
       }),
     onSuccess: (res, vars) => {
       setResolveModal(null);
@@ -186,6 +202,7 @@ export function EnquiriesPage() {
         selectedPartyId: match.exactMatch?.id ? String(match.exactMatch.id) : '',
         createNew: !match.exactMatch && !(match.candidates?.length),
         customerName: row.companyName || row.fullName || '',
+        contactPerson: row.fullName || '',
         gstin: match.exactMatch?.gstin ?? '',
         phone: row.phone ?? '',
         email: row.email ?? '',
@@ -209,7 +226,7 @@ export function EnquiriesPage() {
     { id: 'new', label: 'New', value: String(m?.newCount ?? 0), icon: 'warning', tone: 'warning' },
     { id: 'rev', label: 'In Review', value: String(m?.inReviewCount ?? 0), icon: 'activity', tone: 'info' },
     { id: 'q', label: 'Quoted', value: String(m?.quotedCount ?? 0), icon: 'quotation', tone: 'indigo' },
-    { id: 'won', label: 'Won', value: String(m?.wonCount ?? 0), icon: 'approve', tone: 'success', sublabel: m?.avgRating ? `Avg Rating: ${Number(m.avgRating).toFixed(1)} / 5` : undefined },
+    { id: 'won', label: 'Won', value: String(m?.wonCount ?? 0), icon: 'approve', tone: 'success', sublabel: m?.averageRating ? `Avg Rating: ${Number(m.averageRating).toFixed(1)} / 5` : 'Avg Rating: —' },
   ];
 
   const rfqColumns = useMemo<ColumnDef<EnquiryRowDto>[]>(
@@ -295,8 +312,8 @@ export function EnquiriesPage() {
   return (
     <>
       <RegisterPageTemplate
-        title="Website Enquiries & Feedback"
-        subtitle="1:1 Jasvi-Desktop Enquiries — RFQ_ALL type filter, server KPIs, Customer Resolution & Activity Log"
+        title="Website Enquiries & Client Feedback"
+        subtitle="Manage Contact/RFQ leads and Client Feedback submissions separately with 1-click Quotation conversion"
         icon="chat"
         actions={
           <div className="flex gap-2">
@@ -387,8 +404,8 @@ export function EnquiriesPage() {
               <div className="space-y-1.5 max-h-60 overflow-y-auto">
                 {detailQ.isLoading ? <p className="erp-fg-neutral m-0">Loading activity...</p> : (detailQ.data?.activity ?? []).length === 0 ? <p className="erp-fg-neutral m-0">No activity recorded.</p> : (detailQ.data?.activity ?? []).map((a, i) => (
                   <div key={String(a.id ?? i)} className="erp-card p-2">
-                    <strong>{a.action ?? 'UPDATE'}</strong> • {a.actor ?? 'System'} • {formatBusinessDateTime(a.createdAt)}
-                    {a.note ? <div className="erp-fg-neutral mt-0.5">{a.note}</div> : null}
+                    <strong>{a.actionType ?? 'UPDATE'}</strong> • {a.actorUsername ?? 'System'} • {formatBusinessDateTime(a.createdAt)}
+                    {a.detail ? <div className="erp-fg-neutral mt-0.5">{a.detail}</div> : null}
                   </div>
                 ))}
               </div>
@@ -415,8 +432,9 @@ export function EnquiriesPage() {
                   pushToast({ tone: 'warning', title: 'Name Required' });
                   return;
                 }
-                if (!GSTIN_RE.test(resolveModal.gstin.trim().toUpperCase())) {
-                  pushToast({ tone: 'warning', title: 'Valid 15-char GSTIN Required' });
+                const gstCheck = validateGstin(resolveModal.gstin);
+                if (!gstCheck.valid) {
+                  pushToast({ tone: 'warning', title: 'Invalid GSTIN', body: gstCheck.error });
                   return;
                 }
                 prepareMut.mutate({
@@ -424,7 +442,8 @@ export function EnquiriesPage() {
                   body: {
                     createNew: true,
                     customerName: resolveModal.customerName.trim(),
-                    gstin: resolveModal.gstin.trim().toUpperCase(),
+                    contactPerson: resolveModal.contactPerson.trim(),
+                    gstin: gstCheck.normalized,
                     phone: resolveModal.phone.trim(),
                     email: resolveModal.email.trim(),
                     address: resolveModal.address.trim(),
@@ -435,9 +454,24 @@ export function EnquiriesPage() {
                   pushToast({ tone: 'warning', title: 'Select a Customer' });
                   return;
                 }
+                const picked = (resolveModal.match.candidates ?? []).find((c) => String(c.id) === resolveModal.selectedPartyId)
+                  ?? (resolveModal.match.exactMatch && String(resolveModal.match.exactMatch.id) === resolveModal.selectedPartyId ? resolveModal.match.exactMatch : undefined);
+                if (picked && picked.active === false) {
+                  pushToast({ tone: 'warning', title: 'Customer Is Inactive', body: 'Select an active customer before converting.' });
+                  return;
+                }
+                let finalGstin: string | undefined;
+                if (picked?.enquiryOnly) {
+                  const gstCheck = validateGstin(resolveModal.gstin);
+                  if (!gstCheck.valid) {
+                    pushToast({ tone: 'warning', title: 'GSTIN Required for Provisional Customer', body: gstCheck.error });
+                    return;
+                  }
+                  finalGstin = gstCheck.normalized;
+                }
                 prepareMut.mutate({
                   row: resolveModal.row,
-                  body: { partyId: Number(resolveModal.selectedPartyId), createNew: false, gstin: resolveModal.gstin.trim().toUpperCase() || undefined },
+                  body: { partyId: Number(resolveModal.selectedPartyId), createNew: false, gstin: finalGstin },
                 });
               }
             }}
@@ -447,18 +481,42 @@ export function EnquiriesPage() {
               <ErpButton size="sm" roleVariant={resolveModal.createNew ? 'primary' : 'ghost'} onClick={() => setResolveModal((p) => (p ? { ...p, createNew: true } : p))}>Create New Customer</ErpButton>
             </div>
             {!resolveModal.createNew ? (
-              <FormField label="Matching Customer" htmlFor="rm-c">
-                <ErpSelect id="rm-c" value={resolveModal.selectedPartyId} onChange={(e) => setResolveModal((p) => (p ? { ...p, selectedPartyId: e.target.value } : p))}>
-                  <option value="">Select Customer...</option>
-                  {(resolveModal.match.candidates ?? []).map((c) => <option key={c.id} value={String(c.id)}>{c.name} ({c.partyCode})</option>)}
-                </ErpSelect>
-              </FormField>
+              <div className="space-y-3">
+                <FormField label="Matching Customer" htmlFor="rm-c">
+                  <ErpSelect id="rm-c" value={resolveModal.selectedPartyId} onChange={(e) => setResolveModal((p) => (p ? { ...p, selectedPartyId: e.target.value } : p))}>
+                    <option value="">Select Customer...</option>
+                    {resolveModal.match.exactMatch ? (
+                      <option value={String(resolveModal.match.exactMatch.id)}>
+                        {resolveModal.match.exactMatch.name} ({resolveModal.match.exactMatch.code ?? ''}){resolveModal.match.exactMatch.enquiryOnly ? ' [ENQUIRY • NO GSTIN]' : ''}
+                      </option>
+                    ) : null}
+                    {(resolveModal.match.candidates ?? [])
+                      .filter((c) => c.id !== resolveModal.match.exactMatch?.id)
+                      .map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          {c.name} ({c.code ?? ''}){c.active === false ? ' [INACTIVE]' : ''}{c.enquiryOnly ? ' [ENQUIRY • NO GSTIN]' : ''}
+                        </option>
+                      ))}
+                  </ErpSelect>
+                </FormField>
+                {(() => {
+                  const picked = (resolveModal.match.candidates ?? []).find((c) => String(c.id) === resolveModal.selectedPartyId)
+                    ?? (resolveModal.match.exactMatch && String(resolveModal.match.exactMatch.id) === resolveModal.selectedPartyId ? resolveModal.match.exactMatch : undefined);
+                  return picked?.enquiryOnly ? (
+                    <FormField label="Complete GSTIN (15-char)" required htmlFor="rm-eg">
+                      <ErpInput id="rm-eg" value={resolveModal.gstin} onChange={(e) => setResolveModal((p) => (p ? { ...p, gstin: e.target.value.toUpperCase() } : p))} />
+                    </FormField>
+                  ) : null;
+                })()}
+              </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <FormField label="Customer Name" required htmlFor="rm-n"><ErpInput id="rm-n" value={resolveModal.customerName} onChange={(e) => setResolveModal((p) => (p ? { ...p, customerName: e.target.value } : p))} /></FormField>
+                <FormField label="Contact Person" htmlFor="rm-cp"><ErpInput id="rm-cp" value={resolveModal.contactPerson} onChange={(e) => setResolveModal((p) => (p ? { ...p, contactPerson: e.target.value } : p))} /></FormField>
                 <FormField label="GSTIN (15-char)" required htmlFor="rm-g"><ErpInput id="rm-g" value={resolveModal.gstin} onChange={(e) => setResolveModal((p) => (p ? { ...p, gstin: e.target.value.toUpperCase() } : p))} /></FormField>
                 <FormField label="Phone" htmlFor="rm-p"><ErpInput id="rm-p" value={resolveModal.phone} onChange={(e) => setResolveModal((p) => (p ? { ...p, phone: e.target.value } : p))} /></FormField>
                 <FormField label="Email" htmlFor="rm-e"><ErpInput id="rm-e" value={resolveModal.email} onChange={(e) => setResolveModal((p) => (p ? { ...p, email: e.target.value } : p))} /></FormField>
+                <FormField label="City / Address" htmlFor="rm-a"><ErpInput id="rm-a" value={resolveModal.address} onChange={(e) => setResolveModal((p) => (p ? { ...p, address: e.target.value } : p))} /></FormField>
               </div>
             )}
             <div className="flex justify-end gap-2">

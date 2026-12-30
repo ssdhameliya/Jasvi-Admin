@@ -11,8 +11,9 @@ import { useLookupValues } from '../../../core/lookups/useLookups';
 import { useSettings } from '../../../core/settings/settingsStore';
 import type { BarcodePreviewDto, PaymentRowDto, ReturnableLineDto } from '../../../core/api/salesTypes';
 
-const ALLOWED_PROOF_EXT = /\.(pdf|png|jpe?g|webp)$/i;
+const ALLOWED_PROOF_EXT = /\.(pdf|png|jpe?g)$/i;
 const MAX_PROOF_BYTES = 5 * 1024 * 1024;
+const EMAIL_TOKEN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface MasterLookupItem {
   lookupValue: string;
@@ -66,6 +67,11 @@ export function EmailDispatchModal({
 
   const sendMut = useMutation({
     mutationFn: async () => {
+      const recipients = recipient.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
+      if (recipients.length === 0 || recipients.some((r) => !EMAIL_TOKEN_RE.test(r))) {
+        throw new Error('Enter one or more valid email addresses separated by ; or ,');
+      }
+      if (!subject.trim()) throw new Error('Email subject is required.');
       let attachmentName: string | undefined;
       let attachmentBase64: string | undefined;
       if (attachPdf && renderType) {
@@ -79,10 +85,11 @@ export function EmailDispatchModal({
         attachmentBase64 = btoa(binary);
         URL.revokeObjectURL(res.blobUrl);
       }
-      return apiRequest<{ success?: boolean; message?: string }>('/api/authority/email', {
+      const templateKey = entityType === 'SALE' ? 'sale' : entityType === 'QUOTATION' ? 'quote' : entityType === 'SALES_RETURN' ? 'sales_return' : undefined;
+      const resp = await apiRequest<{ success?: boolean; message?: string }>('/api/authority/email', {
         method: 'POST',
         body: {
-          recipient: recipient.trim(),
+          recipient: recipients.join(', '),
           recipientCc: cc.trim() || undefined,
           recipientBcc: bcc.trim() || undefined,
           subject: subject.trim(),
@@ -92,16 +99,18 @@ export function EmailDispatchModal({
           entityType,
           entityId,
           referenceNo,
+          templateKey,
         },
       });
+      if (resp.data && resp.data.success !== false && entityType === 'SALE' && entityId > 0) {
+        await apiRequest(`/api/operations/sales/email-sent/${entityId}`, { method: 'POST' }).catch(() => undefined);
+      }
+      return resp;
     },
     onSuccess: (res) => {
       if (res.data && res.data.success === false) {
         pushToast({ tone: 'danger', title: 'Email Rejected', body: res.data.message });
         return;
-      }
-      if (entityType === 'SALE' && entityId > 0) {
-        void apiRequest(`/api/operations/sales/email-sent/${entityId}`, { method: 'POST' }).catch(() => undefined);
       }
       pushToast({ tone: 'success', title: 'Email Sent', body: res.data?.message ?? `Dispatched to ${recipient}` });
       onSent?.();
@@ -114,8 +123,8 @@ export function EmailDispatchModal({
     <ModalFrame open={open} size="lg" title={`Send Email — ${referenceNo}`} icon="email" onClose={onClose}>
       <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); sendMut.mutate(); }}>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <FormField label="Recipient Email" icon="email" required htmlFor="em-to">
-            <ErpInput id="em-to" type="email" value={recipient} onChange={(e) => setRecipient(e.target.value)} />
+          <FormField label="Recipient Email(s)" icon="email" required htmlFor="em-to">
+            <ErpInput id="em-to" value={recipient} placeholder="name@company.com; copy@company.com" onChange={(e) => setRecipient(e.target.value)} />
           </FormField>
           <FormField label="CC (optional)" icon="email" htmlFor="em-cc">
             <ErpInput id="em-cc" value={cc} onChange={(e) => setCc(e.target.value)} />
@@ -213,9 +222,10 @@ export function WhatsappDispatchModal({
       if (documentType === 'ENQUIRY') {
         return apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-text', {
           method: 'POST',
-          body: { recipientPhone: phone.trim(), message, channelId: channelId ? Number(channelId) : undefined },
+          body: { recipientPhone: phone.trim(), message, channelId: channelId ? Number(channelId) : undefined, templateKey: 'enquiry_client_ack', includeSignature: false },
         });
       }
+      const templateKey = documentType === 'SALE' ? 'sale' : documentType === 'QUOTATION' ? 'quote' : documentType === 'SALES_RETURN' ? 'sales_return' : undefined;
       return apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-document', {
         method: 'POST',
         body: {
@@ -226,6 +236,8 @@ export function WhatsappDispatchModal({
           recipientPhone: phone.trim(),
           customMessage: message,
           rowVersion,
+          templateKey,
+          includeSignature: false,
         },
       });
     },
@@ -554,7 +566,7 @@ export function PaymentRecordModal({
       }
       if (proofFile) {
         if (!ALLOWED_PROOF_EXT.test(proofFile.name)) {
-          throw new Error('Only PDF, PNG, JPG, JPEG, or WEBP proof files are allowed.');
+          throw new Error('Only PDF, PNG, JPG, or JPEG proof files are allowed.');
         }
         if (proofFile.size > MAX_PROOF_BYTES) {
           throw new Error('Proof file exceeds the 5 MB limit.');
@@ -614,7 +626,7 @@ export function PaymentRecordModal({
   const balanceAfter = Math.max(0, dueAmount - (Number(amount) || 0));
 
   return (
-    <ModalFrame open={open} title={`Record Payment — ${documentNo}`} subtitle={`${partyName} • Due: ${formatInr(dueAmount)} • After: ${formatInr(balanceAfter)}`} icon="payment" onClose={onClose}>
+    <ModalFrame open={open} title={`Record Payment — ${documentNo}`} subtitle={`${partyName} • Balance Due: ${formatInr(dueAmount)}`} icon="payment" onClose={onClose}>
       <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); payMut.mutate(); }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex gap-2">
@@ -675,11 +687,11 @@ export function PaymentRecordModal({
         <FormField label="Notes" icon="edit" htmlFor="pr-notes">
           <ErpTextarea id="pr-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </FormField>
-        <FormField label="Payment Proof (PDF / PNG / JPG / WEBP, ≤ 5 MB)" icon="attachment" htmlFor="pr-proof">
+        <FormField label="Payment Proof (JPG, PNG or PDF • Maximum 5 MB)" icon="attachment" htmlFor="pr-proof">
           <ErpInput
             id="pr-proof"
             type="file"
-            accept=".pdf,.png,.jpg,.jpeg,.webp"
+            accept=".pdf,.png,.jpg,.jpeg"
             onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
           />
         </FormField>
@@ -724,8 +736,8 @@ export function PaymentHistoryList({ payments, onRefresh }: { payments: PaymentR
         },
       });
     },
-    onSuccess: (res) => {
-      pushToast({ tone: res?.staged ? 'warning' : 'success', title: res?.staged ? 'Edit Staged (HTTP 202)' : 'Payment Updated' });
+    onSuccess: () => {
+      pushToast({ tone: 'success', title: 'Payment Updated' });
       setEditing(null);
       void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });

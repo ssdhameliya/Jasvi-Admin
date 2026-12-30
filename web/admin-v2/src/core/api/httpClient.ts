@@ -89,7 +89,8 @@ export async function uploadBinary(
   file: Blob,
   filename: string,
   rowVersion?: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  method: 'PUT' | 'POST' = 'PUT'
 ): Promise<ApiResult<unknown>> {
   if (file.size > MAX_UPLOAD_BYTES) {
     throw new ErpApiError(
@@ -102,7 +103,7 @@ export async function uploadBinary(
     url.searchParams.set('rowVersion', String(rowVersion));
   }
   const resp = await fetch(`${url.pathname}${url.search}`, {
-    method: 'PUT',
+    method,
     headers: buildHeaders({ 'Content-Type': 'application/octet-stream' }, false),
     body: file,
     signal,

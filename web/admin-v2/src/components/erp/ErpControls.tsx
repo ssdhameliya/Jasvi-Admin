@@ -1,7 +1,6 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { getIconEntry, type IconKey, type SemanticTone } from '../../core/ui/iconRegistry';
 import { statusTone } from '../../core/ui/semanticRegistry';
-import { formatBusinessDate } from '../../core/clock/businessClock';
 
 export const BUTTON_ROLES = [
   'primary',
@@ -139,16 +138,13 @@ export function ErpDatePicker({
   disabled?: boolean;
 }) {
   return (
-    <div className="erp-field">
-      <input
-        id={id}
-        type="date"
-        className="erp-input"
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {value ? <span className="erp-field-hint">Display: {formatBusinessDate(value)}</span> : null}
-    </div>
+    <input
+      id={id}
+      type="date"
+      className="erp-input"
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    />
   );
 }
