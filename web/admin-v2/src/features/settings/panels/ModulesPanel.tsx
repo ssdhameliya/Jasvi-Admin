@@ -7,7 +7,6 @@ import {
   ErpSelect,
   ErpToggleSwitch,
   FormField,
-  StatusBadge,
 } from '../../../components/erp/ErpControls';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
@@ -259,8 +258,12 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             <ErpInput id="br-custom" value={getVal(values, draft, 'module.briefing.period.custom_start', '04-01')} placeholder="04-01" onChange={(e) => setField('module.briefing.period.custom_start', e.target.value)} />
           </FormField>
           <FormField label="Web Portal URL (Optional)" icon="link" htmlFor="br-portal">
-            <ErpInput id="br-portal" value={getVal(values, draft, 'module.briefing.portalUrl')} placeholder="https://erp.jasviindustries.in" onChange={(e) => setField('module.briefing.portalUrl', e.target.value)} />
+            <ErpInput id="br-portal" value={getVal(values, draft, 'company.publicPortalUrl')} placeholder="https://erp.jasviindustries.in" onChange={(e) => setField('company.publicPortalUrl', e.target.value)} />
           </FormField>
+        </div>
+        <div className="settings-impact-box">
+          <div className="settings-impact-row"><span className="settings-impact-tag-on">SCHEDULE</span><span>Runs automatically at 8:00 PM IST on designated days (Daily, Sundays, Month-End, Quarter-End, Half-Year End, and Fiscal Year-End).</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-scope">AUDIT TRACE</span><span>All dispatched briefings log directly to Communication Center with delivery status (SENT / FAILED).</span></div>
         </div>
       </div>
 
@@ -298,8 +301,10 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             </FormField>
           </div>
         </div>
-        <div className="erp-settings-impact">
-          <strong>Impacted:</strong> AR / AP Aging Analysis • Customer 360 • Communication Center • Reminder Center
+        <div className="settings-impact-box">
+          <div className="settings-impact-row"><span className="settings-impact-tag-on">WHEN ON</span><span>Aging Analysis enables 1-click &amp; bulk WhatsApp/Email dispatch with auto-generated Party Statement PDF, severity templates, and cooldown spam guard.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-off">WHEN OFF</span><span>External collection dispatch is bypassed immediately; reminders fall back strictly to internal Reminder Center notes.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-scope">IMPACTED</span><span>AR / AP Aging Analysis • Customer 360 • Communication Center • Reminder Center</span></div>
         </div>
       </div>
 
@@ -319,6 +324,11 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
           <ErpToggleSwitch checked={flagOn('module.bankRules.autoApplyOnImport', false)} onChange={(v) => toggleFlag('module.bankRules.autoApplyOnImport', v)} label="Allow Auto-Apply Rules on Import" tone="warning" />
           <ErpToggleSwitch checked={flagOn('module.bankRules.promptSaveOnAction', true)} onChange={(v) => toggleFlag('module.bankRules.promptSaveOnAction', v)} label="Show Remember Rule in Action Dialogs" tone="primary" />
         </div>
+        <div className="settings-impact-box">
+          <div className="settings-impact-row"><span className="settings-impact-tag-on">WHEN ON</span><span>Bank Statement shows Reconciliation Rules manager, Run Rules action, and &ldquo;Remember Rule&rdquo; inside action modals.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-off">WHEN OFF</span><span>Hides Rules UI in Bank Statement and skips rule evaluation during CSV/PDF import; existing rules stay safely preserved.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-scope">IMPACTED</span><span>Bank Statement • Move to Expense / Bank Entry / Ignore Dialogs • Server Import Pipeline</span></div>
+        </div>
       </div>
 
       <div className="erp-settings-section space-y-3">
@@ -330,12 +340,9 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             </div>
             <p className="erp-field-hint m-0">Wired live to GET/PUT /api/gst/einvoice/config, GSP test, and monthly compliance pack scheduler.</p>
           </div>
-          <div className="flex items-center gap-2">
-            <StatusBadge status={einvoice.liveApiEnabled ? 'LIVE GSP ON' : 'FREE PORTAL MODE'} tone={einvoice.liveApiEnabled ? 'success' : 'info'} />
-            <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveEinvoiceMut.isPending} onClick={() => saveEinvoiceMut.mutate()}>
-              Save e-Invoice Config
-            </ErpButton>
-          </div>
+          <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveEinvoiceMut.isPending} onClick={() => saveEinvoiceMut.mutate()}>
+            Save e-Invoice Config
+          </ErpButton>
         </div>
         <div className="flex flex-wrap gap-5">
           <ErpToggleSwitch checked={einvoice.pdfQrEnabled} onChange={(v) => setEinvoice((p) => ({ ...p, pdfQrEnabled: v }))} label="Print IRN & QR on Sales PDF" tone="primary" />
@@ -374,7 +381,7 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
           </FormField>
           <div className="md:col-span-2">
             <FormField label="GSTIN Live Lookup API URL (Key stays server-only)" icon="link" htmlFor="gst-lookup">
-              <ErpInput id="gst-lookup" value={getVal(values, draft, 'gst.lookup.apiUrl')} placeholder="https://api.example.com/gstin/{gstin}" onChange={(e) => setField('gst.lookup.apiUrl', e.target.value)} />
+              <ErpInput id="gst-lookup" value={getVal(values, draft, 'gst.lookup.api.url')} placeholder="https://api.example.com/gstin/{gstin}" onChange={(e) => setField('gst.lookup.api.url', e.target.value)} />
             </FormField>
           </div>
           <FormField label="Monthly Pack Day (1–28)" icon="calendar" htmlFor="mp-day">
@@ -388,6 +395,11 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             <ErpButton roleVariant="primary" size="sm" icon="send" disabled={runPackMut.isPending} onClick={() => runPackMut.mutate()}>Run Monthly Pack Now</ErpButton>
           </div>
         </div>
+        <div className="settings-impact-box">
+          <div className="settings-impact-row"><span className="settings-impact-tag-on">WHEN ON</span><span>Print IRN &amp; QR renders NIC IRN, Ack No., and QR code on Sales Tax Invoice PDFs. Live GSP API activates direct 1-click IRN/QR and E-Way Bill generation.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-off">WHEN OFF</span><span>Zero API fees and zero PDF changes: e-Invoice runs 100% free via Bulk NIC JSON export and portal JSON/Excel import.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-scope">IMPACTED</span><span>Sales Tax Invoice PDF • GST Compliance • E-Way Bill Center • Monthly Pack Scheduler</span></div>
+        </div>
       </div>
 
       <div className="erp-settings-section space-y-3">
@@ -399,9 +411,14 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             </div>
             <p className="erp-field-hint m-0">Split purchases/sales across godowns line-by-line and prompt quick transfer on godown shortfall.</p>
           </div>
-          <ErpToggleSwitch checked={flagOn('module.godown.perLineAllocation', false)} onChange={(v) => toggleFlag('module.godown.perLineAllocation', v)} label="Enable Item-Wise Godown on Purchase & Sale" tone="orange" />
+          <ErpToggleSwitch checked={flagOn('inventory.line_godown.enabled', false)} onChange={(v) => toggleFlag('inventory.line_godown.enabled', v)} label="Enable Item-Wise Godown on Purchase & Sale" tone="orange" />
         </div>
-        <ErpToggleSwitch checked={flagOn('module.sale.autoGodownSwitchPrompt', true)} onChange={(v) => toggleFlag('module.sale.autoGodownSwitchPrompt', v)} label="Prompt Quick Transfer / 1-Click Switch on Sale Godown Shortfall" tone="info" />
+        <ErpToggleSwitch checked={flagOn('inventory.sale.godown_transfer_prompt', true)} onChange={(v) => toggleFlag('inventory.sale.godown_transfer_prompt', v)} label="Prompt Quick Transfer / 1-Click Switch on Sale Godown Shortfall" tone="info" />
+        <div className="settings-impact-box">
+          <div className="settings-impact-row"><span className="settings-impact-tag-on">WHEN ON</span><span>Purchase Bill and Sale Invoice show a per-line Godown selector &amp; column so one bill can split quantities across godowns while keeping Sum(Godowns) = Total Stock.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-off">WHEN OFF</span><span>Standard single-godown mode: entire document posts against the header Godown (minimal UI columns).</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-scope">IMPACTED</span><span>New / Edit Purchase Bill • New / Edit Sale Invoice • Inter-Godown Stock Balances • Returns</span></div>
+        </div>
       </div>
     </div>
   );

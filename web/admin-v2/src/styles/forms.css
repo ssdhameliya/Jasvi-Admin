@@ -314,3 +314,155 @@
   padding-bottom: 0.5rem;
   border-bottom: 1px solid var(--border-subtle);
 }
+
+/* Desktop Settings.fxml 1:1 Shell & Semantic Colored Pill Tabs (Light/Dark parity via tokens.css) */
+.settings-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.settings-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 0.85rem 1.05rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-page-icon-box {
+  width: 2.625rem;
+  height: 2.625rem;
+  border-radius: var(--radius-md);
+  background: var(--tone-primary-bg);
+  border: 1px solid var(--tone-primary-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.settings-category-scroll {
+  overflow-x: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 0.45rem 0.55rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-category-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.38rem;
+  min-width: max-content;
+}
+
+.settings-pill-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.44rem 0.78rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-muted);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.settings-pill-tab-info    { color: var(--tone-info);    border-color: var(--tone-info-border);    background: var(--bg-surface); }
+.settings-pill-tab-teal    { color: var(--tone-teal);    border-color: var(--tone-teal-border);    background: var(--bg-surface); }
+.settings-pill-tab-orange  { color: var(--tone-orange);  border-color: var(--tone-orange-border);  background: var(--bg-surface); }
+.settings-pill-tab-primary { color: var(--tone-primary); border-color: var(--tone-primary-border); background: var(--bg-surface); }
+.settings-pill-tab-success { color: var(--tone-success); border-color: var(--tone-success-border); background: var(--bg-surface); }
+.settings-pill-tab-warning { color: var(--tone-warning); border-color: var(--tone-warning-border); background: var(--bg-surface); }
+.settings-pill-tab-danger  { color: var(--tone-danger);  border-color: var(--tone-danger-border);  background: var(--bg-surface); }
+.settings-pill-tab-purple  { color: var(--tone-purple);  border-color: var(--tone-purple-border);  background: var(--bg-surface); }
+.settings-pill-tab-indigo  { color: var(--tone-indigo);  border-color: var(--tone-indigo-border);  background: var(--bg-surface); }
+.settings-pill-tab-pink    { color: var(--tone-pink);    border-color: var(--tone-pink-border);    background: var(--bg-surface); }
+
+.settings-pill-tab-info:hover    { background: var(--tone-info-bg); }
+.settings-pill-tab-teal:hover    { background: var(--tone-teal-bg); }
+.settings-pill-tab-orange:hover  { background: var(--tone-orange-bg); }
+.settings-pill-tab-primary:hover { background: var(--tone-primary-bg); }
+.settings-pill-tab-success:hover { background: var(--tone-success-bg); }
+.settings-pill-tab-warning:hover { background: var(--tone-warning-bg); }
+.settings-pill-tab-danger:hover  { background: var(--tone-danger-bg); }
+.settings-pill-tab-purple:hover  { background: var(--tone-purple-bg); }
+.settings-pill-tab-indigo:hover  { background: var(--tone-indigo-bg); }
+.settings-pill-tab-pink:hover    { background: var(--tone-pink-bg); }
+
+.settings-pill-tab-active.settings-pill-tab-info    { background: var(--tone-info);    border-color: var(--tone-info);    color: var(--text-inverse); }
+.settings-pill-tab-active.settings-pill-tab-teal    { background: var(--tone-teal);    border-color: var(--tone-teal);    color: var(--text-inverse); }
+.settings-pill-tab-active.settings-pill-tab-orange  { background: var(--tone-orange);  border-color: var(--tone-orange);  color: var(--text-inverse); }
+.settings-pill-tab-active.settings-pill-tab-primary { background: var(--tone-primary); border-color: var(--tone-primary); color: var(--text-inverse); }
+.settings-pill-tab-active.settings-pill-tab-success { background: var(--tone-success); border-color: var(--tone-success); color: var(--text-inverse); }
+.settings-pill-tab-active.settings-pill-tab-warning { background: var(--tone-warning); border-color: var(--tone-warning); color: var(--text-inverse); }
+.settings-pill-tab-active.settings-pill-tab-danger  { background: var(--tone-danger);  border-color: var(--tone-danger);  color: var(--text-inverse); }
+.settings-pill-tab-active.settings-pill-tab-purple  { background: var(--tone-purple);  border-color: var(--tone-purple);  color: var(--text-inverse); }
+.settings-pill-tab-active.settings-pill-tab-indigo  { background: var(--tone-indigo);  border-color: var(--tone-indigo);  color: var(--text-inverse); }
+.settings-pill-tab-active.settings-pill-tab-pink    { background: var(--tone-pink);    border-color: var(--tone-pink);    color: var(--text-inverse); }
+
+.settings-pill-tab-active svg {
+  color: var(--text-inverse);
+}
+
+.settings-panel-host {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 1rem 1.15rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-impact-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.6rem 0.75rem;
+}
+
+.settings-impact-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.settings-impact-tag-on,
+.settings-impact-tag-off,
+.settings-impact-tag-scope {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  padding: 0.14rem 0.45rem;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.settings-impact-tag-on    { background: var(--tone-success-bg); color: var(--tone-success); border: 1px solid var(--tone-success-border); }
+.settings-impact-tag-off   { background: var(--tone-warning-bg); color: var(--tone-warning); border: 1px solid var(--tone-warning-border); }
+.settings-impact-tag-scope { background: var(--tone-info-bg);    color: var(--tone-info);    border: 1px solid var(--tone-info-border); }
+
+.settings-panel-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-subtle);
+}

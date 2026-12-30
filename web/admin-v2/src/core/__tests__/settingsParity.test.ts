@@ -6,9 +6,10 @@ import { CORE_MODULE_FLAGS, MAKER_CHECKER_FLAGS } from '../settings/settingsStor
 const readSrc = (rel: string) => readFileSync(resolve(process.cwd(), 'src', rel), 'utf8');
 
 describe('Settings Desktop Parity Locks (Jasvi-Desktop v12.0.24)', () => {
-  it('SettingsPage wires all 12 Desktop panels + Maker/Checker + All Keys', () => {
+  it('SettingsPage matches exact 12-tab Desktop sequence with no All Keys or top-level Maker/Checker tab', () => {
     const src = readSrc('features/settings/SettingsPage.tsx');
-    for (const label of [
+    const tabLabels = [...src.matchAll(/key:\s*'[A-Z_]+',\s*label:\s*'([^']+)'/g)].map((m) => m[1]);
+    expect(tabLabels).toEqual([
       'Company & Profile',
       'Payment & Bank',
       'Invoice & Delivery',
@@ -16,19 +17,62 @@ describe('Settings Desktop Parity Locks (Jasvi-Desktop v12.0.24)', () => {
       'WhatsApp & WAHA',
       'Notifications',
       'Security & Session',
-      'Maker / Checker',
       'Workspace & Storage',
       'Shortcuts',
       'Application Updates',
       'Module Activation',
       'Website Catalog',
-      'All Keys',
-    ]) {
-      expect(src).toContain(label);
-    }
-    expect(src).toContain('<WebsiteCatalogPanel');
-    expect(src).toContain('<MakerCheckerPanel');
-    expect(src).toContain('<NotificationsPanel');
+    ]);
+    expect(src).not.toContain('All Keys');
+    expect(src).not.toContain('ALL_KEYS');
+    expect(src).not.toContain("key: 'MAKER_CHECKER'");
+    expect(src).toContain('settings-category-strip');
+  });
+
+  it('SecurityPanel embeds inline 4-Core Maker/Checker card and full 16-module modal', () => {
+    const sec = readSrc('features/settings/panels/SecurityPanel.tsx');
+    expect(sec).toContain('All 16 Modules &amp; Loader');
+    expect(sec).toContain('Approval Inbox');
+    expect(sec).toContain('<MakerCheckerPanel');
+    expect(sec).toContain('security.session.timeout.minutes');
+    expect(sec).toContain('security.session.warning.minutes');
+    expect(sec).toContain('security.auth.mfa.policy');
+    expect(sec).toContain('security.superadmin.mfa.enabled');
+    expect(sec).not.toContain("'session.timeoutMinutes'");
+    expect(sec).not.toContain("'session.warningMinutes'");
+    expect(sec).not.toContain("'auth.mfa.policy'");
+    expect(sec).not.toContain("'auth.mfa.superAdminRequired'");
+  });
+
+  it('CompanyPanel, EmailPanel, WhatsappPanel & ModulesPanel use exact canonical Desktop keys', () => {
+    const cmp = readSrc('features/settings/panels/CompanyPanel.tsx');
+    expect(cmp).toContain('application.brandImagePath');
+    expect(cmp).toContain('application.markImagePath');
+    expect(cmp).toContain('application.backgroundImagePath');
+    expect(cmp).toContain('application.backgroundEnabled');
+    expect(cmp).toContain('application.backgroundScope');
+    expect(cmp).toContain('application.backgroundOpacity');
+    expect(cmp).not.toContain('application.bannerPath');
+    expect(cmp).not.toContain('application.markPath');
+    expect(cmp).not.toContain('ui.panelBackground.');
+
+    const em = readSrc('features/settings/panels/EmailPanel.tsx');
+    expect(em).toContain('.name`');
+    expect(em).not.toContain('.senderName`');
+
+    const wa = readSrc('features/settings/panels/WhatsappPanel.tsx');
+    expect(wa).toContain('whatsapp.paymentConfirmation.enabled');
+    expect(wa).not.toContain('bank.paymentConfirmationWhatsapp.enabled');
+
+    const mod = readSrc('features/settings/panels/ModulesPanel.tsx');
+    expect(mod).toContain('gst.lookup.api.url');
+    expect(mod).toContain('company.publicPortalUrl');
+    expect(mod).toContain('inventory.line_godown.enabled');
+    expect(mod).toContain('inventory.sale.godown_transfer_prompt');
+    expect(mod).not.toContain('gst.lookup.apiUrl');
+    expect(mod).not.toContain('module.briefing.portalUrl');
+    expect(mod).not.toContain('module.godown.perLineAllocation');
+    expect(mod).not.toContain('module.sale.autoGodownSwitchPrompt');
   });
 
   it('InvoicePanel writes company.* and business.dispatch.qr.* keys matching Desktop', () => {
@@ -46,13 +90,40 @@ describe('Settings Desktop Parity Locks (Jasvi-Desktop v12.0.24)', () => {
     }
   });
 
-  it('NotificationsPanel exposes all 24 activity notification categories', () => {
+  it('NotificationsPanel exposes all 24 activity notification categories without extra badges', () => {
     const src = readSrc('features/settings/panels/NotificationsPanel.tsx');
     const keys = [...src.matchAll(/key:\s*'([a-z0-9_]+)'/g)].map((m) => m[1]);
     expect(keys.length).toBe(24);
+    expect(src).not.toContain('StatusBadge');
+    expect(src).not.toContain('LOCKED');
   });
 
-  it('WebsiteCatalogPanel includes all 5 Desktop studio tabs + live showcase API', () => {
+  it('EmailPanel, WhatsappPanel, UpdatesPanel & SecurityPanel match Desktop modal & zero-extra parity', () => {
+    const em = readSrc('features/settings/panels/EmailPanel.tsx');
+    expect(em).toContain('<ModalFrame');
+    expect(em).toContain('Test Connection');
+    expect(em).not.toContain('PASSWORD SET');
+    expect(em).not.toContain('Send Test Email To');
+
+    const wa = readSrc('features/settings/panels/WhatsappPanel.tsx');
+    expect(wa).toContain('<ModalFrame');
+    expect(wa).toContain('Manage Channels &amp; Scan QR');
+
+    const upd = readSrc('features/settings/panels/UpdatesPanel.tsx');
+    expect(upd).toContain('<ModalFrame');
+    expect(upd).toContain('Subscription &amp; Licensing');
+    expect(upd).not.toContain('PUBLISHED');
+
+    const sec = readSrc('features/settings/panels/SecurityPanel.tsx');
+    expect(sec).toContain('Quick: 4 Core');
+
+    const mod = readSrc('features/settings/panels/ModulesPanel.tsx');
+    expect(mod).toContain('SCHEDULE');
+    expect(mod).toContain('AUDIT TRACE');
+    expect(mod).not.toContain('LIVE GSP ON');
+  });
+
+  it('WebsiteCatalogPanel includes exact 5 Desktop studio tabs with no Raw JSON tab', () => {
     const src = readSrc('features/settings/panels/WebsiteCatalogPanel.tsx');
     for (const tabLabel of [
       '1. Products & Categories',
@@ -68,6 +139,9 @@ describe('Settings Desktop Parity Locks (Jasvi-Desktop v12.0.24)', () => {
     ]) {
       expect(src).toContain(tabLabel);
     }
+    expect(src).not.toContain('Raw JSON');
+    expect(src).not.toContain('RAW_JSON');
+    expect(src).not.toContain('UNSAVED');
   });
 
   it('WorkspacePanel & SecurityPanel match real Server DTO field names', () => {

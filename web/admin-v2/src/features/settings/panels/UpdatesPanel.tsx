@@ -6,8 +6,8 @@ import {
   ErpSelect,
   ErpToggleSwitch,
   FormField,
-  StatusBadge,
 } from '../../../components/erp/ErpControls';
+import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
 import { getVal, isBool, type SettingsPanelProps } from './types';
@@ -23,7 +23,9 @@ interface ReleaseMeta {
 export function UpdatesPanel({ values, draft, setField }: SettingsPanelProps) {
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const [showHistory, setShowHistory] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [licenseOpen, setLicenseOpen] = useState(false);
 
   const healthQuery = useQuery({
     queryKey: ['runtime', 'health'],
@@ -38,7 +40,7 @@ export function UpdatesPanel({ values, draft, setField }: SettingsPanelProps) {
 
   const historyQuery = useQuery({
     queryKey: ['updates', 'releases'],
-    enabled: showHistory,
+    enabled: historyOpen,
     queryFn: async ({ signal }) => (await apiRequest<ReleaseMeta[]>('/api/updates/releases', { signal })).data ?? [],
   });
 
@@ -53,40 +55,40 @@ export function UpdatesPanel({ values, draft, setField }: SettingsPanelProps) {
             <ErpIcon name="refresh" size={16} tone="indigo" />
             <span>Application Updates</span>
           </div>
-          <p className="erp-field-hint m-0">Check the company update service, review release history, and inspect server health.</p>
+          <p className="erp-field-hint m-0">Check the company update service, prepare verified installers and protect the database before updating.</p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="erp-settings-subcard">
-            <div className="erp-field-hint">Current Server Version</div>
+            <div className="erp-field-hint">Current Version</div>
             <div className="text-lg font-bold erp-mono">{currentVersion}</div>
             <div className="erp-field-hint">Env: {healthQuery.data?.environment || 'LIVE'}</div>
           </div>
           <div className="erp-settings-subcard">
             <div className="erp-field-hint">Latest Available</div>
             <div className="text-lg font-bold erp-mono">{latestVersion}</div>
-            <div className="erp-field-hint">{latestQuery.isFetching ? 'Checking...' : latestQuery.error ? 'Unavailable' : 'Synced'}</div>
+            <div className="erp-field-hint">{latestQuery.isFetching ? 'Checking...' : latestQuery.error ? 'Unavailable' : 'Checked'}</div>
           </div>
           <div className="erp-settings-subcard">
             <div className="erp-field-hint">Last Checked</div>
-            <div className="text-sm font-bold">{getVal(values, draft, 'update.lastChecked', 'Live')}</div>
-            <div className="erp-field-hint">Web Portal auto-updates on deploy</div>
+            <div className="text-sm font-bold">{getVal(values, draft, 'update.lastChecked', 'Never')}</div>
+            <div className="erp-field-hint">Automatic checks run at most twice daily</div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="erp-settings-subcard grid grid-cols-1 md:grid-cols-2 gap-3">
           <FormField label="Update Channel" icon="layers" htmlFor="upd-chan">
             <ErpSelect id="upd-chan" value={getVal(values, draft, 'update.channel', 'STABLE')} onChange={(e) => setField('update.channel', e.target.value)}>
               <option value="STABLE">STABLE (Production Releases)</option>
               <option value="UAT">UAT (Pre-Release Testing)</option>
             </ErpSelect>
           </FormField>
-          <div className="erp-settings-subcard self-end text-xs erp-field-hint">
-            Desktop installer packages (EXE/MSI/DMG) are served from the private GitHub update gateway via this server.
+          <div className="self-end text-xs erp-field-hint">
+            Windows EXE/MSI or macOS DMG/PKG is selected automatically on desktop workstations.
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-6">
+        <div className="erp-settings-subcard flex flex-wrap gap-6">
           <ErpToggleSwitch
             checked={isBool(getVal(values, draft, 'update.checkAtStartup', 'true'), true)}
             onChange={(v) => setField('update.checkAtStartup', String(v))}
@@ -113,8 +115,11 @@ export function UpdatesPanel({ values, draft, setField }: SettingsPanelProps) {
           >
             Check for Updates
           </ErpButton>
-          <ErpButton roleVariant="secondary" size="sm" icon="view" onClick={() => setShowHistory((p) => !p)}>
-            {showHistory ? 'Hide Update History' : 'View Update History'}
+          <ErpButton roleVariant="secondary" size="sm" icon="view" onClick={() => setWhatsNewOpen(true)}>
+            What’s New
+          </ErpButton>
+          <ErpButton roleVariant="secondary" size="sm" icon="audit" onClick={() => setHistoryOpen(true)}>
+            View Update History
           </ErpButton>
           <ErpButton
             roleVariant="secondary"
@@ -127,34 +132,43 @@ export function UpdatesPanel({ values, draft, setField }: SettingsPanelProps) {
           >
             System Health
           </ErpButton>
+          <ErpButton roleVariant="secondary" size="sm" icon="key" onClick={() => setLicenseOpen(true)}>
+            Subscription &amp; Licensing
+          </ErpButton>
         </div>
-
-        {latestQuery.data?.notes || latestQuery.data?.body ? (
-          <div className="erp-settings-subcard space-y-1">
-            <div className="font-bold text-xs">What&apos;s New ({latestVersion})</div>
-            <div className="erp-field-hint whitespace-pre-wrap">{latestQuery.data.notes || latestQuery.data.body}</div>
-          </div>
-        ) : null}
-
-        {showHistory ? (
-          <div className="erp-settings-subcard space-y-2">
-            <div className="font-bold text-xs">Release History</div>
-            {(historyQuery.data ?? []).length === 0 ? (
-              <div className="erp-field-hint">No release history returned.</div>
-            ) : (
-              (historyQuery.data ?? []).slice(0, 12).map((rel, i) => (
-                <div key={String(rel.version ?? rel.tagName ?? i)} className="erp-card p-2.5 flex items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div className="font-bold erp-mono">{rel.version || rel.tagName}</div>
-                    <div className="erp-field-hint">{rel.publishedAt || ''}</div>
-                  </div>
-                  <StatusBadge status="PUBLISHED" tone="success" />
-                </div>
-              ))
-            )}
-          </div>
-        ) : null}
       </div>
+
+      <ModalFrame open={whatsNewOpen} title={`What’s New (${latestVersion})`} icon="view" size="md" onClose={() => setWhatsNewOpen(false)}>
+        <div className="text-sm whitespace-pre-wrap">
+          {latestQuery.data?.notes || latestQuery.data?.body || 'No release notes published for this version.'}
+        </div>
+      </ModalFrame>
+
+      <ModalFrame open={historyOpen} title="Update History" icon="audit" size="md" onClose={() => setHistoryOpen(false)}>
+        <div className="space-y-2">
+          {historyQuery.isLoading ? (
+            <div className="erp-field-hint">Loading release history...</div>
+          ) : (historyQuery.data ?? []).length === 0 ? (
+            <div className="erp-field-hint">No release history returned.</div>
+          ) : (
+            (historyQuery.data ?? []).slice(0, 20).map((rel, i) => (
+              <div key={String(rel.version ?? rel.tagName ?? i)} className="erp-settings-subcard flex items-center justify-between gap-2 text-xs">
+                <div className="font-bold erp-mono">{rel.version || rel.tagName}</div>
+                <div className="erp-field-hint">{rel.publishedAt || ''}</div>
+              </div>
+            ))
+          )}
+        </div>
+      </ModalFrame>
+
+      <ModalFrame open={licenseOpen} title="Subscription & Licensing" icon="key" size="sm" onClose={() => setLicenseOpen(false)}>
+        <div className="space-y-2 text-xs">
+          <div><span className="font-semibold">Server Version:</span> <span className="erp-mono">{currentVersion}</span></div>
+          <div><span className="font-semibold">Environment:</span> <span className="erp-mono">{healthQuery.data?.environment || 'LIVE'}</span></div>
+          <div><span className="font-semibold">Status:</span> <span className="erp-mono">{healthQuery.data?.status || 'UP'}</span></div>
+          <p className="erp-field-hint m-0">Workstation seat renewal and offline installer activation are managed from the Desktop workstation Licensing dialog.</p>
+        </div>
+      </ModalFrame>
     </div>
   );
 }

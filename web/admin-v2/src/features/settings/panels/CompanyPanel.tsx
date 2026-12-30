@@ -47,7 +47,7 @@ const BG_INTENSITIES = [
 
 export function CompanyPanel({ values, draft, setField, saveImmediate }: SettingsPanelProps) {
   const companyName = getVal(values, draft, 'company.name');
-  const bgEnabled = isBool(getVal(values, draft, 'ui.panelBackground.enabled', 'true'), true);
+  const bgEnabled = isBool(getVal(values, draft, 'application.backgroundEnabled', 'true'), true);
 
   return (
     <div className="space-y-4">
@@ -116,20 +116,20 @@ export function CompanyPanel({ values, draft, setField, saveImmediate }: Setting
               title="Application Banner"
               purpose="Wide application artwork • Recommended 1600 × 320"
               resourceKey="application.banner"
-              configuredPath={values['application.bannerPath']}
+              configuredPath={values['application.brandImagePath']}
               emptyText="No application banner selected"
-              onUploaded={(name) => saveImmediate('application.bannerPath', name)}
-              onRemoved={() => saveImmediate('application.bannerPath', '')}
+              onUploaded={(name) => saveImmediate('application.brandImagePath', name)}
+              onRemoved={() => saveImmediate('application.brandImagePath', '')}
             />
           </div>
           <AssetCard
             title="Application Mark / Splash Logo"
             purpose="Small square mark shown below the banner • Recommended 512 × 512"
             resourceKey="application.mark"
-            configuredPath={values['application.markPath']}
+            configuredPath={values['application.markImagePath']}
             emptyText="No application mark selected"
-            onUploaded={(name) => saveImmediate('application.markPath', name)}
-            onRemoved={() => saveImmediate('application.markPath', '')}
+            onUploaded={(name) => saveImmediate('application.markImagePath', name)}
+            onRemoved={() => saveImmediate('application.markImagePath', '')}
           />
         </div>
 
@@ -141,7 +141,7 @@ export function CompanyPanel({ values, draft, setField, saveImmediate }: Setting
             </div>
             <ErpToggleSwitch
               checked={bgEnabled}
-              onChange={(next) => setField('ui.panelBackground.enabled', String(next))}
+              onChange={(next) => setField('application.backgroundEnabled', String(next))}
               label="Enable Screen Background"
               tone="primary"
             />
@@ -151,19 +151,19 @@ export function CompanyPanel({ values, draft, setField, saveImmediate }: Setting
               title="Panel Background Artwork"
               purpose="Applied with automatic Light/Dark readability tint"
               resourceKey="application.background"
-              configuredPath={values['ui.panelBackground.path']}
+              configuredPath={values['application.backgroundImagePath']}
               emptyText="No background image selected"
-              onUploaded={(name) => saveImmediate('ui.panelBackground.path', name)}
-              onRemoved={() => saveImmediate('ui.panelBackground.path', '')}
+              onUploaded={(name) => saveImmediate('application.backgroundImagePath', name)}
+              onRemoved={() => saveImmediate('application.backgroundImagePath', '')}
             />
             <div className="space-y-3">
               <FormField label="Apply Background To" icon="dashboard" htmlFor="bg-scope">
-                <ErpSelect id="bg-scope" value={getVal(values, draft, 'ui.panelBackground.scope', 'ALL_PANELS')} onChange={(e) => setField('ui.panelBackground.scope', e.target.value)}>
+                <ErpSelect id="bg-scope" value={getVal(values, draft, 'application.backgroundScope', 'ALL_PANELS')} onChange={(e) => setField('application.backgroundScope', e.target.value)}>
                   {BG_SCOPES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                 </ErpSelect>
               </FormField>
               <FormField label="Background Visibility" icon="view" htmlFor="bg-opacity">
-                <ErpSelect id="bg-opacity" value={getVal(values, draft, 'ui.panelBackground.opacity', '0.25')} onChange={(e) => setField('ui.panelBackground.opacity', e.target.value)}>
+                <ErpSelect id="bg-opacity" value={getVal(values, draft, 'application.backgroundOpacity', '0.25')} onChange={(e) => setField('application.backgroundOpacity', e.target.value)}>
                   {BG_INTENSITIES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                 </ErpSelect>
               </FormField>
