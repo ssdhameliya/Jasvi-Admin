@@ -163,4 +163,40 @@ describe('Settings Desktop Parity Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(CORE_MODULE_FLAGS.length).toBeGreaterThanOrEqual(27);
     expect(MAKER_CHECKER_FLAGS.length).toBeGreaterThanOrEqual(20);
   });
+
+  it('Dropdown option values match Jasvi-Desktop SettingsController.java 1-to-1', () => {
+    const cmp = readSrc('features/settings/panels/CompanyPanel.tsx');
+    expect(cmp).toContain('BUSINESS_TYPE');
+    expect(cmp).toContain('INDUSTRY');
+    expect(cmp).toContain("'0.15'");
+    expect(cmp).not.toContain("'0.12'");
+    expect(cmp).not.toContain('WORKSPACE_ONLY');
+
+    const inv = readSrc('features/settings/panels/InvoicePanel.tsx');
+    expect(inv).toContain('INR - Indian Rupee');
+    expect(inv).toContain('dd-MM-yyyy');
+    expect(inv).toContain('MASKED_LOGISTICS_ONLY');
+    expect(inv).toContain('OPEN_MANIFEST');
+    expect(inv).toContain('America/Los_Angeles');
+    expect(inv).not.toContain('SUMMARY_ONLY');
+    expect(inv).not.toContain('OPEN_PUBLIC');
+    expect(inv).not.toContain('DD-MM-YYYY');
+
+    const sec = readSrc('features/settings/panels/SecurityPanel.tsx');
+    expect(sec).not.toContain('EXPENSE_ONLY');
+
+    const upd = readSrc('features/settings/panels/UpdatesPanel.tsx');
+    expect(upd).toContain('BETA');
+    expect(upd).not.toContain('value="UAT"');
+
+    const mod = readSrc('features/settings/panels/ModulesPanel.tsx');
+    expect(mod).toContain('SANDBOX_INDIA');
+    expect(mod).toContain('MASTERGST');
+    expect(mod).toContain('CUSTOM_GATEWAY');
+    expect(mod).toContain('CUSTOM_12M');
+    expect(mod).toContain("'11-01'");
+    expect(mod).not.toContain('CLEAR_TAX');
+    expect(mod).not.toContain('ADAEQURE');
+    expect(mod).not.toContain('CALENDAR');
+  });
 });

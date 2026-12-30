@@ -79,8 +79,8 @@ export function UpdatesPanel({ values, draft, setField }: SettingsPanelProps) {
         <div className="erp-settings-subcard grid grid-cols-1 md:grid-cols-2 gap-3">
           <FormField label="Update Channel" icon="layers" htmlFor="upd-chan">
             <ErpSelect id="upd-chan" value={getVal(values, draft, 'update.channel', 'STABLE')} onChange={(e) => setField('update.channel', e.target.value)}>
-              <option value="STABLE">STABLE (Production Releases)</option>
-              <option value="UAT">UAT (Pre-Release Testing)</option>
+              <option value="STABLE">STABLE</option>
+              <option value="BETA">BETA</option>
             </ErpSelect>
           </FormField>
           <div className="self-end text-xs erp-field-hint">

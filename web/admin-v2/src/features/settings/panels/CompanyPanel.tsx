@@ -6,46 +6,61 @@ import {
   ErpToggleSwitch,
   FormField,
 } from '../../../components/erp/ErpControls';
+import { useLookupValues } from '../../../core/lookups/useLookups';
 import { AssetCard } from './AssetCard';
 import { getVal, isBool, type SettingsPanelProps } from './types';
 
-const BUSINESS_TYPES = [
-  'MANUFACTURING',
-  'TRADING',
-  'SERVICES',
-  'PROPRIETORSHIP',
-  'PARTNERSHIP',
-  'PRIVATE LIMITED',
-  'LLP',
-  'DISTRIBUTION',
+const FALLBACK_BUSINESS_TYPES = [
+  'Proprietorship',
+  'Partnership',
+  'Private Limited Company',
+  'Public Limited Company',
+  'Limited Liability Partnership',
+  'Trust',
+  'Society',
+  'Other',
 ];
 
-const INDUSTRIES = [
-  'ENGINEERING',
-  'INDUSTRIAL VALVES & PIPING',
-  'CERAMICS & TILES',
-  'TEXTILES',
-  'CHEMICALS',
-  'AUTOMOTIVE',
-  'ELECTRONICS',
-  'PHARMACEUTICALS',
-  'OTHER',
+const FALLBACK_INDUSTRIES = [
+  'Manufacturing',
+  'Trading',
+  'Retail',
+  'Wholesale',
+  'Construction',
+  'Engineering',
+  'Textile',
+  'Automotive',
+  'Information Technology',
+  'Professional Services',
+  'Logistics',
+  'Healthcare',
+  'Food & Beverage',
+  'Other',
 ];
 
 const BG_SCOPES = [
-  { value: 'ALL_PANELS', label: 'All Panels (Startup, Auth & Workspace)' },
-  { value: 'AUTH_ONLY', label: 'Auth Screens Only (Splash, Login, Registration)' },
-  { value: 'WORKSPACE_ONLY', label: 'Main Workspace Only' },
+  { value: 'ALL_PANELS', label: 'All Screens (Startup, Auth & Workspace)' },
+  { value: 'AUTH_ONLY', label: 'Pre-Login Screens Only (Splash, Login, Registration, Email)' },
 ];
 
 const BG_INTENSITIES = [
-  { value: '0.12', label: 'Subtle (12%)' },
-  { value: '0.25', label: 'Balanced (25%)' },
-  { value: '0.40', label: 'Rich (40%)' },
+  { value: '0.15', label: 'Subtle (15%)' },
+  { value: '0.25', label: 'Soft (25%)' },
+  { value: '0.40', label: 'Balanced (40%)' },
   { value: '0.55', label: 'Vivid (55%)' },
 ];
 
 export function CompanyPanel({ values, draft, setField, saveImmediate }: SettingsPanelProps) {
+  const businessTypesQuery = useLookupValues('BUSINESS_TYPE');
+  const industriesQuery = useLookupValues('INDUSTRY');
+  const businessTypes =
+    businessTypesQuery.data && businessTypesQuery.data.length > 0
+      ? businessTypesQuery.data
+      : FALLBACK_BUSINESS_TYPES;
+  const industries =
+    industriesQuery.data && industriesQuery.data.length > 0
+      ? industriesQuery.data
+      : FALLBACK_INDUSTRIES;
   const companyName = getVal(values, draft, 'company.name');
   const bgEnabled = isBool(getVal(values, draft, 'application.backgroundEnabled', 'true'), true);
 
@@ -78,13 +93,13 @@ export function CompanyPanel({ values, draft, setField, saveImmediate }: Setting
             <ErpInput id="cmp-pan" value={getVal(values, draft, 'company.pan')} placeholder="10-digit PAN" onChange={(e) => setField('company.pan', e.target.value.toUpperCase())} />
           </FormField>
           <FormField label="Business Type" icon="tag" htmlFor="cmp-btype">
-            <ErpSelect id="cmp-btype" value={getVal(values, draft, 'company.businessType', 'MANUFACTURING')} onChange={(e) => setField('company.businessType', e.target.value)}>
-              {BUSINESS_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            <ErpSelect id="cmp-btype" value={getVal(values, draft, 'company.businessType', 'Proprietorship')} onChange={(e) => setField('company.businessType', e.target.value)}>
+              {businessTypes.map((t) => <option key={t} value={t}>{t}</option>)}
             </ErpSelect>
           </FormField>
           <FormField label="Industry" icon="layers" htmlFor="cmp-ind">
-            <ErpSelect id="cmp-ind" value={getVal(values, draft, 'company.industry', 'ENGINEERING')} onChange={(e) => setField('company.industry', e.target.value)}>
-              {INDUSTRIES.map((i) => <option key={i} value={i}>{i}</option>)}
+            <ErpSelect id="cmp-ind" value={getVal(values, draft, 'company.industry', 'Manufacturing')} onChange={(e) => setField('company.industry', e.target.value)}>
+              {industries.map((i) => <option key={i} value={i}>{i}</option>)}
             </ErpSelect>
           </FormField>
           <FormField label="Financial Year Start" icon="calendar" htmlFor="cmp-fy">

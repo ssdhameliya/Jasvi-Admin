@@ -75,9 +75,8 @@ const CORE_MC_KEYS = [
 ] as const;
 
 const BANK_SCOPES = [
-  { value: 'ALL', label: 'All Bank Actions (Match, Expense, Entry)' },
-  { value: 'EXPENSE_ONLY', label: 'Expenses Only' },
-  { value: 'MATCH_ONLY', label: 'Statement Match Only' },
+  { value: 'ALL', label: 'All Actions (Match, Expense, Bank Entry, Ignore)' },
+  { value: 'MATCH_ONLY', label: 'Statement Invoice Match Only' },
 ];
 
 function isYes(raw: string | undefined, defaultYes = false): boolean {
