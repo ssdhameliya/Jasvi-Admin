@@ -39,13 +39,26 @@ const BRIEFING_CADENCES = [
   { id: 'YEARLY', label: 'Yearly (Annual)' },
 ] as const;
 
-const GSP_PROVIDERS = ['CLEAR_TAX', 'MASTERS_INDIA', 'IRIS_GST', 'ADAEQURE', 'CUSTOM'];
+const GSP_PROVIDERS = ['SANDBOX_INDIA', 'MASTERGST', 'CLEARTAX', 'IRIS', 'CUSTOM_GATEWAY'];
 const PERIOD_MODES = [
-  { value: 'INDIAN_FY', label: 'Indian Financial Year (Apr–Mar)' },
-  { value: 'CALENDAR', label: 'Calendar Year (Jan–Dec)' },
-  { value: 'CUSTOM', label: 'Custom Cycle Start Date' },
+  { value: 'INDIAN_FY', label: 'Standard Indian Financial Year (01 April – 31 March)' },
+  { value: 'CUSTOM_12M', label: 'Custom 12-Month Period (Start Date + 12 Months)' },
 ];
-const COOLDOWN_OPTIONS = ['12', '24', '48', '72', '168'];
+const CUSTOM_CYCLE_STARTS = [
+  { value: '01-01', label: '01 January (Calendar Year)' },
+  { value: '02-01', label: '01 February' },
+  { value: '03-01', label: '01 March' },
+  { value: '04-01', label: '01 April (Standard Indian FY)' },
+  { value: '05-01', label: '01 May' },
+  { value: '06-01', label: '01 June' },
+  { value: '07-01', label: '01 July' },
+  { value: '08-01', label: '01 August' },
+  { value: '09-01', label: '01 September' },
+  { value: '10-01', label: '01 October' },
+  { value: '11-01', label: '01 November (Diwali / Samvat)' },
+  { value: '12-01', label: '01 December' },
+];
+const COOLDOWN_OPTIONS = ['24', '48', '72'];
 
 export function ModulesPanel({ values, draft, setField, saveImmediate }: SettingsPanelProps) {
   const { pushToast } = useToast();
@@ -54,7 +67,7 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
     pdfQrEnabled: false,
     liveApiEnabled: false,
     autoGenerateOnPost: false,
-    gspProvider: 'CLEAR_TAX',
+    gspProvider: 'SANDBOX_INDIA',
     environment: 'SANDBOX',
     customBaseUrl: '',
     gspClientId: '',
@@ -254,9 +267,13 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
               {PERIOD_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             </ErpSelect>
           </FormField>
-          <FormField label="Custom Cycle Start (MM-DD)" icon="calendar" htmlFor="br-custom">
-            <ErpInput id="br-custom" value={getVal(values, draft, 'module.briefing.period.custom_start', '04-01')} placeholder="04-01" onChange={(e) => setField('module.briefing.period.custom_start', e.target.value)} />
-          </FormField>
+          {getVal(values, draft, 'module.briefing.period.mode', 'INDIAN_FY') === 'CUSTOM_12M' ? (
+            <FormField label="Custom Cycle Start Month & Day" icon="calendar" htmlFor="br-custom">
+              <ErpSelect id="br-custom" value={getVal(values, draft, 'module.briefing.period.custom_start', '11-01')} onChange={(e) => setField('module.briefing.period.custom_start', e.target.value)}>
+                {CUSTOM_CYCLE_STARTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </ErpSelect>
+            </FormField>
+          ) : null}
           <FormField label="Web Portal URL (Optional)" icon="link" htmlFor="br-portal">
             <ErpInput id="br-portal" value={getVal(values, draft, 'company.publicPortalUrl')} placeholder="https://erp.jasviindustries.in" onChange={(e) => setField('company.publicPortalUrl', e.target.value)} />
           </FormField>
@@ -275,7 +292,7 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
           </div>
           <p className="erp-field-hint m-0">Track stock across storage depots, First-Expired First-Out dispatches, and equipment serial warranties.</p>
         </div>
-        <ErpToggleSwitch checked={flagOn('module.inventory.batchSerialTracking', false)} onChange={(v) => toggleFlag('module.inventory.batchSerialTracking', v)} label="Enable Batch/Serial Tracking" tone="teal" />
+        <ErpToggleSwitch checked={flagOn('module.inventory.batchSerialTracking', true)} onChange={(v) => toggleFlag('module.inventory.batchSerialTracking', v)} label="Enable Batch/Serial Tracking" tone="teal" />
       </div>
 
       <div className="erp-settings-section space-y-3">
@@ -287,16 +304,16 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             </div>
             <p className="erp-field-hint m-0">Send WhatsApp &amp; Email payment reminders with Branded Party Aging Statement PDFs from Aging Analysis.</p>
           </div>
-          <ErpToggleSwitch checked={flagOn('module.collections.enabled', false)} onChange={(v) => toggleFlag('module.collections.enabled', v)} label="Enable Collections Dispatch" tone="success" />
+          <ErpToggleSwitch checked={flagOn('module.collections.enabled', true)} onChange={(v) => toggleFlag('module.collections.enabled', v)} label="Enable Collections Dispatch" tone="success" />
         </div>
         <div className="flex flex-wrap items-end gap-5">
-          <ErpToggleSwitch checked={flagOn('module.collections.whatsapp', false)} onChange={(v) => toggleFlag('module.collections.whatsapp', v)} label="WhatsApp Dispatch (WAHA)" tone="success" />
-          <ErpToggleSwitch checked={flagOn('module.collections.email', false)} onChange={(v) => toggleFlag('module.collections.email', v)} label="Email Dispatch (SMTP)" tone="purple" />
+          <ErpToggleSwitch checked={flagOn('module.collections.whatsapp', true)} onChange={(v) => toggleFlag('module.collections.whatsapp', v)} label="WhatsApp Dispatch (WAHA)" tone="success" />
+          <ErpToggleSwitch checked={flagOn('module.collections.email', true)} onChange={(v) => toggleFlag('module.collections.email', v)} label="Email Dispatch (SMTP)" tone="purple" />
           <ErpToggleSwitch checked={flagOn('module.collections.attachStatementPdf', true)} onChange={(v) => toggleFlag('module.collections.attachStatementPdf', v)} label="Auto-Attach Statement PDF" tone="info" />
           <div className="w-36">
             <FormField label="Cooldown Guard (hrs)" icon="clock" htmlFor="col-cd">
-              <ErpSelect id="col-cd" value={getVal(values, draft, 'module.collections.cooldownHours', '24')} onChange={(e) => setField('module.collections.cooldownHours', e.target.value)}>
-                {COOLDOWN_OPTIONS.map((h) => <option key={h} value={h}>{h} hours</option>)}
+              <ErpSelect id="col-cd" value={getVal(values, draft, 'module.collections.cooldownHours', '48')} onChange={(e) => setField('module.collections.cooldownHours', e.target.value)}>
+                {COOLDOWN_OPTIONS.map((h) => <option key={h} value={h}>{h} Hours</option>)}
               </ErpSelect>
             </FormField>
           </div>
@@ -317,7 +334,7 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             </div>
             <p className="erp-field-hint m-0">Learn recurring narrations to auto-suggest or auto-route future statement imports.</p>
           </div>
-          <ErpToggleSwitch checked={flagOn('module.bankRules.enabled', false)} onChange={(v) => toggleFlag('module.bankRules.enabled', v)} label="Enable Smart Bank Rules" tone="teal" />
+          <ErpToggleSwitch checked={flagOn('module.bankRules.enabled', true)} onChange={(v) => toggleFlag('module.bankRules.enabled', v)} label="Enable Smart Bank Rules" tone="teal" />
         </div>
         <div className="flex flex-wrap gap-6">
           <ErpToggleSwitch checked={flagOn('module.bankRules.suggestOnImport', true)} onChange={(v) => toggleFlag('module.bankRules.suggestOnImport', v)} label="Auto-Suggest Matches on Import" tone="info" />
@@ -354,7 +371,7 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <FormField label="GSP API Provider" icon="settings" htmlFor="gsp-prov">
-            <ErpSelect id="gsp-prov" value={einvoice.gspProvider || 'CLEAR_TAX'} onChange={(e) => setEinvoice((p) => ({ ...p, gspProvider: e.target.value }))}>
+            <ErpSelect id="gsp-prov" value={einvoice.gspProvider || 'SANDBOX_INDIA'} onChange={(e) => setEinvoice((p) => ({ ...p, gspProvider: e.target.value }))}>
               {GSP_PROVIDERS.map((g) => <option key={g} value={g}>{g}</option>)}
             </ErpSelect>
           </FormField>

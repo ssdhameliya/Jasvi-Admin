@@ -1,18 +1,29 @@
 import { ErpIcon, ErpInput, ErpSelect, ErpTextarea, FormField } from '../../../components/erp/ErpControls';
+import { useLookupValues } from '../../../core/lookups/useLookups';
 import { AssetCard } from './AssetCard';
 import { getVal, type SettingsPanelProps } from './types';
 
-const CURRENCIES = ['INR (₹)', 'USD ($)', 'EUR (€)', 'GBP (£)', 'AED'];
-const TIMEZONES = ['Asia/Kolkata', 'UTC', 'Asia/Dubai', 'Europe/London', 'America/New_York'];
-const DATE_FORMATS = ['DD-MM-YYYY', 'DD/MM/YYYY', 'DD MMM YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY'];
-const TIME_FORMATS = ['hh:mm:ss a', 'hh:mm a', 'HH:mm:ss', 'HH:mm'];
+const FALLBACK_CURRENCIES = ['INR - Indian Rupee', 'USD - US Dollar', 'EUR - Euro', 'GBP - British Pound', 'AED - UAE Dirham'];
+const FALLBACK_TIMEZONES = ['Asia/Kolkata', 'Asia/Dubai', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'UTC'];
+const FALLBACK_DATE_FORMATS = ['dd/MM/yyyy', 'dd-MM-yyyy', 'yyyy-MM-dd', 'MM/dd/yyyy', 'dd MMM yyyy'];
+const FALLBACK_TIME_FORMATS = ['hh:mm a', 'hh:mm:ss a', 'HH:mm', 'HH:mm:ss'];
 const QR_MODES = [
-  { value: 'CHALLENGE_REQUIRED', label: 'Challenge Required (Mobile / Amount or Staff PIN)' },
-  { value: 'SUMMARY_ONLY', label: 'Summary Only (Hide Box Items)' },
-  { value: 'OPEN_PUBLIC', label: 'Open Public (Show Full Dispatch Details)' },
+  { value: 'CHALLENGE_REQUIRED', label: 'Verify Before Showing Items (Recommended)' },
+  { value: 'MASKED_LOGISTICS_ONLY', label: 'Courier View Only (Hide Items Forever)' },
+  { value: 'DISABLED', label: 'Turn Off Public QR Scanning' },
+  { value: 'OPEN_MANIFEST', label: 'Open View (Show Items Without Lock)' },
 ];
 
 export function InvoicePanel({ values, draft, setField, saveImmediate }: SettingsPanelProps) {
+  const currenciesQuery = useLookupValues('CURRENCY');
+  const timeZonesQuery = useLookupValues('TIME_ZONE');
+  const dateFormatsQuery = useLookupValues('DATE_FORMAT');
+  const timeFormatsQuery = useLookupValues('TIME_FORMAT');
+
+  const currencies = currenciesQuery.data?.length ? currenciesQuery.data : FALLBACK_CURRENCIES;
+  const timeZones = timeZonesQuery.data?.length ? timeZonesQuery.data : FALLBACK_TIMEZONES;
+  const dateFormats = dateFormatsQuery.data?.length ? dateFormatsQuery.data : FALLBACK_DATE_FORMATS;
+  const timeFormats = timeFormatsQuery.data?.length ? timeFormatsQuery.data : FALLBACK_TIME_FORMATS;
   return (
     <div className="space-y-4">
       <div className="erp-settings-section space-y-3">
@@ -38,25 +49,25 @@ export function InvoicePanel({ values, draft, setField, saveImmediate }: Setting
             <ErpInput id="inv-state" value={getVal(values, draft, 'company.state')} placeholder="Gujarat (24)" onChange={(e) => setField('company.state', e.target.value)} />
           </FormField>
           <FormField label="Currency" icon="amount" htmlFor="inv-curr">
-            <ErpSelect id="inv-curr" value={getVal(values, draft, 'company.currency', 'INR (₹)')} onChange={(e) => setField('company.currency', e.target.value)}>
-              {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            <ErpSelect id="inv-curr" value={getVal(values, draft, 'company.currency', 'INR - Indian Rupee')} onChange={(e) => setField('company.currency', e.target.value)}>
+              {currencies.map((c) => <option key={c} value={c}>{c}</option>)}
             </ErpSelect>
           </FormField>
 
           <FormField label="Time Zone" icon="clock" htmlFor="inv-tz">
             <ErpSelect id="inv-tz" value={getVal(values, draft, 'company.timeZone', 'Asia/Kolkata')} onChange={(e) => setField('company.timeZone', e.target.value)}>
-              {TIMEZONES.map((z) => <option key={z} value={z}>{z}</option>)}
+              {timeZones.map((z) => <option key={z} value={z}>{z}</option>)}
             </ErpSelect>
           </FormField>
           <FormField label="Date Format" icon="calendar" htmlFor="inv-df">
-            <ErpSelect id="inv-df" value={getVal(values, draft, 'company.dateFormat', 'DD-MM-YYYY')} onChange={(e) => setField('company.dateFormat', e.target.value)}>
-              {DATE_FORMATS.map((f) => <option key={f} value={f}>{f}</option>)}
+            <ErpSelect id="inv-df" value={getVal(values, draft, 'company.dateFormat', 'dd/MM/yyyy')} onChange={(e) => setField('company.dateFormat', e.target.value)}>
+              {dateFormats.map((f) => <option key={f} value={f}>{f}</option>)}
             </ErpSelect>
           </FormField>
 
           <FormField label="Time Format / Timestamp" icon="clock" htmlFor="inv-tf">
-            <ErpSelect id="inv-tf" value={getVal(values, draft, 'company.timeFormat', 'hh:mm:ss a')} onChange={(e) => setField('company.timeFormat', e.target.value)}>
-              {TIME_FORMATS.map((f) => <option key={f} value={f}>{f}</option>)}
+            <ErpSelect id="inv-tf" value={getVal(values, draft, 'company.timeFormat', 'hh:mm a')} onChange={(e) => setField('company.timeFormat', e.target.value)}>
+              {timeFormats.map((f) => <option key={f} value={f}>{f}</option>)}
             </ErpSelect>
           </FormField>
           <FormField label="Company Website" icon="link" htmlFor="inv-web">
