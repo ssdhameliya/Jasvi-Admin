@@ -210,6 +210,38 @@ export function ErpProgressBar({
   );
 }
 
+export function ErpPillTab({
+  active,
+  tone = 'primary',
+  icon,
+  children,
+  onClick,
+  id,
+}: {
+  active: boolean;
+  tone?: SemanticTone;
+  icon?: IconKey;
+  children: ReactNode;
+  onClick: () => void;
+  id?: string;
+}) {
+  const iconEntry = icon ? getIconEntry(icon) : null;
+  const IconComp = iconEntry?.icon;
+  return (
+    <button
+      id={id}
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={`settings-pill-tab settings-pill-tab-${tone} ${active ? 'settings-pill-tab-active' : ''}`.trim()}
+    >
+      {IconComp ? <IconComp size={14} aria-hidden="true" /> : null}
+      <span>{children}</span>
+    </button>
+  );
+}
+
 export function ErpFileButton({
   accept,
   onFile,

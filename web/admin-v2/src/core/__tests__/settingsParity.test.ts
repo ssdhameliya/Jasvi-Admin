@@ -6,9 +6,10 @@ import { CORE_MODULE_FLAGS, MAKER_CHECKER_FLAGS } from '../settings/settingsStor
 const readSrc = (rel: string) => readFileSync(resolve(process.cwd(), 'src', rel), 'utf8');
 
 describe('Settings Desktop Parity Locks (Jasvi-Desktop v12.0.24)', () => {
-  it('SettingsPage wires all 12 Desktop panels + Maker/Checker + All Keys', () => {
+  it('SettingsPage matches exact 12-tab Desktop sequence with no All Keys or top-level Maker/Checker tab', () => {
     const src = readSrc('features/settings/SettingsPage.tsx');
-    for (const label of [
+    const tabLabels = [...src.matchAll(/key:\s*'[A-Z_]+',\s*label:\s*'([^']+)'/g)].map((m) => m[1]);
+    expect(tabLabels).toEqual([
       'Company & Profile',
       'Payment & Bank',
       'Invoice & Delivery',
@@ -16,19 +17,62 @@ describe('Settings Desktop Parity Locks (Jasvi-Desktop v12.0.24)', () => {
       'WhatsApp & WAHA',
       'Notifications',
       'Security & Session',
-      'Maker / Checker',
       'Workspace & Storage',
       'Shortcuts',
       'Application Updates',
       'Module Activation',
       'Website Catalog',
-      'All Keys',
-    ]) {
-      expect(src).toContain(label);
-    }
-    expect(src).toContain('<WebsiteCatalogPanel');
-    expect(src).toContain('<MakerCheckerPanel');
-    expect(src).toContain('<NotificationsPanel');
+    ]);
+    expect(src).not.toContain('All Keys');
+    expect(src).not.toContain('ALL_KEYS');
+    expect(src).not.toContain("key: 'MAKER_CHECKER'");
+    expect(src).toContain('settings-category-strip');
+  });
+
+  it('SecurityPanel embeds inline 4-Core Maker/Checker card and full 16-module modal', () => {
+    const sec = readSrc('features/settings/panels/SecurityPanel.tsx');
+    expect(sec).toContain('All 16 Modules &amp; Loader');
+    expect(sec).toContain('Approval Inbox');
+    expect(sec).toContain('<MakerCheckerPanel');
+    expect(sec).toContain('security.session.timeout.minutes');
+    expect(sec).toContain('security.session.warning.minutes');
+    expect(sec).toContain('security.auth.mfa.policy');
+    expect(sec).toContain('security.superadmin.mfa.enabled');
+    expect(sec).not.toContain("'session.timeoutMinutes'");
+    expect(sec).not.toContain("'session.warningMinutes'");
+    expect(sec).not.toContain("'auth.mfa.policy'");
+    expect(sec).not.toContain("'auth.mfa.superAdminRequired'");
+  });
+
+  it('CompanyPanel, EmailPanel, WhatsappPanel & ModulesPanel use exact canonical Desktop keys', () => {
+    const cmp = readSrc('features/settings/panels/CompanyPanel.tsx');
+    expect(cmp).toContain('application.brandImagePath');
+    expect(cmp).toContain('application.markImagePath');
+    expect(cmp).toContain('application.backgroundImagePath');
+    expect(cmp).toContain('application.backgroundEnabled');
+    expect(cmp).toContain('application.backgroundScope');
+    expect(cmp).toContain('application.backgroundOpacity');
+    expect(cmp).not.toContain('application.bannerPath');
+    expect(cmp).not.toContain('application.markPath');
+    expect(cmp).not.toContain('ui.panelBackground.');
+
+    const em = readSrc('features/settings/panels/EmailPanel.tsx');
+    expect(em).toContain('.name`');
+    expect(em).not.toContain('.senderName`');
+
+    const wa = readSrc('features/settings/panels/WhatsappPanel.tsx');
+    expect(wa).toContain('whatsapp.paymentConfirmation.enabled');
+    expect(wa).not.toContain('bank.paymentConfirmationWhatsapp.enabled');
+
+    const mod = readSrc('features/settings/panels/ModulesPanel.tsx');
+    expect(mod).toContain('gst.lookup.api.url');
+    expect(mod).toContain('company.publicPortalUrl');
+    expect(mod).toContain('inventory.line_godown.enabled');
+    expect(mod).toContain('inventory.sale.godown_transfer_prompt');
+    expect(mod).not.toContain('gst.lookup.apiUrl');
+    expect(mod).not.toContain('module.briefing.portalUrl');
+    expect(mod).not.toContain('module.godown.perLineAllocation');
+    expect(mod).not.toContain('module.sale.autoGodownSwitchPrompt');
   });
 
   it('InvoicePanel writes company.* and business.dispatch.qr.* keys matching Desktop', () => {

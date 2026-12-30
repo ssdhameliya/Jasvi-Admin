@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ErpButton,
@@ -9,8 +10,11 @@ import {
   FormField,
   StatusBadge,
 } from '../../../components/erp/ErpControls';
+import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
+import { useWorkspaceTabs } from '../../../core/navigation/workspaceTabs';
+import { MakerCheckerPanel } from './MakerCheckerPanel';
 import { formatBytes, getVal, isBool, type SettingsPanelProps } from './types';
 
 interface TelemetryDto {
@@ -31,19 +35,90 @@ interface TelemetryDto {
   processMemorySummary?: string;
 }
 
+interface McModuleRule {
+  moduleKey: string;
+  label: string;
+  group: string;
+  enabled: boolean;
+  minAmount: number;
+  scope: string;
+  infoText: string;
+  requiredPermission: string;
+}
+
+interface McFullPolicy {
+  masterEnabled: boolean;
+  applyToAdmin: boolean;
+  applyToSuperAdmin: boolean;
+  blockSelfApproval: boolean;
+  modules: McModuleRule[];
+  loaderSubModules: { subKey: string; label: string; enabled: boolean; infoText: string }[];
+  notifications: { inAppEnabled: boolean; emailEnabled: boolean; whatsappEnabled: boolean; slaHours: number };
+}
+
+interface McPolicyResponse {
+  policy: McFullPolicy;
+  warnings?: string[];
+}
+
 const MFA_POLICIES = [
   { value: 'REQUIRED', label: 'Required — Admin & all users must use MFA' },
   { value: 'ADMIN_CONTROLLED', label: 'Admin Controlled — Admins exempt, per-user control' },
   { value: 'DISABLED', label: 'Disabled — No MFA enforced' },
 ];
 
+const CORE_MC_KEYS = [
+  { key: 'SALE', title: 'Sales Invoices (Sale Maker/Checker)', hint: 'Defers stock deduction & GL posting until Checker approves (SALES.APPROVE).' },
+  { key: 'PURCHASE', title: 'Purchase Bills (Buy Maker/Checker)', hint: 'Defers inward inventory & GL posting until Checker approves (PURCHASE.APPROVE).' },
+  { key: 'PAYMENT', title: 'Customer Receipts & Supplier Payments', hint: 'Holds payments in staging queue before updating Paid/Balance or GL cash/bank ledger.' },
+  { key: 'BANK_MATCH', title: 'Bank Statement Match & Reconciliation', hint: 'Requires Checker (BANK_EXPENSE.APPROVE) before bank match, expense, or bank entries hit GL.' },
+] as const;
+
+const BANK_SCOPES = [
+  { value: 'ALL', label: 'All Bank Actions (Match, Expense, Entry)' },
+  { value: 'EXPENSE_ONLY', label: 'Expenses Only' },
+  { value: 'MATCH_ONLY', label: 'Statement Match Only' },
+];
+
+function isYes(raw: string | undefined, defaultYes = false): boolean {
+  if (raw === undefined || raw.trim() === '') return defaultYes;
+  const v = raw.trim().toLowerCase();
+  return v === 'yes' || v === 'true' || v === '1' || v === 'on';
+}
+
 export function SecurityPanel({ values, draft, setField, saveImmediate }: SettingsPanelProps) {
   const { pushToast } = useToast();
   const qc = useQueryClient();
+  const { openTab } = useWorkspaceTabs();
+  const [fullMatrixOpen, setFullMatrixOpen] = useState(false);
+  const [mcForm, setMcForm] = useState<McFullPolicy | null>(null);
 
   const telemetryQuery = useQuery({
     queryKey: ['system', 'telemetry'],
     queryFn: async ({ signal }) => (await apiRequest<TelemetryDto>('/api/system/telemetry', { signal })).data ?? {},
+  });
+
+  const mcQuery = useQuery({
+    queryKey: ['maker-checker', 'policy', 'full'],
+    queryFn: async ({ signal }) => (await apiRequest<McPolicyResponse>('/api/maker-checker/policy/full', { signal })).data,
+  });
+
+  useEffect(() => {
+    if (mcQuery.data?.policy) {
+      setMcForm(mcQuery.data.policy);
+    }
+  }, [mcQuery.data]);
+
+  const saveMcMut = useMutation({
+    mutationFn: async (payload: McFullPolicy) =>
+      apiRequest<McPolicyResponse>('/api/maker-checker/policy/full', { method: 'PUT', body: payload }),
+    onSuccess: (res) => {
+      if (res.data?.policy) setMcForm(res.data.policy);
+      void qc.invalidateQueries({ queryKey: ['maker-checker', 'policy', 'full'] });
+      void qc.invalidateQueries({ queryKey: ['support', 'settings'] });
+      pushToast({ tone: 'success', title: 'Maker / Checker Core Policy Saved' });
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Policy Save Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const syncRefsMut = useMutation({
@@ -62,8 +137,20 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
   const toneForPct = (pct: number) => (pct >= 85 ? 'danger' : pct >= 70 ? 'warning' : 'success');
 
   const flagOn = (key: string, def = true) => isBool(getVal(values, draft, key, def ? 'true' : 'false'), def);
-  const timeoutVal = getVal(values, draft, 'session.timeoutMinutes', '10');
-  const warnVal = getVal(values, draft, 'session.warningMinutes', '2');
+  const timeoutVal = getVal(values, draft, 'security.session.timeout.minutes', '10');
+  const warnVal = getVal(values, draft, 'security.session.warning.minutes', '2');
+  const superAdminMfaOn = isYes(getVal(values, draft, 'security.superadmin.mfa.enabled', 'NO'), false);
+
+  const findRule = (key: string) => mcForm?.modules.find((m) => m.moduleKey.toUpperCase() === key);
+  const patchRule = (key: string, patch: Partial<McModuleRule>) => {
+    setMcForm((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        modules: prev.modules.map((m) => (m.moduleKey.toUpperCase() === key ? { ...m, ...patch } : m)),
+      };
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -72,7 +159,7 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
           <div>
             <div className="flex flex-wrap items-center gap-2 font-bold text-sm">
               <ErpIcon name="activity" size={16} tone="teal" />
-              <span>Cloud Server Health &amp; Telemetry</span>
+              <span>Cloud Server Health &amp; Telemetry (Oracle Cloud OCI)</span>
               {t.serverIp ? <StatusBadge status={t.serverIp} tone="info" /> : null}
               {t.environment ? <StatusBadge status={t.environment} tone="indigo" /> : null}
               <StatusBadge status={t.status || 'LIVE'} tone={toneForPct(Math.max(diskPct, ramPct))} />
@@ -121,10 +208,10 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
         <div className="font-bold text-sm">Session &amp; Inactivity Policy</div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <FormField label="Session Timeout (minutes)" icon="clock" htmlFor="sec-timeout" hint="Allowed: 5–120 minutes">
-            <ErpInput id="sec-timeout" type="number" min={5} max={120} value={timeoutVal} onChange={(e) => setField('session.timeoutMinutes', e.target.value)} />
+            <ErpInput id="sec-timeout" type="number" min={5} max={120} value={timeoutVal} onChange={(e) => setField('security.session.timeout.minutes', e.target.value)} />
           </FormField>
           <FormField label="Warning Before Logout (minutes)" icon="warning" htmlFor="sec-warn" hint="Must be at least 1 minute and less than the timeout.">
-            <ErpInput id="sec-warn" type="number" min={1} max={60} value={warnVal} onChange={(e) => setField('session.warningMinutes', e.target.value)} />
+            <ErpInput id="sec-warn" type="number" min={1} max={60} value={warnVal} onChange={(e) => setField('security.session.warning.minutes', e.target.value)} />
           </FormField>
         </div>
       </div>
@@ -133,16 +220,16 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
         <div className="font-bold text-sm">Authentication &amp; MFA Policy</div>
         <div className="max-w-lg">
           <FormField label="Company Authentication / MFA Policy" icon="security" htmlFor="sec-mfa">
-            <ErpSelect id="sec-mfa" value={getVal(values, draft, 'auth.mfa.policy', 'ADMIN_CONTROLLED')} onChange={(e) => setField('auth.mfa.policy', e.target.value)}>
+            <ErpSelect id="sec-mfa" value={getVal(values, draft, 'security.auth.mfa.policy', 'REQUIRED')} onChange={(e) => setField('security.auth.mfa.policy', e.target.value)}>
               {MFA_POLICIES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </ErpSelect>
           </FormField>
         </div>
         <ErpToggleSwitch
-          checked={flagOn('auth.mfa.superAdminRequired', false)}
-          onChange={(v) => saveImmediate('auth.mfa.superAdminRequired', String(v))}
+          checked={superAdminMfaOn}
+          onChange={(v) => saveImmediate('security.superadmin.mfa.enabled', v ? 'YES' : 'NO')}
           label="Super Admin MFA Required"
-          description="Independent switch for Super Admin accounts; never affected by the company MFA policy above."
+          description="Independent YES/NO switch for Super Admin accounts; never affected by the company MFA policy above."
           tone="danger"
         />
       </div>
@@ -158,6 +245,99 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
           <ErpToggleSwitch checked={flagOn('registration.decision.notifyUserEmail', true)} onChange={(v) => saveImmediate('registration.decision.notifyUserEmail', String(v))} label="Notify Applicant by Email (Approved / Denied)" tone="info" />
           <ErpToggleSwitch checked={flagOn('registration.decision.notifyUserWhatsapp', true)} onChange={(v) => saveImmediate('registration.decision.notifyUserWhatsapp', String(v))} label="Notify Applicant by WhatsApp (Approved / Denied)" tone="teal" />
         </div>
+      </div>
+
+      {/* Desktop SecuritySettingsPanel.fxml:129-196 — Inline 4-Core Maker/Checker Card */}
+      <div className="erp-settings-section space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 font-bold text-sm">
+              <ErpIcon name="makerChecker" size={16} tone="warning" />
+              <span>Maker / Checker Workflow Controls (User-Defined)</span>
+            </div>
+            <p className="erp-field-hint m-0">
+              Turn Maker/Checker ON/OFF across Sale, Buy (Purchase), Payment, and Bank Statement Match, configure ₹ thresholds, and open the full 16-module matrix.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <ErpButton roleVariant="secondary" size="sm" icon="layers" onClick={() => setFullMatrixOpen(true)}>
+              All 16 Modules &amp; Loader
+            </ErpButton>
+            <ErpButton
+              roleVariant="primary"
+              size="sm"
+              icon="makerChecker"
+              onClick={() => openTab({ id: 'maker-checker', title: 'Maker / Checker Inbox', icon: 'makerChecker', route: 'maker-checker' })}
+            >
+              Approval Inbox
+            </ErpButton>
+          </div>
+        </div>
+
+        {mcForm ? (
+          <div className="space-y-3">
+            {(mcQuery.data?.warnings ?? []).map((w, i) => (
+              <div key={String(i)} className="erp-settings-impact erp-tone-warning">{w}</div>
+            ))}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="erp-settings-subcard space-y-2">
+                <ErpToggleSwitch
+                  checked={mcForm.masterEnabled}
+                  onChange={(v) => setMcForm((p) => (p ? { ...p, masterEnabled: v } : p))}
+                  label={`Master Maker/Checker: ${mcForm.masterEnabled ? 'ON' : 'OFF'}`}
+                  description="Global master switch across all modules."
+                  tone="warning"
+                />
+              </div>
+              <div className="erp-settings-subcard space-y-2">
+                <ErpToggleSwitch checked={mcForm.blockSelfApproval} onChange={(v) => setMcForm((p) => (p ? { ...p, blockSelfApproval: v } : p))} label="Four-Eyes Lock (Block Maker from self-approving)" tone="danger" />
+                <ErpToggleSwitch checked={mcForm.applyToAdmin} onChange={(v) => setMcForm((p) => (p ? { ...p, applyToAdmin: v } : p))} label="Require Maker/Checker for Admin entries" tone="info" />
+                <ErpToggleSwitch checked={mcForm.applyToSuperAdmin} onChange={(v) => setMcForm((p) => (p ? { ...p, applyToSuperAdmin: v } : p))} label="Require Maker/Checker for Super Admin entries" tone="purple" />
+              </div>
+              {CORE_MC_KEYS.map((meta) => {
+                const rule = findRule(meta.key);
+                if (!rule) return null;
+                return (
+                  <div key={meta.key} className="erp-settings-subcard space-y-2">
+                    <div className="font-semibold text-xs">{meta.title}</div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <ErpToggleSwitch
+                        checked={rule.enabled}
+                        onChange={(v) => patchRule(meta.key, { enabled: v })}
+                        label={rule.enabled ? 'ON' : 'OFF'}
+                        tone="success"
+                      />
+                      <div className="w-36">
+                        <ErpInput
+                          type="number"
+                          min={0}
+                          placeholder="Min ₹ (0 = all)"
+                          value={String(rule.minAmount ?? 0)}
+                          onChange={(e) => patchRule(meta.key, { minAmount: Number(e.target.value) || 0 })}
+                        />
+                      </div>
+                    </div>
+                    {meta.key === 'BANK_MATCH' ? (
+                      <ErpSelect value={rule.scope || 'ALL'} onChange={(e) => patchRule(meta.key, { scope: e.target.value })}>
+                        {BANK_SCOPES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                      </ErpSelect>
+                    ) : null}
+                    <div className="erp-field-hint">{meta.hint}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex justify-end">
+              <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveMcMut.isPending} onClick={() => saveMcMut.mutate(mcForm)}>
+                Save Core Maker/Checker Policy
+              </ErpButton>
+            </div>
+          </div>
+        ) : (
+          <div className="erp-field-hint">
+            {mcQuery.isLoading ? 'Loading Maker/Checker policy...' : 'Maker/Checker policy unavailable from server.'}
+          </div>
+        )}
       </div>
 
       <div className="erp-settings-section space-y-3">
@@ -181,6 +361,17 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
           tone="warning"
         />
       </div>
+
+      <ModalFrame
+        open={fullMatrixOpen}
+        title="Maker / Checker Full Policy Matrix"
+        subtitle="All 16 ERP modules, 9 Data Loader sub-switches, SLA hours & notification channels"
+        icon="makerChecker"
+        size="workspace"
+        onClose={() => setFullMatrixOpen(false)}
+      >
+        <MakerCheckerPanel />
+      </ModalFrame>
     </div>
   );
 }

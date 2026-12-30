@@ -147,7 +147,7 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
   };
 
   const channels = waChannelsQuery.data ?? [];
-  const payWaOn = isBool(getVal(values, draft, 'bank.paymentConfirmationWhatsapp.enabled', 'true'), true);
+  const payWaOn = isBool(getVal(values, draft, 'whatsapp.paymentConfirmation.enabled', 'true'), true);
 
   return (
     <div className="space-y-4">
@@ -281,11 +281,20 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
       <div className="erp-settings-section">
         <ErpToggleSwitch
           checked={payWaOn}
-          onChange={(v) => saveImmediate('bank.paymentConfirmationWhatsapp.enabled', String(v))}
+          onChange={(v) => saveImmediate('whatsapp.paymentConfirmation.enabled', String(v))}
           label="Payment Receipts & Remittance Advice (WhatsApp)"
           description="Enable WhatsApp dispatch for single & multi-bill customer receipts, supplier disbursements, and refunds."
           tone="success"
         />
+      </div>
+
+      <div className="settings-panel-footer">
+        <ErpButton roleVariant="secondary" size="sm" icon="refresh" disabled={testMut.isPending} onClick={() => testMut.mutate()}>
+          Check Engine Status
+        </ErpButton>
+        <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveWaMut.isPending} onClick={() => saveWaMut.mutate()}>
+          Save WhatsApp Settings
+        </ErpButton>
       </div>
     </div>
   );

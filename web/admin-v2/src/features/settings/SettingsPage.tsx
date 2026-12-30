@@ -1,15 +1,14 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ErpButton, ErpIcon, ErpInput, FormField, StatusBadge } from '../../components/erp/ErpControls';
+import { ErpButton, ErpIcon, ErpPillTab } from '../../components/erp/ErpControls';
+import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../components/erp/ToastProvider';
-import { WorkspaceSplitTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import { useSettings } from '../../core/settings/settingsStore';
-import type { IconKey } from '../../core/ui/iconRegistry';
+import type { IconKey, SemanticTone } from '../../core/ui/iconRegistry';
 import { CompanyPanel } from './panels/CompanyPanel';
 import { EmailPanel } from './panels/EmailPanel';
 import { InvoicePanel } from './panels/InvoicePanel';
-import { MakerCheckerPanel } from './panels/MakerCheckerPanel';
 import { ModulesPanel } from './panels/ModulesPanel';
 import { NotificationsPanel } from './panels/NotificationsPanel';
 import { PaymentPanel } from './panels/PaymentPanel';
@@ -28,34 +27,32 @@ type PanelKey =
   | 'WHATSAPP'
   | 'NOTIFICATIONS'
   | 'SECURITY'
-  | 'MAKER_CHECKER'
   | 'WORKSPACE'
   | 'SHORTCUTS'
   | 'UPDATES'
   | 'MODULES'
-  | 'SHOWCASE'
-  | 'ALL_KEYS';
+  | 'SHOWCASE';
 
-const NAV_ITEMS: readonly { key: PanelKey; label: string; icon: IconKey }[] = [
-  { key: 'COMPANY', label: 'Company & Profile', icon: 'company' },
-  { key: 'PAYMENT', label: 'Payment & Bank', icon: 'bank' },
-  { key: 'INVOICE', label: 'Invoice & Delivery', icon: 'sales' },
-  { key: 'EMAIL', label: 'Email Configuration', icon: 'email' },
-  { key: 'WHATSAPP', label: 'WhatsApp & WAHA', icon: 'whatsapp' },
-  { key: 'NOTIFICATIONS', label: 'Notifications', icon: 'notification' },
-  { key: 'SECURITY', label: 'Security & Session', icon: 'security' },
-  { key: 'MAKER_CHECKER', label: 'Maker / Checker', icon: 'makerChecker' },
-  { key: 'WORKSPACE', label: 'Workspace & Storage', icon: 'folder' },
-  { key: 'SHORTCUTS', label: 'Shortcuts', icon: 'key' },
-  { key: 'UPDATES', label: 'Application Updates', icon: 'refresh' },
-  { key: 'MODULES', label: 'Module Activation', icon: 'layers' },
-  { key: 'SHOWCASE', label: 'Website Catalog', icon: 'tag' },
+/** Exact 12-tab sequence & semantic tones from Jasvi-Desktop Settings.fxml */
+const DESKTOP_TABS: readonly { key: PanelKey; label: string; icon: IconKey; tone: SemanticTone; guide: string }[] = [
+  { key: 'COMPANY', label: 'Company & Profile', icon: 'company', tone: 'info', guide: 'Configure company identity, statutory IDs (GSTIN/PAN), financial year, application banner, splash mark, and screen panel background.' },
+  { key: 'PAYMENT', label: 'Payment & Bank', icon: 'payment', tone: 'teal', guide: 'Maintain UPI ID, bank account details, Master Data account type, bank reconciliation round-off tolerance (₹0–₹5), and UPI payment QR.' },
+  { key: 'INVOICE', label: 'Invoice & Delivery', icon: 'sales', tone: 'orange', guide: 'Set addresses, regional currency/time zone/date formatting (company.*), dispatch QR privacy PIN, invoice terms, logo, and signature.' },
+  { key: 'EMAIL', label: 'Email Configuration', icon: 'email', tone: 'primary', guide: 'Configure outbound SMTP, optional 5-department sender accounts, dispatch confirmation prompts, CC/BCC archive, and failed-email outbox.' },
+  { key: 'WHATSAPP', label: 'WhatsApp & WAHA', icon: 'whatsapp', tone: 'success', guide: 'Manage WAHA Docker endpoint, multi-number WhatsApp sessions & QR pairing, department channel routing, and payment receipt dispatch.' },
+  { key: 'NOTIFICATIONS', label: 'Notifications', icon: 'notification', tone: 'warning', guide: 'Control notification center and toast delivery channels plus all 24 activity categories. Security & User Access alerts remain locked ON.' },
+  { key: 'SECURITY', label: 'Security & Session', icon: 'security', tone: 'danger', guide: 'Monitor OCI cloud server telemetry, session timeout & MFA policies, self-registration alerts, inline 4-Core Maker/Checker controls, and reference formats.' },
+  { key: 'WORKSPACE', label: 'Workspace & Storage', icon: 'folder', tone: 'teal', guide: 'Inspect live server storage usage, tune retention days, compress old logs, and preview/run safe operational cleanup.' },
+  { key: 'SHORTCUTS', label: 'Shortcuts', icon: 'key', tone: 'purple', guide: 'Search, filter, customize, enable/disable, import/export, or reset keyboard shortcuts with live conflict checks.' },
+  { key: 'UPDATES', label: 'Application Updates', icon: 'refresh', tone: 'indigo', guide: 'Check the update service, review release history and health status, and switch between STABLE and UAT channels.' },
+  { key: 'MODULES', label: 'Module Activation', icon: 'layers', tone: 'pink', guide: 'Toggle GL, GST/TDS, smart automations, Executive Briefing, batch/serial tracking, overdue collections, bank rules, e-Invoice/GSP, and multi-godown allocation.' },
+  { key: 'SHOWCASE', label: 'Website Catalog', icon: 'tag', tone: 'indigo', guide: 'Edit public showcase products, categories, Hero 3D slider, company contacts, branding/social links, and Engineering Lab reference tables.' },
 ];
 
 export function SettingsPage() {
   const [panel, setPanel] = useState<PanelKey>('COMPANY');
-  const [search, setSearch] = useState('');
   const [draftValues, setDraftValues] = useState<Record<string, string>>({});
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const { pushToast } = useToast();
   const { applySnapshot } = useSettings();
@@ -123,13 +120,7 @@ export function SettingsPage() {
   };
 
   const sharedProps = { values, draft: draftValues, setField, saveImmediate, saveBatch, saving };
-
-  const filteredEntries = Object.entries(values)
-    .filter(([k, v]) => {
-      const q = search.trim().toLowerCase();
-      return !q || k.toLowerCase().includes(q) || String(v).toLowerCase().includes(q);
-    })
-    .sort(([a], [b]) => a.localeCompare(b));
+  const activeMeta = DESKTOP_TABS.find((t) => t.key === panel) ?? DESKTOP_TABS[0];
 
   const renderPanel = () => {
     switch (panel) {
@@ -147,8 +138,6 @@ export function SettingsPage() {
         return <NotificationsPanel />;
       case 'SECURITY':
         return <SecurityPanel {...sharedProps} />;
-      case 'MAKER_CHECKER':
-        return <MakerCheckerPanel />;
       case 'WORKSPACE':
         return <WorkspacePanel {...sharedProps} />;
       case 'SHORTCUTS':
@@ -159,49 +148,28 @@ export function SettingsPage() {
         return <ModulesPanel {...sharedProps} />;
       case 'SHOWCASE':
         return <WebsiteCatalogPanel />;
-      case 'ALL_KEYS':
-        return (
-          <div className="erp-settings-section space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-bold text-sm">
-                <ErpIcon name="settings" size={16} tone="neutral" />
-                <span>All Server Setting Keys</span>
-              </div>
-              <StatusBadge status={`${filteredEntries.length} KEYS`} tone="indigo" />
-            </div>
-            <FormField label="Filter setting keys" icon="search" htmlFor="settings-filter">
-              <ErpInput
-                id="settings-filter"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search key or value..."
-              />
-            </FormField>
-            <div className="space-y-1.5">
-              {filteredEntries.map(([k, v]) => (
-                <div key={k} className="erp-settings-subcard flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <span className="erp-mono font-semibold">{k}</span>
-                  <span className="erp-fg-primary erp-mono break-all">{String(v)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
     }
   };
 
   return (
-    <WorkspaceSplitTemplate
-      title="Settings & Administration"
-      subtitle="Full Desktop parity across all 12 Settings panels, Maker / Checker Policy Matrix, Website Catalog Studio, and Raw Key Inspector"
-      icon="settings"
-      actions={
+    <div className="settings-shell">
+      {/* Header matching Jasvi-Desktop Settings.fxml */}
+      <header className="settings-page-header">
+        <div className="settings-page-icon-box">
+          <ErpIcon name="settings" size={21} tone="primary" />
+        </div>
+        <div className="flex-1 min-w-48">
+          <h1 className="m-0 text-lg font-extrabold">Settings</h1>
+          <p className="erp-field-hint m-0">
+            Company configuration, payments, invoices, communication delivery and system administration
+          </p>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ErpButton roleVariant="comms" size="sm" icon="send" onClick={() => setPanel('EMAIL')}>
-            Test Email
+          <ErpButton roleVariant="secondary" size="sm" icon="view" onClick={() => setGuideOpen(true)}>
+            Guide
           </ErpButton>
-          <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void qc.invalidateQueries()}>
-            Reload
+          <ErpButton roleVariant="comms" size="sm" icon="email" onClick={() => setPanel('EMAIL')}>
+            Test Email
           </ErpButton>
           <ErpButton
             roleVariant="save"
@@ -213,41 +181,47 @@ export function SettingsPage() {
             {dirtyCount > 0 ? `Save Settings (${dirtyCount})` : 'Save Settings'}
           </ErpButton>
         </div>
-      }
-      listPane={
-        <div className="flex flex-col gap-1">
-          {NAV_ITEMS.map((item) => (
-            <ErpButton
+      </header>
+
+      {/* Horizontal Scrollable 12-Tab Semantic Pill Strip matching Settings.fxml */}
+      <nav className="settings-category-scroll" aria-label="Settings Categories">
+        <div className="settings-category-strip" role="tablist">
+          {DESKTOP_TABS.map((item) => (
+            <ErpPillTab
               key={item.key}
-              roleVariant={panel === item.key ? 'primary' : 'ghost'}
-              size="sm"
+              id={`settings-tab-${item.key.toLowerCase()}`}
+              active={panel === item.key}
+              tone={item.tone}
               icon={item.icon}
-              className="w-full justify-start"
               onClick={() => setPanel(item.key)}
             >
               {item.label}
-            </ErpButton>
+            </ErpPillTab>
           ))}
-          <ErpButton
-            roleVariant={panel === 'ALL_KEYS' ? 'primary' : 'ghost'}
-            size="sm"
-            icon="settings"
-            className="w-full justify-start"
-            onClick={() => setPanel('ALL_KEYS')}
-          >
-            {`All Keys (${Object.keys(values).length})`}
-          </ErpButton>
         </div>
-      }
-      editorPane={
-        errorMsg ? (
+      </nav>
+
+      {/* Active Settings Panel Host */}
+      <main className="settings-panel-host">
+        {errorMsg ? (
           <div className="erp-card p-4 erp-tone-danger text-sm font-semibold">Failed to load settings: {errorMsg}</div>
         ) : settingsQuery.isLoading ? (
           <p className="text-sm erp-fg-neutral m-0">Loading live server settings...</p>
         ) : (
           renderPanel()
-        )
-      }
-    />
+        )}
+      </main>
+
+      <ModalFrame
+        open={guideOpen && activeMeta !== undefined}
+        title={`Settings Guide — ${activeMeta?.label ?? 'Settings'}`}
+        subtitle="Section guidance synced with Jasvi-Desktop v12.0.24"
+        icon={activeMeta?.icon ?? 'settings'}
+        size="sm"
+        onClose={() => setGuideOpen(false)}
+      >
+        <p className="text-sm m-0">{activeMeta?.guide ?? ''}</p>
+      </ModalFrame>
+    </div>
   );
 }

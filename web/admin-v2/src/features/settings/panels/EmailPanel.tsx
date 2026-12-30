@@ -181,7 +181,7 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <FormField label="Sender Display Name" icon="customer" htmlFor="dp-name">
-                  <ErpInput id="dp-name" value={getVal(values, draft, `${deptPrefix}.senderName`)} placeholder={`Company - ${activeDeptMeta.label}`} onChange={(e) => setField(`${deptPrefix}.senderName`, e.target.value)} />
+                  <ErpInput id="dp-name" value={getVal(values, draft, `${deptPrefix}.name`)} placeholder={`Company - ${activeDeptMeta.label}`} onChange={(e) => setField(`${deptPrefix}.name`, e.target.value)} />
                 </FormField>
                 <FormField label="Department Email Address" icon="email" htmlFor="dp-email">
                   <ErpInput id="dp-email" type="email" value={getVal(values, draft, `${deptPrefix}.email`)} placeholder="dept@company.in" onChange={(e) => setField(`${deptPrefix}.email`, e.target.value)} />

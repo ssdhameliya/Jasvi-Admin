@@ -259,7 +259,7 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             <ErpInput id="br-custom" value={getVal(values, draft, 'module.briefing.period.custom_start', '04-01')} placeholder="04-01" onChange={(e) => setField('module.briefing.period.custom_start', e.target.value)} />
           </FormField>
           <FormField label="Web Portal URL (Optional)" icon="link" htmlFor="br-portal">
-            <ErpInput id="br-portal" value={getVal(values, draft, 'module.briefing.portalUrl')} placeholder="https://erp.jasviindustries.in" onChange={(e) => setField('module.briefing.portalUrl', e.target.value)} />
+            <ErpInput id="br-portal" value={getVal(values, draft, 'company.publicPortalUrl')} placeholder="https://erp.jasviindustries.in" onChange={(e) => setField('company.publicPortalUrl', e.target.value)} />
           </FormField>
         </div>
       </div>
@@ -298,8 +298,10 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             </FormField>
           </div>
         </div>
-        <div className="erp-settings-impact">
-          <strong>Impacted:</strong> AR / AP Aging Analysis • Customer 360 • Communication Center • Reminder Center
+        <div className="settings-impact-box">
+          <div className="settings-impact-row"><span className="settings-impact-tag-on">WHEN ON</span><span>Aging Analysis enables 1-click &amp; bulk WhatsApp/Email dispatch with auto-generated Party Statement PDF, severity templates, and cooldown spam guard.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-off">WHEN OFF</span><span>External collection dispatch is bypassed immediately; reminders fall back strictly to internal Reminder Center notes.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-scope">IMPACTED</span><span>AR / AP Aging Analysis • Customer 360 • Communication Center • Reminder Center</span></div>
         </div>
       </div>
 
@@ -374,7 +376,7 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
           </FormField>
           <div className="md:col-span-2">
             <FormField label="GSTIN Live Lookup API URL (Key stays server-only)" icon="link" htmlFor="gst-lookup">
-              <ErpInput id="gst-lookup" value={getVal(values, draft, 'gst.lookup.apiUrl')} placeholder="https://api.example.com/gstin/{gstin}" onChange={(e) => setField('gst.lookup.apiUrl', e.target.value)} />
+              <ErpInput id="gst-lookup" value={getVal(values, draft, 'gst.lookup.api.url')} placeholder="https://api.example.com/gstin/{gstin}" onChange={(e) => setField('gst.lookup.api.url', e.target.value)} />
             </FormField>
           </div>
           <FormField label="Monthly Pack Day (1–28)" icon="calendar" htmlFor="mp-day">
@@ -399,9 +401,14 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             </div>
             <p className="erp-field-hint m-0">Split purchases/sales across godowns line-by-line and prompt quick transfer on godown shortfall.</p>
           </div>
-          <ErpToggleSwitch checked={flagOn('module.godown.perLineAllocation', false)} onChange={(v) => toggleFlag('module.godown.perLineAllocation', v)} label="Enable Item-Wise Godown on Purchase & Sale" tone="orange" />
+          <ErpToggleSwitch checked={flagOn('inventory.line_godown.enabled', false)} onChange={(v) => toggleFlag('inventory.line_godown.enabled', v)} label="Enable Item-Wise Godown on Purchase & Sale" tone="orange" />
         </div>
-        <ErpToggleSwitch checked={flagOn('module.sale.autoGodownSwitchPrompt', true)} onChange={(v) => toggleFlag('module.sale.autoGodownSwitchPrompt', v)} label="Prompt Quick Transfer / 1-Click Switch on Sale Godown Shortfall" tone="info" />
+        <ErpToggleSwitch checked={flagOn('inventory.sale.godown_transfer_prompt', true)} onChange={(v) => toggleFlag('inventory.sale.godown_transfer_prompt', v)} label="Prompt Quick Transfer / 1-Click Switch on Sale Godown Shortfall" tone="info" />
+        <div className="settings-impact-box">
+          <div className="settings-impact-row"><span className="settings-impact-tag-on">WHEN ON</span><span>Purchase Bill and Sale Invoice show a per-line Godown selector &amp; column so one bill can split quantities across godowns while keeping Sum(Godowns) = Total Stock.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-off">WHEN OFF</span><span>Standard single-godown mode: entire document posts against the header Godown (minimal UI columns).</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-scope">IMPACTED</span><span>New / Edit Purchase Bill • New / Edit Sale Invoice • Inter-Godown Stock Balances • Returns</span></div>
+        </div>
       </div>
     </div>
   );
