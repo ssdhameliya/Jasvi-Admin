@@ -9,6 +9,7 @@ import {
   FormField,
   StatusBadge,
 } from '../../../components/erp/ErpControls';
+import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
 import { useLookupValues } from '../../../core/lookups/useLookups';
@@ -44,6 +45,7 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
   const [waDraft, setWaDraft] = useState<WahaSettingsDto>({});
   const [newChannel, setNewChannel] = useState<WaChannelDto>({ isActive: true });
   const [routing, setRouting] = useState<WaRoutingDto>({});
+  const [channelsModalOpen, setChannelsModalOpen] = useState(false);
   const [qrImage, setQrImage] = useState<string | null>(null);
 
   const sendersQuery = useLookupValues('WHATSAPP_SENDERS');
@@ -72,10 +74,14 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
   }, [routingQuery.data]);
 
   const saveWaMut = useMutation({
-    mutationFn: async () => apiRequest('/api/authority/whatsapp/settings', { method: 'PUT', body: waDraft }),
+    mutationFn: async () => {
+      await apiRequest('/api/authority/whatsapp/settings', { method: 'PUT', body: waDraft });
+      await apiRequest('/api/authority/whatsapp/routing', { method: 'PUT', body: routing });
+    },
     onSuccess: () => {
       pushToast({ tone: 'success', title: 'WhatsApp Settings Saved' });
       void qc.invalidateQueries({ queryKey: ['authority', 'whatsapp', 'settings'] });
+      void qc.invalidateQueries({ queryKey: ['authority', 'whatsapp', 'routing'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'WhatsApp Save Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
@@ -125,15 +131,6 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
     onError: (err) => pushToast({ tone: 'danger', title: 'Update Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const saveRoutingMut = useMutation({
-    mutationFn: async () => apiRequest('/api/authority/whatsapp/routing', { method: 'PUT', body: routing }),
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: 'Department Channel Routing Saved' });
-      void qc.invalidateQueries({ queryKey: ['authority', 'whatsapp', 'routing'] });
-    },
-    onError: (err) => pushToast({ tone: 'danger', title: 'Routing Save Failed', body: err instanceof Error ? err.message : 'Error' }),
-  });
-
   const loadQr = async (session?: string) => {
     try {
       const url = session ? `/api/authority/whatsapp/qr/${encodeURIComponent(session)}` : '/api/authority/whatsapp/qr';
@@ -158,10 +155,9 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
               <ErpIcon name="whatsapp" size={16} tone="success" />
               <span>WAHA Docker Engine &amp; Server Connection</span>
             </div>
-            <p className="erp-field-hint m-0">Automated document dispatch, multi-number WAHA engine, and department routing.</p>
+            <p className="erp-field-hint m-0">Automated document dispatch, multi-number WAHA engine, department channel routing, and instant client notifications.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge status={waDraft.enabled ? 'ENABLED' : 'DISABLED'} tone={waDraft.enabled ? 'success' : 'neutral'} />
             <ErpButton roleVariant="secondary" size="sm" icon="activity" disabled={startDockerMut.isPending} onClick={() => startDockerMut.mutate()}>
               Start WAHA Engine
             </ErpButton>
@@ -171,119 +167,80 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
           </div>
         </div>
 
-        <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); saveWaMut.mutate(); }}>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <FormField label="WAHA Docker Endpoint" icon="link" htmlFor="wa-ep">
-              <ErpInput id="wa-ep" value={waDraft.endpoint ?? ''} placeholder="http://localhost:3000" onChange={(e) => setWaDraft((p) => ({ ...p, endpoint: e.target.value }))} />
-            </FormField>
-            <FormField label="Active WhatsApp Sender (Master Lookup)" icon="phone" htmlFor="wa-sender">
-              <ErpSelect id="wa-sender" value={getVal(values, draft, 'whatsapp.active_sender_number')} onChange={(e) => setField('whatsapp.active_sender_number', e.target.value)}>
-                <option value="">Default Primary Sender</option>
-                {(sendersQuery.data ?? []).map((s) => <option key={s} value={s}>{s}</option>)}
-              </ErpSelect>
-            </FormField>
-            <FormField label="WAHA API Key (Optional)" icon="key" htmlFor="wa-key">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <FormField label="WAHA Docker Endpoint" icon="link" htmlFor="wa-ep" hint="Default local endpoint is http://localhost:3000 or your remote company server URL.">
+            <ErpInput id="wa-ep" value={waDraft.endpoint ?? ''} placeholder="http://localhost:3000" onChange={(e) => setWaDraft((p) => ({ ...p, endpoint: e.target.value }))} />
+          </FormField>
+          <FormField label="Active WhatsApp Sender Number (from Master Lookup)" icon="phone" htmlFor="wa-sender" hint="Primary phone number used for outgoing system alerts and default messages.">
+            <ErpSelect id="wa-sender" value={getVal(values, draft, 'whatsapp.active_sender_number')} onChange={(e) => setField('whatsapp.active_sender_number', e.target.value)}>
+              <option value="">Default Primary Sender</option>
+              {(sendersQuery.data ?? []).map((s) => <option key={s} value={s}>{s}</option>)}
+            </ErpSelect>
+          </FormField>
+          <div className="md:col-span-2">
+            <FormField label="WAHA API Key (Optional)" icon="key" htmlFor="wa-key" hint="API key configured in your WAHA container env file (stored encrypted on the server).">
               <ErpInput id="wa-key" type="password" value={waDraft.apiKey ?? ''} placeholder="Leave blank to keep existing API key" onChange={(e) => setWaDraft((p) => ({ ...p, apiKey: e.target.value }))} />
             </FormField>
-            <FormField label="Custom Disconnected Error Message" icon="warning" htmlFor="wa-disc">
-              <ErpInput id="wa-disc" value={waDraft.disconnectedMessage ?? ''} placeholder="WhatsApp is disconnected. Scan QR in Settings." onChange={(e) => setWaDraft((p) => ({ ...p, disconnectedMessage: e.target.value }))} />
-            </FormField>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <ErpToggleSwitch
-              checked={Boolean(waDraft.enabled)}
-              onChange={(v) => setWaDraft((p) => ({ ...p, enabled: v }))}
-              label="Enable Server Automated WhatsApp Dispatch"
-              tone="success"
-            />
-            <div className="flex gap-2">
-              <ErpButton roleVariant="secondary" size="sm" icon="qr" onClick={() => void loadQr()}>Scan QR</ErpButton>
-              <ErpButton type="submit" roleVariant="save" size="sm" icon="save" disabled={saveWaMut.isPending}>Save WAHA Settings</ErpButton>
-            </div>
-          </div>
-        </form>
-
-        {qrImage ? (
-          <div className="erp-settings-subcard flex flex-col items-center gap-2">
-            <div className="font-bold text-xs">Scan with WhatsApp Linked Devices</div>
-            <img src={qrImage.startsWith('data:') ? qrImage : `data:image/png;base64,${qrImage}`} alt="WhatsApp Pairing QR" className="max-h-56" />
-            <ErpButton roleVariant="ghost" size="sm" onClick={() => setQrImage(null)}>Close QR</ErpButton>
-          </div>
-        ) : null}
-      </div>
-
-      <div className="erp-settings-section space-y-3">
-        <div className="font-bold text-sm">Connected Channels ({channels.length})</div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-          {channels.map((ch, i) => (
-            <div key={String(ch.id ?? i)} className="erp-settings-subcard flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div>
-                <div className="font-bold flex items-center gap-2">
-                  <span>{ch.displayName || ch.channelCode}</span>
-                  {ch.isDefault ? <StatusBadge status="DEFAULT" tone="primary" /> : null}
-                </div>
-                <div className="erp-field-hint erp-mono">{ch.phoneNumber} • {ch.sessionName}</div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <StatusBadge status={ch.isActive ? 'ACTIVE' : 'INACTIVE'} />
-                {ch.sessionName ? <ErpButton roleVariant="secondary" size="sm" icon="qr" onClick={() => void loadQr(ch.sessionName)}>QR</ErpButton> : null}
-                {ch.id !== undefined && !ch.isDefault ? (
-                  <ErpButton roleVariant="ghost" size="sm" onClick={() => { if (ch.id !== undefined) defaultChannelMut.mutate(ch.id); }}>Set Default</ErpButton>
-                ) : null}
-                {ch.id !== undefined ? (
-                  <ErpButton roleVariant="delete" size="sm" icon="delete" onClick={() => { if (ch.id !== undefined) deleteChannelMut.mutate(ch.id); }}>Delete</ErpButton>
-                ) : null}
-              </div>
-            </div>
-          ))}
         </div>
-        <form className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); addChannelMut.mutate(); }}>
-          <ErpInput placeholder="Code (e.g. SALES)" value={newChannel.channelCode ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, channelCode: e.target.value }))} />
-          <ErpInput placeholder="Display Name" value={newChannel.displayName ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, displayName: e.target.value }))} />
-          <ErpInput placeholder="Phone (+91...)" value={newChannel.phoneNumber ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, phoneNumber: e.target.value }))} />
-          <ErpInput placeholder="Session Name" value={newChannel.sessionName ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, sessionName: e.target.value }))} />
-          <ErpButton type="submit" roleVariant="create" size="sm" icon="create" disabled={addChannelMut.isPending}>Add Channel</ErpButton>
-        </form>
-      </div>
 
-      <div className="erp-settings-section space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="font-bold text-sm">Department Channel Routing</div>
-            <div className="erp-field-hint">Route business documents through specialized WhatsApp sender channels.</div>
-          </div>
-          <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveRoutingMut.isPending} onClick={() => saveRoutingMut.mutate()}>
-            Save Routing
+        <div className="erp-settings-subcard flex flex-wrap items-center justify-between gap-2">
+          <ErpToggleSwitch
+            checked={Boolean(waDraft.enabled)}
+            onChange={(v) => setWaDraft((p) => ({ ...p, enabled: v }))}
+            label="Enable Server Automated WhatsApp Dispatch"
+            tone="success"
+          />
+          <ErpButton roleVariant="primary" size="sm" icon="qr" onClick={() => setChannelsModalOpen(true)}>
+            Manage Channels &amp; Scan QR
           </ErpButton>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+
+        <FormField label="Custom Disconnected Error Message (Optional)" icon="warning" htmlFor="wa-disc" hint="Custom error displayed to users when WhatsApp engine is disconnected or requires pairing.">
+          <ErpInput id="wa-disc" value={waDraft.disconnectedMessage ?? ''} placeholder="e.g. WhatsApp is currently disconnected. Please scan QR in Settings > WhatsApp." onChange={(e) => setWaDraft((p) => ({ ...p, disconnectedMessage: e.target.value }))} />
+        </FormField>
+      </div>
+
+      <div className="erp-settings-section space-y-3">
+        <div>
+          <div className="font-bold text-sm">Department Channel Routing</div>
+          <div className="erp-field-hint">Route different business document types through specialized WhatsApp sender numbers.</div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <FormField label="Sales Invoices & Challans" icon="sales" htmlFor="wa-rt-sales">
             <ErpSelect id="wa-rt-sales" value={String(routing.salesChannelId ?? '')} onChange={(e) => setRouting((p) => ({ ...p, salesChannelId: e.target.value ? Number(e.target.value) : null }))}>
-              <option value="">Default (Primary Company)</option>
+              <option value="">Default (Same as Primary Company)</option>
               {channels.map((ch) => <option key={String(ch.id)} value={String(ch.id ?? '')}>{ch.displayName || ch.channelCode}</option>)}
             </ErpSelect>
           </FormField>
           <FormField label="Purchase Orders & RFQs" icon="purchase" htmlFor="wa-rt-pur">
             <ErpSelect id="wa-rt-pur" value={String(routing.purchaseChannelId ?? '')} onChange={(e) => setRouting((p) => ({ ...p, purchaseChannelId: e.target.value ? Number(e.target.value) : null }))}>
-              <option value="">Default (Primary Company)</option>
+              <option value="">Default (Same as Primary Company)</option>
               {channels.map((ch) => <option key={String(ch.id)} value={String(ch.id ?? '')}>{ch.displayName || ch.channelCode}</option>)}
             </ErpSelect>
           </FormField>
           <FormField label="Quotations & Estimates" icon="quotation" htmlFor="wa-rt-qtn">
             <ErpSelect id="wa-rt-qtn" value={String(routing.quotationChannelId ?? '')} onChange={(e) => setRouting((p) => ({ ...p, quotationChannelId: e.target.value ? Number(e.target.value) : null }))}>
-              <option value="">Default (Same as Sales)</option>
+              <option value="">Default (Same as Sales Channel)</option>
               {channels.map((ch) => <option key={String(ch.id)} value={String(ch.id ?? '')}>{ch.displayName || ch.channelCode}</option>)}
             </ErpSelect>
           </FormField>
+          <div className="erp-settings-subcard self-end text-xs">
+            <div className="font-semibold">Generic Dispatches &amp; Fallback:</div>
+            <div className="erp-field-hint">Payment receipts, briefing &amp; direct chat route via Active Primary Sender.</div>
+          </div>
         </div>
       </div>
 
-      <div className="erp-settings-section">
+      <div className="erp-settings-section flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="font-bold text-sm">Payment Receipts &amp; Remittance Advice (WhatsApp)</div>
+          <div className="erp-field-hint">Enable WhatsApp dispatch for single &amp; multi-bill customer payment receipts, supplier disbursements, and refunds.</div>
+        </div>
         <ErpToggleSwitch
           checked={payWaOn}
           onChange={(v) => saveImmediate('whatsapp.paymentConfirmation.enabled', String(v))}
-          label="Payment Receipts & Remittance Advice (WhatsApp)"
-          description="Enable WhatsApp dispatch for single & multi-bill customer receipts, supplier disbursements, and refunds."
+          label={`Payment Receipts: ${payWaOn ? 'ON' : 'OFF'}`}
           tone="success"
         />
       </div>
@@ -296,6 +253,62 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
           Save WhatsApp Settings
         </ErpButton>
       </div>
+
+      <ModalFrame
+        open={channelsModalOpen}
+        title="Manage WhatsApp Channels & Scan QR"
+        subtitle="Pair multi-number WAHA sessions, switch default sender, or remove channels"
+        icon="whatsapp"
+        size="lg"
+        onClose={() => { setChannelsModalOpen(false); setQrImage(null); }}
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-bold text-sm">Connected Channels ({channels.length})</div>
+            <ErpButton roleVariant="secondary" size="sm" icon="qr" onClick={() => void loadQr()}>Scan Default QR</ErpButton>
+          </div>
+
+          {qrImage ? (
+            <div className="erp-settings-subcard flex flex-col items-center gap-2">
+              <div className="font-bold text-xs">Scan with WhatsApp Linked Devices</div>
+              <img src={qrImage.startsWith('data:') ? qrImage : `data:image/png;base64,${qrImage}`} alt="WhatsApp Pairing QR" className="max-h-56" />
+              <ErpButton roleVariant="ghost" size="sm" onClick={() => setQrImage(null)}>Close QR</ErpButton>
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {channels.map((ch, i) => (
+              <div key={String(ch.id ?? i)} className="erp-settings-subcard flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-bold flex items-center gap-2">
+                    <span>{ch.displayName || ch.channelCode}</span>
+                    {ch.isDefault ? <StatusBadge status="DEFAULT" tone="primary" /> : null}
+                  </div>
+                  <div className="erp-field-hint erp-mono">{ch.phoneNumber} • {ch.sessionName}</div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <StatusBadge status={ch.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                  {ch.sessionName ? <ErpButton roleVariant="secondary" size="sm" icon="qr" onClick={() => void loadQr(ch.sessionName)}>QR</ErpButton> : null}
+                  {ch.id !== undefined && !ch.isDefault ? (
+                    <ErpButton roleVariant="ghost" size="sm" onClick={() => { if (ch.id !== undefined) defaultChannelMut.mutate(ch.id); }}>Set Default</ErpButton>
+                  ) : null}
+                  {ch.id !== undefined ? (
+                    <ErpButton roleVariant="delete" size="sm" icon="delete" onClick={() => { if (ch.id !== undefined) deleteChannelMut.mutate(ch.id); }}>Delete</ErpButton>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <form className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-2 border-t" onSubmit={(e: FormEvent) => { e.preventDefault(); addChannelMut.mutate(); }}>
+            <ErpInput placeholder="Code (e.g. SALES)" value={newChannel.channelCode ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, channelCode: e.target.value }))} />
+            <ErpInput placeholder="Display Name" value={newChannel.displayName ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, displayName: e.target.value }))} />
+            <ErpInput placeholder="Phone (+91...)" value={newChannel.phoneNumber ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, phoneNumber: e.target.value }))} />
+            <ErpInput placeholder="Session Name" value={newChannel.sessionName ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, sessionName: e.target.value }))} />
+            <ErpButton type="submit" roleVariant="create" size="sm" icon="create" disabled={addChannelMut.isPending}>Add Channel</ErpButton>
+          </form>
+        </div>
+      </ModalFrame>
     </div>
   );
 }

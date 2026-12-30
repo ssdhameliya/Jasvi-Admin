@@ -7,7 +7,6 @@ import {
   ErpSelect,
   ErpToggleSwitch,
   FormField,
-  StatusBadge,
 } from '../../../components/erp/ErpControls';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
@@ -262,6 +261,10 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             <ErpInput id="br-portal" value={getVal(values, draft, 'company.publicPortalUrl')} placeholder="https://erp.jasviindustries.in" onChange={(e) => setField('company.publicPortalUrl', e.target.value)} />
           </FormField>
         </div>
+        <div className="settings-impact-box">
+          <div className="settings-impact-row"><span className="settings-impact-tag-on">SCHEDULE</span><span>Runs automatically at 8:00 PM IST on designated days (Daily, Sundays, Month-End, Quarter-End, Half-Year End, and Fiscal Year-End).</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-scope">AUDIT TRACE</span><span>All dispatched briefings log directly to Communication Center with delivery status (SENT / FAILED).</span></div>
+        </div>
       </div>
 
       <div className="erp-settings-section flex flex-wrap items-center justify-between gap-2">
@@ -321,6 +324,11 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
           <ErpToggleSwitch checked={flagOn('module.bankRules.autoApplyOnImport', false)} onChange={(v) => toggleFlag('module.bankRules.autoApplyOnImport', v)} label="Allow Auto-Apply Rules on Import" tone="warning" />
           <ErpToggleSwitch checked={flagOn('module.bankRules.promptSaveOnAction', true)} onChange={(v) => toggleFlag('module.bankRules.promptSaveOnAction', v)} label="Show Remember Rule in Action Dialogs" tone="primary" />
         </div>
+        <div className="settings-impact-box">
+          <div className="settings-impact-row"><span className="settings-impact-tag-on">WHEN ON</span><span>Bank Statement shows Reconciliation Rules manager, Run Rules action, and &ldquo;Remember Rule&rdquo; inside action modals.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-off">WHEN OFF</span><span>Hides Rules UI in Bank Statement and skips rule evaluation during CSV/PDF import; existing rules stay safely preserved.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-scope">IMPACTED</span><span>Bank Statement • Move to Expense / Bank Entry / Ignore Dialogs • Server Import Pipeline</span></div>
+        </div>
       </div>
 
       <div className="erp-settings-section space-y-3">
@@ -332,12 +340,9 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             </div>
             <p className="erp-field-hint m-0">Wired live to GET/PUT /api/gst/einvoice/config, GSP test, and monthly compliance pack scheduler.</p>
           </div>
-          <div className="flex items-center gap-2">
-            <StatusBadge status={einvoice.liveApiEnabled ? 'LIVE GSP ON' : 'FREE PORTAL MODE'} tone={einvoice.liveApiEnabled ? 'success' : 'info'} />
-            <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveEinvoiceMut.isPending} onClick={() => saveEinvoiceMut.mutate()}>
-              Save e-Invoice Config
-            </ErpButton>
-          </div>
+          <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveEinvoiceMut.isPending} onClick={() => saveEinvoiceMut.mutate()}>
+            Save e-Invoice Config
+          </ErpButton>
         </div>
         <div className="flex flex-wrap gap-5">
           <ErpToggleSwitch checked={einvoice.pdfQrEnabled} onChange={(v) => setEinvoice((p) => ({ ...p, pdfQrEnabled: v }))} label="Print IRN & QR on Sales PDF" tone="primary" />
@@ -389,6 +394,11 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             <ErpButton roleVariant="secondary" size="sm" icon="activity" disabled={testGspMut.isPending} onClick={() => testGspMut.mutate()}>Test GSP Connection</ErpButton>
             <ErpButton roleVariant="primary" size="sm" icon="send" disabled={runPackMut.isPending} onClick={() => runPackMut.mutate()}>Run Monthly Pack Now</ErpButton>
           </div>
+        </div>
+        <div className="settings-impact-box">
+          <div className="settings-impact-row"><span className="settings-impact-tag-on">WHEN ON</span><span>Print IRN &amp; QR renders NIC IRN, Ack No., and QR code on Sales Tax Invoice PDFs. Live GSP API activates direct 1-click IRN/QR and E-Way Bill generation.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-off">WHEN OFF</span><span>Zero API fees and zero PDF changes: e-Invoice runs 100% free via Bulk NIC JSON export and portal JSON/Excel import.</span></div>
+          <div className="settings-impact-row"><span className="settings-impact-tag-scope">IMPACTED</span><span>Sales Tax Invoice PDF • GST Compliance • E-Way Bill Center • Monthly Pack Scheduler</span></div>
         </div>
       </div>
 

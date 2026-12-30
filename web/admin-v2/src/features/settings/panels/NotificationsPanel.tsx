@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ErpButton, ErpIcon, ErpToggleSwitch, StatusBadge } from '../../../components/erp/ErpControls';
+import { ErpButton, ErpIcon, ErpToggleSwitch } from '../../../components/erp/ErpControls';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
 import type { IconKey } from '../../../core/ui/iconRegistry';
@@ -78,17 +78,14 @@ export function NotificationsPanel() {
               Manage notification-centre and toast preferences for your signed-in user (/api/insights/notification-preferences).
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <StatusBadge status={`${ACTIVITY_CATEGORIES.length} CATEGORIES`} tone="indigo" />
-            <ErpButton
-              roleVariant="secondary"
-              size="sm"
-              icon="notification"
-              onClick={() => pushToast({ tone: 'info', title: 'Test Toast Notification', body: 'Delivery channels are working cleanly.' })}
-            >
-              Send Test Toast
-            </ErpButton>
-          </div>
+          <ErpButton
+            roleVariant="secondary"
+            size="sm"
+            icon="notification"
+            onClick={() => pushToast({ tone: 'info', title: 'Test Toast Notification', body: 'Delivery channels are working cleanly.' })}
+          >
+            Send Test Toast
+          </ErpButton>
         </div>
 
         {prefsQuery.error ? (
@@ -126,18 +123,15 @@ export function NotificationsPanel() {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {ACTIVITY_CATEGORIES.map((cat) => (
-              <div key={cat.key} className="erp-card p-2.5 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <ErpIcon name={cat.icon} size={14} />
-                  <ErpToggleSwitch
-                    checked={cat.locked ? true : isOn(cat.key)}
-                    disabled={cat.locked || saveMut.isPending}
-                    onChange={(v) => toggle(cat.key, v)}
-                    label={cat.label}
-                    tone={cat.locked ? 'danger' : 'success'}
-                  />
-                </div>
-                {cat.locked ? <StatusBadge status="LOCKED" tone="danger" /> : null}
+              <div key={cat.key} className="erp-settings-subcard flex items-center gap-2">
+                <ErpIcon name={cat.icon} size={14} />
+                <ErpToggleSwitch
+                  checked={cat.locked ? true : isOn(cat.key)}
+                  disabled={cat.locked || saveMut.isPending}
+                  onChange={(v) => toggle(cat.key, v)}
+                  label={cat.label}
+                  tone={cat.locked ? 'danger' : 'success'}
+                />
               </div>
             ))}
           </div>

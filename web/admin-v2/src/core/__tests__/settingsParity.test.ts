@@ -90,13 +90,40 @@ describe('Settings Desktop Parity Locks (Jasvi-Desktop v12.0.24)', () => {
     }
   });
 
-  it('NotificationsPanel exposes all 24 activity notification categories', () => {
+  it('NotificationsPanel exposes all 24 activity notification categories without extra badges', () => {
     const src = readSrc('features/settings/panels/NotificationsPanel.tsx');
     const keys = [...src.matchAll(/key:\s*'([a-z0-9_]+)'/g)].map((m) => m[1]);
     expect(keys.length).toBe(24);
+    expect(src).not.toContain('StatusBadge');
+    expect(src).not.toContain('LOCKED');
   });
 
-  it('WebsiteCatalogPanel includes all 5 Desktop studio tabs + live showcase API', () => {
+  it('EmailPanel, WhatsappPanel, UpdatesPanel & SecurityPanel match Desktop modal & zero-extra parity', () => {
+    const em = readSrc('features/settings/panels/EmailPanel.tsx');
+    expect(em).toContain('<ModalFrame');
+    expect(em).toContain('Test Connection');
+    expect(em).not.toContain('PASSWORD SET');
+    expect(em).not.toContain('Send Test Email To');
+
+    const wa = readSrc('features/settings/panels/WhatsappPanel.tsx');
+    expect(wa).toContain('<ModalFrame');
+    expect(wa).toContain('Manage Channels &amp; Scan QR');
+
+    const upd = readSrc('features/settings/panels/UpdatesPanel.tsx');
+    expect(upd).toContain('<ModalFrame');
+    expect(upd).toContain('Subscription &amp; Licensing');
+    expect(upd).not.toContain('PUBLISHED');
+
+    const sec = readSrc('features/settings/panels/SecurityPanel.tsx');
+    expect(sec).toContain('Quick: 4 Core');
+
+    const mod = readSrc('features/settings/panels/ModulesPanel.tsx');
+    expect(mod).toContain('SCHEDULE');
+    expect(mod).toContain('AUDIT TRACE');
+    expect(mod).not.toContain('LIVE GSP ON');
+  });
+
+  it('WebsiteCatalogPanel includes exact 5 Desktop studio tabs with no Raw JSON tab', () => {
     const src = readSrc('features/settings/panels/WebsiteCatalogPanel.tsx');
     for (const tabLabel of [
       '1. Products & Categories',
@@ -112,6 +139,9 @@ describe('Settings Desktop Parity Locks (Jasvi-Desktop v12.0.24)', () => {
     ]) {
       expect(src).toContain(tabLabel);
     }
+    expect(src).not.toContain('Raw JSON');
+    expect(src).not.toContain('RAW_JSON');
+    expect(src).not.toContain('UNSAVED');
   });
 
   it('WorkspacePanel & SecurityPanel match real Server DTO field names', () => {

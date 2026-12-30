@@ -9,12 +9,11 @@ import {
   ErpTextarea,
   ErpToggleSwitch,
   FormField,
-  StatusBadge,
 } from '../../../components/erp/ErpControls';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest, uploadBinary } from '../../../core/api/httpClient';
 
-type StudioTab = 'PRODUCTS' | 'HERO' | 'COMPANY' | 'BRAND_SOCIAL' | 'LAB' | 'RAW_JSON';
+type StudioTab = 'PRODUCTS' | 'HERO' | 'COMPANY' | 'BRAND_SOCIAL' | 'LAB';
 type LabSubTab = 'FLANGES' | 'FASTENERS_RTJ' | 'API598';
 
 interface SocialsConfig {
@@ -168,7 +167,6 @@ const STUDIO_TABS: readonly { id: StudioTab; label: string }[] = [
   { id: 'COMPANY', label: '3. Company & Contacts' },
   { id: 'BRAND_SOCIAL', label: '4. Logo, Identity & Social Links' },
   { id: 'LAB', label: '5. Engineering Lab' },
-  { id: 'RAW_JSON', label: 'Raw JSON' },
 ];
 
 const LAB_SUB_TABS: readonly { id: LabSubTab; label: string }[] = [
@@ -200,8 +198,6 @@ export function WebsiteCatalogPanel() {
   const [tab, setTab] = useState<StudioTab>('PRODUCTS');
   const [labTab, setLabTab] = useState<LabSubTab>('FLANGES');
   const [doc, setDoc] = useState<ShowcasePayload>({});
-  const [rawJson, setRawJson] = useState('');
-  const [dirty, setDirty] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [selectedProductIdx, setSelectedProductIdx] = useState(0);
   const [selectedSlideIdx, setSelectedSlideIdx] = useState(0);
@@ -219,29 +215,21 @@ export function WebsiteCatalogPanel() {
   useEffect(() => {
     if (showcaseQuery.data) {
       setDoc(showcaseQuery.data);
-      setRawJson(JSON.stringify(showcaseQuery.data, null, 2));
-      setDirty(false);
     }
   }, [showcaseQuery.data]);
 
   const updateDoc = (updater: (prev: ShowcasePayload) => ShowcasePayload) => {
-    setDoc((prev) => {
-      const next = updater(prev);
-      setRawJson(JSON.stringify(next, null, 2));
-      return next;
-    });
-    setDirty(true);
+    setDoc((prev) => updater(prev));
   };
 
   const publishMut = useMutation({
-    mutationFn: async () => {
-      const payload =
-        tab === 'RAW_JSON' ? (JSON.parse(rawJson) as ShowcasePayload) : { ...doc, lastModified: new Date().toISOString() };
-      return apiRequest('/api/admin/showcase', { method: 'PUT', body: payload });
-    },
+    mutationFn: async () =>
+      apiRequest('/api/admin/showcase', {
+        method: 'PUT',
+        body: { ...doc, lastModified: new Date().toISOString() },
+      }),
     onSuccess: () => {
       pushToast({ tone: 'success', title: 'Showcase Published', body: 'Website catalog updated live on server.' });
-      setDirty(false);
       void qc.invalidateQueries({ queryKey: ['admin', 'showcase'] });
     },
     onError: (err) =>
@@ -366,9 +354,6 @@ export function WebsiteCatalogPanel() {
             <div className="flex flex-wrap items-center gap-2 font-bold text-sm">
               <ErpIcon name="tag" size={16} tone="pink" />
               <span>Website Catalog Studio</span>
-              <StatusBadge status={`${products.length} PRODUCTS`} tone="primary" />
-              <StatusBadge status={`${slides.length} SLIDES`} tone="indigo" />
-              {dirty ? <StatusBadge status="UNSAVED" tone="warning" /> : <StatusBadge status="SYNCED" tone="success" />}
             </div>
             <p className="erp-field-hint m-0">
               Manage public showcase products, hero 3D slider, company contacts, branding/social links, and Engineering Lab data via /api/admin/showcase.
@@ -847,7 +832,7 @@ export function WebsiteCatalogPanel() {
             </div>
           </div>
         </div>
-      ) : tab === 'LAB' ? (
+      ) : (
         <div className="erp-settings-section space-y-3">
           <div className="erp-tab-strip">
             {LAB_SUB_TABS.map((st) => (
@@ -1064,19 +1049,6 @@ export function WebsiteCatalogPanel() {
               ))}
             </div>
           )}
-        </div>
-      ) : (
-        <div className="erp-settings-section space-y-2">
-          <div className="font-bold text-sm">Raw Showcase JSON Payload</div>
-          <div className="erp-field-hint">Direct JSON view synced with the structured editors above. Publishing validates JSON syntax before calling PUT /api/admin/showcase.</div>
-          <ErpTextarea
-            className="erp-mono min-h-96"
-            value={rawJson}
-            onChange={(e) => {
-              setRawJson(e.target.value);
-              setDirty(true);
-            }}
-          />
         </div>
       )}
     </div>

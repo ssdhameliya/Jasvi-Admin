@@ -160,8 +160,7 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
             <div className="flex flex-wrap items-center gap-2 font-bold text-sm">
               <ErpIcon name="activity" size={16} tone="teal" />
               <span>Cloud Server Health &amp; Telemetry (Oracle Cloud OCI)</span>
-              {t.serverIp ? <StatusBadge status={t.serverIp} tone="info" /> : null}
-              {t.environment ? <StatusBadge status={t.environment} tone="indigo" /> : null}
+              {t.serverIp || t.environment ? <StatusBadge status={[t.serverIp, t.environment].filter(Boolean).join(' • ')} tone="info" /> : null}
               <StatusBadge status={t.status || 'LIVE'} tone={toneForPct(Math.max(diskPct, ramPct))} />
             </div>
             <p className="erp-field-hint m-0">Live RAM, disk headroom, and JVM heap from /api/system/telemetry.</p>
@@ -260,6 +259,27 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {mcForm ? (
+              <ErpToggleSwitch
+                checked={CORE_MC_KEYS.every((m) => findRule(m.key)?.enabled)}
+                onChange={(v) =>
+                  setMcForm((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          modules: prev.modules.map((mod) =>
+                            CORE_MC_KEYS.some((c) => c.key === mod.moduleKey.toUpperCase())
+                              ? { ...mod, enabled: v }
+                              : mod
+                          ),
+                        }
+                      : prev
+                  )
+                }
+                label="Quick: 4 Core"
+                tone="primary"
+              />
+            ) : null}
             <ErpButton roleVariant="secondary" size="sm" icon="layers" onClick={() => setFullMatrixOpen(true)}>
               All 16 Modules &amp; Loader
             </ErpButton>

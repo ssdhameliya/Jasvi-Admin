@@ -8,6 +8,7 @@ import {
   FormField,
   StatusBadge,
 } from '../../../components/erp/ErpControls';
+import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
 import { getVal, isBool, type SettingsPanelProps } from './types';
@@ -42,9 +43,8 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const [emailDraft, setEmailDraft] = useState<EmailSettingsDto>({});
-  const [testRecipient, setTestRecipient] = useState('');
   const [activeDept, setActiveDept] = useState<string>('SALES');
-  const [showOutbox, setShowOutbox] = useState(false);
+  const [outboxOpen, setOutboxOpen] = useState(false);
 
   const emailQuery = useQuery({
     queryKey: ['authority', 'email', 'settings'],
@@ -59,7 +59,7 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
 
   const outboxQuery = useQuery({
     queryKey: ['authority', 'email', 'outbox'],
-    enabled: showOutbox,
+    enabled: outboxOpen,
     queryFn: async ({ signal }) => (await apiRequest<OutboxRow[]>('/api/authority/email/outbox', { signal })).data ?? [],
   });
 
@@ -72,10 +72,10 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
     onError: (err) => pushToast({ tone: 'danger', title: 'Email Save Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const testEmailMut = useMutation({
+  const testDeptMut = useMutation({
     mutationFn: async (recipient: string) => apiRequest('/api/authority/email/test', { method: 'POST', body: { recipient } }),
-    onSuccess: (_, recipient) => pushToast({ tone: 'success', title: 'Test Email Dispatched', body: recipient }),
-    onError: (err) => pushToast({ tone: 'danger', title: 'Test Email Failed', body: err instanceof Error ? err.message : 'Error' }),
+    onSuccess: (_, recipient) => pushToast({ tone: 'success', title: 'Department Connection Test Sent', body: recipient }),
+    onError: (err) => pushToast({ tone: 'danger', title: 'Connection Test Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const retryOutboxMut = useMutation({
@@ -91,6 +91,7 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
   const routingOn = flagOn('email.activityRouting.enabled', false);
   const deptPrefix = `email.profile.${activeDept}`;
   const activeDeptMeta = DEPARTMENTS.find((d) => d.key === activeDept) ?? DEPARTMENTS[0];
+  const deptEmail = getVal(values, draft, `${deptPrefix}.email`).trim();
 
   return (
     <div className="space-y-4">
@@ -101,42 +102,26 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
               <ErpIcon name="email" size={16} tone="purple" />
               <span>Email Account (SMTP)</span>
             </div>
-            <p className="erp-field-hint m-0">Primary outbound SMTP delivery configuration stored securely on the server.</p>
+            <p className="erp-field-hint m-0">Configuration is stored securely in your workspace. Use the top Test Email button to verify delivery.</p>
           </div>
-          <StatusBadge
-            status={emailQuery.data?.passwordConfigured ? 'PASSWORD SET' : 'NOT SET'}
-            tone={emailQuery.data?.passwordConfigured ? 'success' : 'warning'}
-          />
+          <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveEmailMut.isPending} onClick={() => saveEmailMut.mutate()}>
+            Save SMTP Settings
+          </ErpButton>
         </div>
 
-        <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); saveEmailMut.mutate(); }}>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <FormField label="Sending Email Address" icon="email" htmlFor="em-addr">
-              <ErpInput id="em-addr" type="email" value={emailDraft.email ?? ''} placeholder="name@example.com" onChange={(e) => setEmailDraft((p) => ({ ...p, email: e.target.value }))} />
-            </FormField>
-            <FormField label="Email App Password (leave blank to keep)" icon="lock" htmlFor="em-pass">
-              <ErpInput id="em-pass" type="password" value={emailDraft.appPassword ?? ''} placeholder="Provider app password" onChange={(e) => setEmailDraft((p) => ({ ...p, appPassword: e.target.value }))} />
-            </FormField>
-            <FormField label="SMTP Host" icon="company" htmlFor="em-host">
-              <ErpInput id="em-host" value={emailDraft.host ?? ''} placeholder="smtp.gmail.com" onChange={(e) => setEmailDraft((p) => ({ ...p, host: e.target.value }))} />
-            </FormField>
-            <FormField label="SMTP Port" icon="settings" htmlFor="em-port">
-              <ErpInput id="em-port" type="number" value={String(emailDraft.port ?? 587)} onChange={(e) => setEmailDraft((p) => ({ ...p, port: Number(e.target.value) || 587 }))} />
-            </FormField>
-          </div>
-          <div className="flex flex-wrap items-end gap-2">
-            <ErpButton type="submit" roleVariant="save" size="sm" icon="save" disabled={saveEmailMut.isPending}>
-              Save SMTP Settings
-            </ErpButton>
-            <div className="flex-1 min-w-52">
-              <FormField label="Send Test Email To" icon="send" htmlFor="em-test">
-                <ErpInput id="em-test" type="email" value={testRecipient} placeholder="test@example.com" onChange={(e) => setTestRecipient(e.target.value)} />
-              </FormField>
-            </div>
-            <ErpButton roleVariant="comms" size="sm" icon="send" disabled={!testRecipient || testEmailMut.isPending} onClick={() => testEmailMut.mutate(testRecipient)}>
-              Test Email
-            </ErpButton>
-          </div>
+        <form className="grid grid-cols-1 md:grid-cols-2 gap-3" onSubmit={(e: FormEvent) => { e.preventDefault(); saveEmailMut.mutate(); }}>
+          <FormField label="Sending Email Address" icon="email" htmlFor="em-addr">
+            <ErpInput id="em-addr" type="email" value={emailDraft.email ?? ''} placeholder="name@example.com" onChange={(e) => setEmailDraft((p) => ({ ...p, email: e.target.value }))} />
+          </FormField>
+          <FormField label="Email App Password" icon="lock" htmlFor="em-pass" hint={emailQuery.data?.passwordConfigured ? 'Leave blank to keep existing password' : 'Provider app password'}>
+            <ErpInput id="em-pass" type="password" value={emailDraft.appPassword ?? ''} placeholder="Provider app password" onChange={(e) => setEmailDraft((p) => ({ ...p, appPassword: e.target.value }))} />
+          </FormField>
+          <FormField label="SMTP Host" icon="company" htmlFor="em-host">
+            <ErpInput id="em-host" value={emailDraft.host ?? ''} placeholder="smtp.gmail.com" onChange={(e) => setEmailDraft((p) => ({ ...p, host: e.target.value }))} />
+          </FormField>
+          <FormField label="SMTP Port" icon="settings" htmlFor="em-port">
+            <ErpInput id="em-port" type="number" value={String(emailDraft.port ?? 587)} onChange={(e) => setEmailDraft((p) => ({ ...p, port: Number(e.target.value) || 587 }))} />
+          </FormField>
         </form>
       </div>
 
@@ -144,7 +129,7 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-bold text-sm">Department &amp; Activity Email Routing</div>
-            <div className="erp-field-hint">Toggle dedicated department sender accounts with separate passcodes.</div>
+            <div className="erp-field-hint">Toggle between single master email and dedicated department accounts with separate passcodes.</div>
           </div>
           <ErpToggleSwitch
             checked={routingOn}
@@ -156,7 +141,7 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
 
         {routingOn ? (
           <div className="space-y-3">
-            <div className="erp-tab-strip">
+            <div className="erp-tab-strip items-center">
               {DEPARTMENTS.map((d) => (
                 <ErpButton
                   key={d.key}
@@ -168,6 +153,17 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
                   {d.label}
                 </ErpButton>
               ))}
+              <div className="ml-auto">
+                <ErpButton
+                  roleVariant="secondary"
+                  size="sm"
+                  icon="send"
+                  disabled={!deptEmail || testDeptMut.isPending}
+                  onClick={() => testDeptMut.mutate(deptEmail)}
+                >
+                  Test Connection
+                </ErpButton>
+              </div>
             </div>
             <div className="erp-settings-subcard space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -186,7 +182,7 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
                 <FormField label="Department Email Address" icon="email" htmlFor="dp-email">
                   <ErpInput id="dp-email" type="email" value={getVal(values, draft, `${deptPrefix}.email`)} placeholder="dept@company.in" onChange={(e) => setField(`${deptPrefix}.email`, e.target.value)} />
                 </FormField>
-                <FormField label="App Password / Passcode" icon="lock" htmlFor="dp-pass">
+                <FormField label="Email App Password / Passcode" icon="lock" htmlFor="dp-pass">
                   <ErpInput id="dp-pass" type="password" value={getVal(values, draft, `${deptPrefix}.password`)} placeholder="Dedicated app password" onChange={(e) => setField(`${deptPrefix}.password`, e.target.value)} />
                 </FormField>
                 <div className="grid grid-cols-3 gap-2">
@@ -206,47 +202,61 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
       </div>
 
       <div className="erp-settings-section space-y-3">
-        <div className="font-bold text-sm">Dispatch Behavior &amp; Confirmation Prompts</div>
-        <div className="grid grid-cols-1 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-bold text-sm">Payment Receipts &amp; Remittance Advice (Email)</div>
+            <div className="erp-field-hint">Enable Email dispatch with letterhead and Live Status tracking for receipts, disbursements, and refunds.</div>
+          </div>
           <ErpToggleSwitch
             checked={flagOn('bank.paymentConfirmationEmail.enabled', true)}
             onChange={(v) => saveImmediate('bank.paymentConfirmationEmail.enabled', String(v))}
-            label="Payment Receipts & Remittance Advice (Email)"
-            description="Enable Email dispatch with letterhead and Live Status tracking for receipts, disbursements, and refunds."
+            label={`Payment Receipts: ${flagOn('bank.paymentConfirmationEmail.enabled', true) ? 'ON' : 'OFF'}`}
             tone="success"
           />
-          <ErpToggleSwitch
-            checked={flagOn('bank.promptRemittanceOnMatch.enabled', true)}
-            onChange={(v) => saveImmediate('bank.promptRemittanceOnMatch.enabled', String(v))}
-            label="Prompt Advice on Bank Statement Match"
-            description="Show confirmation dialog after bank match. When OFF, transactions settle silently."
-            tone="info"
-          />
-          <ErpToggleSwitch
-            checked={flagOn('settlement.promptConfirmation.enabled', true)}
-            onChange={(v) => saveImmediate('settlement.promptConfirmation.enabled', String(v))}
-            label="Confirm & Dispatch Advice on Multi-Bill Settlement"
-            description="Enable Email & WhatsApp confirmation dispatch when posting multi-bill receipts or supplier payments."
-            tone="primary"
-          />
         </div>
+      </div>
+
+      <div className="erp-settings-section flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="font-bold text-sm">Prompt Advice on Bank Statement Match</div>
+          <div className="erp-field-hint">Show confirmation dialog after bank statement match. When turned OFF, transactions settle silently.</div>
+        </div>
+        <ErpToggleSwitch
+          checked={flagOn('bank.promptRemittanceOnMatch.enabled', true)}
+          onChange={(v) => saveImmediate('bank.promptRemittanceOnMatch.enabled', String(v))}
+          label={`Bank Match Prompt: ${flagOn('bank.promptRemittanceOnMatch.enabled', true) ? 'ON' : 'OFF'}`}
+          tone="info"
+        />
+      </div>
+
+      <div className="erp-settings-section flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="font-bold text-sm">Confirm &amp; Dispatch Advice on Multi-Bill Settlement</div>
+          <div className="erp-field-hint">Enable Email &amp; WhatsApp confirmation dispatch when posting Multi-Bill receipts, supplier payments, and advance adjustments.</div>
+        </div>
+        <ErpToggleSwitch
+          checked={flagOn('settlement.promptConfirmation.enabled', true)}
+          onChange={(v) => saveImmediate('settlement.promptConfirmation.enabled', String(v))}
+          label={`Multi-Bill Confirmation: ${flagOn('settlement.promptConfirmation.enabled', true) ? 'ON' : 'OFF'}`}
+          tone="primary"
+        />
       </div>
 
       <div className="erp-settings-section space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-bold text-sm">Default CC / Auto-BCC &amp; Failed-Email Auto-Retry Outbox</div>
-            <div className="erp-field-hint">Automatically include finance/archive copies and retry transient SMTP failures.</div>
+            <div className="erp-field-hint">Automatically include finance/archive copies on outgoing business emails and retry transient SMTP failures.</div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <ErpToggleSwitch
               checked={flagOn('email.outbox.enabled', true)}
               onChange={(v) => saveImmediate('email.outbox.enabled', String(v))}
-              label="Auto-Retry Outbox"
+              label={`Auto-Retry Outbox: ${flagOn('email.outbox.enabled', true) ? 'ON' : 'OFF'}`}
               tone="teal"
             />
-            <ErpButton roleVariant="secondary" size="sm" icon="view" onClick={() => setShowOutbox((p) => !p)}>
-              {showOutbox ? 'Hide Outbox' : 'View Outbox & Failed Queue'}
+            <ErpButton roleVariant="secondary" size="sm" icon="view" onClick={() => setOutboxOpen(true)}>
+              View Outbox &amp; Failed Queue
             </ErpButton>
           </div>
         </div>
@@ -258,37 +268,45 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
             <ErpInput id="em-bcc" value={getVal(values, draft, 'email.default.bcc')} placeholder="compliance-archive@company.com" onChange={(e) => setField('email.default.bcc', e.target.value)} />
           </FormField>
         </div>
-
-        {showOutbox ? (
-          <div className="erp-settings-subcard space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-xs">Email Outbox Queue ({outboxQuery.data?.length ?? 0})</span>
-              <ErpButton roleVariant="ghost" size="sm" icon="refresh" onClick={() => void qc.invalidateQueries({ queryKey: ['authority', 'email', 'outbox'] })}>Refresh</ErpButton>
-            </div>
-            {(outboxQuery.data ?? []).length === 0 ? (
-              <div className="erp-field-hint">Outbox queue is empty.</div>
-            ) : (
-              <div className="space-y-1.5">
-                {(outboxQuery.data ?? []).slice(0, 30).map((row) => (
-                  <div key={row.id} className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0 flex-1">
-                      <div className="font-bold truncate">{row.subject || '(no subject)'}</div>
-                      <div className="erp-field-hint erp-mono truncate">{row.toEmail} • Attempts: {row.attempts ?? 0}</div>
-                      {row.lastError ? <div className="erp-field-error">{row.lastError}</div> : null}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <StatusBadge status={row.status ?? 'PENDING'} />
-                      <ErpButton roleVariant="secondary" size="sm" icon="refresh" disabled={retryOutboxMut.isPending} onClick={() => retryOutboxMut.mutate(row.id)}>
-                        Retry
-                      </ErpButton>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : null}
       </div>
+
+      <ModalFrame
+        open={outboxOpen}
+        title="Email Outbox & Failed Queue"
+        subtitle="Inspect queued or failed outbound emails and trigger manual retries"
+        icon="email"
+        size="lg"
+        onClose={() => setOutboxOpen(false)}
+        footer={
+          <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void qc.invalidateQueries({ queryKey: ['authority', 'email', 'outbox'] })}>
+            Refresh Queue
+          </ErpButton>
+        }
+      >
+        <div className="space-y-2">
+          {outboxQuery.isLoading ? (
+            <div className="erp-field-hint">Loading outbox queue...</div>
+          ) : (outboxQuery.data ?? []).length === 0 ? (
+            <div className="erp-field-hint">Outbox queue is empty.</div>
+          ) : (
+            (outboxQuery.data ?? []).slice(0, 50).map((row) => (
+              <div key={row.id} className="erp-settings-subcard flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold truncate">{row.subject || '(no subject)'}</div>
+                  <div className="erp-field-hint erp-mono truncate">{row.toEmail} • Attempts: {row.attempts ?? 0}</div>
+                  {row.lastError ? <div className="erp-field-error">{row.lastError}</div> : null}
+                </div>
+                <div className="flex items-center gap-2">
+                  <StatusBadge status={row.status ?? 'PENDING'} />
+                  <ErpButton roleVariant="secondary" size="sm" icon="refresh" disabled={retryOutboxMut.isPending} onClick={() => retryOutboxMut.mutate(row.id)}>
+                    Retry
+                  </ErpButton>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </ModalFrame>
     </div>
   );
 }

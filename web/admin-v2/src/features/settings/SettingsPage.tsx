@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ErpButton, ErpIcon, ErpPillTab } from '../../components/erp/ErpControls';
+import { ErpButton, ErpIcon, ErpInput, ErpPillTab, FormField } from '../../components/erp/ErpControls';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../components/erp/ToastProvider';
 import { apiRequest } from '../../core/api/httpClient';
@@ -53,6 +53,8 @@ export function SettingsPage() {
   const [panel, setPanel] = useState<PanelKey>('COMPANY');
   const [draftValues, setDraftValues] = useState<Record<string, string>>({});
   const [guideOpen, setGuideOpen] = useState(false);
+  const [testEmailOpen, setTestEmailOpen] = useState(false);
+  const [testRecipient, setTestRecipient] = useState('');
 
   const { pushToast } = useToast();
   const { applySnapshot } = useSettings();
@@ -99,6 +101,17 @@ export function SettingsPage() {
       void qc.invalidateQueries({ queryKey: ['support', 'settings'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Batch Save Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
+  const testEmailMut = useMutation({
+    mutationFn: async (recipient: string) =>
+      apiRequest('/api/authority/email/test', { method: 'POST', body: { recipient } }),
+    onSuccess: (_, recipient) => {
+      pushToast({ tone: 'success', title: 'Test Email Dispatched', body: recipient });
+      setTestEmailOpen(false);
+      setTestRecipient('');
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Test Email Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const values = settingsQuery.data ?? {};
@@ -168,7 +181,7 @@ export function SettingsPage() {
           <ErpButton roleVariant="secondary" size="sm" icon="view" onClick={() => setGuideOpen(true)}>
             Guide
           </ErpButton>
-          <ErpButton roleVariant="comms" size="sm" icon="email" onClick={() => setPanel('EMAIL')}>
+          <ErpButton roleVariant="comms" size="sm" icon="email" onClick={() => setTestEmailOpen(true)}>
             Test Email
           </ErpButton>
           <ErpButton
@@ -221,6 +234,39 @@ export function SettingsPage() {
         onClose={() => setGuideOpen(false)}
       >
         <p className="text-sm m-0">{activeMeta?.guide ?? ''}</p>
+      </ModalFrame>
+
+      <ModalFrame
+        open={testEmailOpen}
+        title="Send Test Email"
+        subtitle="Verify outbound SMTP delivery using saved server email settings"
+        icon="email"
+        size="sm"
+        onClose={() => setTestEmailOpen(false)}
+        footer={
+          <>
+            <ErpButton roleVariant="secondary" size="sm" onClick={() => setTestEmailOpen(false)}>Cancel</ErpButton>
+            <ErpButton
+              roleVariant="comms"
+              size="sm"
+              icon="send"
+              disabled={!testRecipient.trim() || testEmailMut.isPending}
+              onClick={() => testEmailMut.mutate(testRecipient.trim())}
+            >
+              {testEmailMut.isPending ? 'Sending...' : 'Send Test Email'}
+            </ErpButton>
+          </>
+        }
+      >
+        <FormField label="Recipient Email Address" icon="email" htmlFor="hdr-test-email">
+          <ErpInput
+            id="hdr-test-email"
+            type="email"
+            value={testRecipient}
+            placeholder="name@example.com"
+            onChange={(e) => setTestRecipient(e.target.value)}
+          />
+        </FormField>
       </ModalFrame>
     </div>
   );
