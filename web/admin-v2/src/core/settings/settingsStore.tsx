@@ -51,6 +51,14 @@ interface SettingsContextValue {
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 
+function normalizeDatePattern(raw: string | undefined): ClockConfig['datePattern'] | undefined {
+  if (!raw) return undefined;
+  const up = raw.trim().toUpperCase();
+  if (up === 'DD-MM-YYYY' || up === 'DD/MM/YYYY' || up === 'YYYY-MM-DD' || up === 'MM/DD/YYYY') return up;
+  if (up.includes('DD MMM')) return 'DD-MM-YYYY';
+  return undefined;
+}
+
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SettingsState>({
     values: {},
@@ -61,11 +69,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const applySnapshot = useCallback(
     (values: Record<string, string>, meta?: Partial<Pick<SettingsState, 'companyName' | 'environment'>>) => {
-      const pattern = values['ui.date.pattern'] as ClockConfig['datePattern'] | undefined;
-      const tz = values['company.timezone'];
+      const pattern = normalizeDatePattern(
+        values['date.format'] ?? values['company.dateFormat'] ?? values['ui.date.pattern']
+      );
+      const tz = values['timezone.business'] ?? values['company.timeZone'] ?? values['company.timezone'];
+      const rawTimeFmt = (values['company.timeFormat'] ?? values['time.format'] ?? '').toLowerCase();
+      const time24h = rawTimeFmt ? !rawTimeFmt.includes('a') && rawTimeFmt.includes('HH') : undefined;
       configureBusinessClock({
         ...(tz ? { timezone: tz } : {}),
         ...(pattern ? { datePattern: pattern } : {}),
+        ...(time24h !== undefined ? { time24h } : {}),
       });
       setState((prev) => ({
         values: { ...prev.values, ...values },
@@ -78,10 +91,23 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   );
 
   const hydrateFromServer = useCallback(async () => {
-    const res = await apiRequest<Record<string, string>>('/api/support/settings');
-    if (res.data && typeof res.data === 'object') {
-      applySnapshot(res.data);
+    const [settingsRes, healthRes] = await Promise.allSettled([
+      apiRequest<Record<string, string>>('/api/support/settings'),
+      apiRequest<{ businessZone?: string; dateFormat?: string; timeFormat?: string; environment?: string }>('/api/runtime/health'),
+    ]);
+    const merged: Record<string, string> = {};
+    let env: SettingsState['environment'] | undefined;
+    if (healthRes.status === 'fulfilled' && healthRes.value.data) {
+      const h = healthRes.value.data;
+      if (h.businessZone) merged['timezone.business'] = h.businessZone;
+      if (h.dateFormat) merged['date.format'] = h.dateFormat;
+      if (h.timeFormat) merged['company.timeFormat'] = h.timeFormat;
+      if (h.environment === 'PROD' || h.environment === 'UAT' || h.environment === 'LOCAL') env = h.environment;
     }
+    if (settingsRes.status === 'fulfilled' && settingsRes.value.data && typeof settingsRes.value.data === 'object') {
+      Object.assign(merged, settingsRes.value.data);
+    }
+    applySnapshot(merged, env ? { environment: env } : undefined);
   }, [applySnapshot]);
 
   const isFlagEnabled = useCallback(

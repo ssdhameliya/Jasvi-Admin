@@ -1,9 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppShell, type NavItem } from './components/layout/AppShell';
 import { ToastProvider, useToast } from './components/erp/ToastProvider';
 import { ErrorBoundary } from './components/erp/ErrorBoundary';
-import { AuthProvider, type AuthSession } from './core/auth/permissions';
+import { AuthProvider, useAuth, type AuthSession } from './core/auth/permissions';
+import { ModalFrame } from './components/erp/dialogs/ErpModals';
+import { ErpButton, ErpInput, StatusBadge } from './components/erp/ErpControls';
 import {
   fetchEffectiveSession,
   getStoredToken,
@@ -106,9 +108,13 @@ function AuthenticatedShell({
   const [editingSale, setEditingSale] = useState<SaleDto | undefined>(undefined);
   const [editingPurchase, setEditingPurchase] = useState<PurchaseDto | undefined>(undefined);
   const [uiKitSubView, setUiKitSubView] = useState('register');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
   const { pushToast } = useToast();
   const { hydrateFromServer } = useSettings();
   const { tabs, activateTab } = useWorkspaceTabs();
+  const { isSuperAdmin, isAdmin, hasPermission } = useAuth();
+  const hydratedRef = useRef(false);
 
   useEffect(() => {
     configureHttpClient({
@@ -118,10 +124,15 @@ function AuthenticatedShell({
         pushToast({ tone: 'warning', title: 'Sent for Approval (HTTP 202)', body: outcome.userMessage });
       },
     });
+  }, [onReauthRequired, pushToast]);
+
+  useEffect(() => {
+    if (hydratedRef.current) return;
+    hydratedRef.current = true;
     void hydrateFromServer().catch(() => {
       // Errors surface per-page in Settings
     });
-  }, [hydrateFromServer, onReauthRequired, pushToast]);
+  }, [hydrateFromServer]);
 
   const shellCounts = useQuery({
     queryKey: ['insights', 'shell-counts'],
@@ -130,8 +141,23 @@ function AuthenticatedShell({
       (await apiRequest<Record<string, number>>('/api/insights/shell-counts', { signal })).data,
   });
 
-  const navItems = useMemo<NavItem[]>(
-    () => [
+  const searchQ = useQuery({
+    queryKey: ['support', 'search', searchText],
+    enabled: searchOpen && searchText.trim().length >= 2,
+    queryFn: async ({ signal }) =>
+      (await apiRequest<{ module?: string; reference?: string; description?: string; detail?: string }[]>(`/api/support/search?q=${encodeURIComponent(searchText.trim())}`, { signal })).data ?? [],
+  });
+
+  const navItems = useMemo<NavItem[]>(() => {
+    const canView = (id: AppView): boolean => {
+      if (id === 'superadmin') return isSuperAdmin;
+      if (id === 'access' || id === 'settings' || id === 'governance' || id === 'maker-checker') {
+        return isAdmin || hasPermission('SETTINGS.VIEW') || hasPermission('USER_ACCESS.VIEW');
+      }
+      if (id === 'ui-kit') return isAdmin;
+      return true;
+    };
+    const all: NavItem[] = [
       { id: 'dashboard', label: 'Dashboard', group: 'Insights', icon: 'dashboard', badge: shellCounts.data?.notifications },
       { id: 'sales', label: 'Sales Register', group: 'Sales & CRM', icon: 'sales' },
       { id: 'sale-editor', label: 'Create Sale', group: 'Sales & CRM', icon: 'create' },
@@ -161,20 +187,20 @@ function AuthenticatedShell({
       { id: 'settings', label: 'Settings & Flags', group: 'Control Plane', icon: 'settings' },
       { id: 'profile', label: session.displayName, group: 'Account', icon: 'customer' },
       { id: 'ui-kit', label: 'UI Kit Sandbox', group: 'Platform', icon: 'layers' },
-    ],
-    [session.displayName, shellCounts.data]
-  );
+    ];
+    return all.filter((item) => canView(item.id as AppView));
+  }, [session.displayName, shellCounts.data, isSuperAdmin, isAdmin, hasPermission]);
 
   const shortcuts = useMemo(
     () => ({
-      onSearch: () => pushToast({ tone: 'info', title: 'Global Search (Ctrl+K)', body: 'Use page search boxes; unified palette arrives in Phase 4.' }),
+      onSearch: () => setSearchOpen(true),
       onSettings: () => setActiveView('settings'),
       onSwitchTabIndex: (idx: number) => {
         const t = tabs[idx];
         if (t) activateTab(t.id);
       },
     }),
-    [pushToast, tabs, activateTab]
+    [tabs, activateTab]
   );
 
   useGlobalShortcuts(shortcuts);
@@ -188,7 +214,7 @@ function AuthenticatedShell({
     >
       <Suspense fallback={LOADING_FALLBACK}>
         {activeView === 'dashboard' ? <DashboardPage /> : null}
-        {activeView === 'sales' ? <SalesRegisterPage onOpenEditor={(sale) => { setEditingSale(sale); setActiveView('sale-editor'); }} /> : null}
+        {activeView === 'sales' ? <SalesRegisterPage onOpenEditor={(sale) => { setEditingSale(sale); setActiveView('sale-editor'); }} onNavigate={(v) => setActiveView(v)} /> : null}
         {activeView === 'sale-editor' ? <SaleEditorPage initialSale={editingSale} onDone={() => { setEditingSale(undefined); setActiveView('sales'); }} /> : null}
         {activeView === 'quotations' ? <QuotationsPage /> : null}
         {activeView === 'enquiries' ? <EnquiriesPage /> : null}
@@ -217,6 +243,45 @@ function AuthenticatedShell({
         {activeView === 'profile' ? <ProfilePage onLogout={onLogout} /> : null}
         {activeView === 'ui-kit' ? <UiKitPage activeView={uiKitSubView} onSelectView={setUiKitSubView} /> : null}
       </Suspense>
+      <ModalFrame open={searchOpen} size="lg" title="Global ERP Search (Ctrl+K)" icon="search" onClose={() => setSearchOpen(false)}>
+        <div className="space-y-3">
+          <ErpInput placeholder="Type at least 2 characters (invoice, party, item, quote)..." value={searchText} onChange={(e) => setSearchText(e.target.value)} autoFocus />
+          <div className="space-y-1.5 max-h-80 overflow-y-auto text-xs">
+            {(searchQ.data ?? []).map((hit, i) => (
+              <div key={`${hit.module ?? 'm'}-${hit.reference ?? i}`} className="erp-card p-2.5 flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold erp-mono erp-fg-primary">{hit.reference}</div>
+                  <div className="erp-fg-neutral">{hit.description} {hit.detail ? `• ${hit.detail}` : ''}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <StatusBadge status={hit.module ?? 'ERP'} tone="info" />
+                  <ErpButton
+                    size="sm"
+                    roleVariant="ghost"
+                    onClick={() => {
+                      const mod = (hit.module ?? '').toUpperCase();
+                      if (mod.includes('SALE') && mod.includes('RETURN')) setActiveView('sales-returns');
+                      else if (mod.includes('SALE')) setActiveView('sales');
+                      else if (mod.includes('QUOT')) setActiveView('quotations');
+                      else if (mod.includes('ENQ')) setActiveView('enquiries');
+                      else if (mod.includes('CREDIT')) setActiveView('credit-notes');
+                      else if (mod.includes('CUST')) setActiveView('customers');
+                      else if (mod.includes('PURCH')) setActiveView('purchases');
+                      else if (mod.includes('ITEM')) setActiveView('items');
+                      setSearchOpen(false);
+                    }}
+                  >
+                    Open
+                  </ErpButton>
+                </div>
+              </div>
+            ))}
+            {searchText.trim().length >= 2 && !searchQ.isLoading && (searchQ.data ?? []).length === 0 ? (
+              <p className="text-xs erp-fg-neutral m-0">No matching records found.</p>
+            ) : null}
+          </div>
+        </div>
+      </ModalFrame>
     </AppShell>
   );
 }
@@ -275,6 +340,10 @@ function AppRoot() {
     setMode('login');
   }, [qc]);
 
+  const handleReauthRequired = useCallback(() => {
+    setReauthOpen(true);
+  }, []);
+
   useEffect(() => {
     configureHttpClient({
       getAccessToken: getStoredToken,
@@ -296,7 +365,7 @@ function AppRoot() {
     return (
       <AuthProvider session={session}>
         <WorkspaceTabsProvider initialTabs={[{ id: 'home', title: 'Workspace', icon: 'dashboard', route: '/', closable: false }]}>
-          <AuthenticatedShell session={session} onLogout={() => void handleLogout()} onReauthRequired={() => setReauthOpen(true)} />
+          <AuthenticatedShell session={session} onLogout={() => void handleLogout()} onReauthRequired={handleReauthRequired} />
           <ReauthModal open={reauthOpen} username={session.username} onSuccess={() => { setReauthOpen(false); void qc.invalidateQueries(); }} onClose={() => setReauthOpen(false)} />
         </WorkspaceTabsProvider>
       </AuthProvider>
