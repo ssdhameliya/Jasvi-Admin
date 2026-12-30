@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import { getIconEntry, type IconKey, type SemanticTone } from '../../core/ui/iconRegistry';
 
@@ -42,7 +43,8 @@ export function ActionMenu({
     };
   }, [open]);
 
-  const toggle = () => {
+  const toggle = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
     if (!open && triggerRef.current) {
       const rect = triggerRef.current.getBoundingClientRect();
       const menuWidth = 232;
@@ -54,6 +56,45 @@ export function ActionMenu({
     }
     setOpen((prev) => !prev);
   };
+
+  const popover =
+    open && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            ref={popoverRef}
+            role="menu"
+            className="erp-action-menu-popover"
+            style={{ top: pos.top, left: pos.left }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {items.map((item) => {
+              const entry = getIconEntry(item.icon);
+              const Icon = entry.icon;
+              const tone = item.tone ?? entry.tone;
+              return (
+                <div key={item.id}>
+                  {item.dividerBefore ? <div className="erp-action-menu-divider" /> : null}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={item.disabled}
+                    className={`erp-action-menu-item erp-fg-${tone}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setOpen(false);
+                      item.onSelect();
+                    }}
+                  >
+                    <Icon size={14} aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>,
+          document.body
+        )
+      : null;
 
   return (
     <>
@@ -68,38 +109,7 @@ export function ActionMenu({
         <span>{label}</span>
         <ChevronDown size={13} aria-hidden="true" />
       </button>
-      {open ? (
-        <div
-          ref={popoverRef}
-          role="menu"
-          className="erp-action-menu-popover"
-          style={{ top: pos.top, left: pos.left }}
-        >
-          {items.map((item) => {
-            const entry = getIconEntry(item.icon);
-            const Icon = entry.icon;
-            const tone = item.tone ?? entry.tone;
-            return (
-              <div key={item.id}>
-                {item.dividerBefore ? <div className="erp-action-menu-divider" /> : null}
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={item.disabled}
-                  className={`erp-action-menu-item erp-fg-${tone}`}
-                  onClick={() => {
-                    setOpen(false);
-                    item.onSelect();
-                  }}
-                >
-                  <Icon size={14} aria-hidden="true" />
-                  <span>{item.label}</span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
+      {popover}
     </>
   );
 }

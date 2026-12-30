@@ -148,3 +148,58 @@ export function decodeAttachmentFilename(headers: Headers, fallback = 'document.
   const plainMatch = /filename\s*=\s*"?([^";]+)"?/i.exec(cd);
   return plainMatch?.[1]?.trim() || fallback;
 }
+
+export interface BinaryFetchResult {
+  blob: Blob;
+  blobUrl: string;
+  filename: string;
+  mime: SniffedMime;
+  bytes: number;
+}
+
+export async function fetchAuthenticatedBlob(
+  path: string,
+  fallbackFilename = 'document.bin',
+  signal?: AbortSignal
+): Promise<BinaryFetchResult> {
+  const resp = await fetch(path, {
+    method: 'GET',
+    headers: buildHeaders(undefined, false),
+    signal,
+    credentials: 'same-origin',
+  });
+  if (!resp.ok) {
+    const mapped = mapApiOutcome(await parseErrorEnvelope(resp), resp.status);
+    if (mapped.action === 'REAUTH_MODAL') {
+      activeHooks.onReauthRequired?.();
+    }
+    throw new ErpApiError(mapped);
+  }
+  const ab = await resp.arrayBuffer();
+  const mime = sniffMagicBytes(new Uint8Array(ab.slice(0, 8)));
+  const contentType = mime !== 'application/octet-stream' ? mime : (resp.headers.get('Content-Type') || 'application/octet-stream');
+  const blob = new Blob([ab], { type: contentType });
+  return {
+    blob,
+    blobUrl: URL.createObjectURL(blob),
+    filename: decodeAttachmentFilename(resp.headers, fallbackFilename),
+    mime,
+    bytes: ab.byteLength,
+  };
+}
+
+export async function downloadAuthenticatedFile(
+  path: string,
+  fallbackFilename = 'document.bin',
+  signal?: AbortSignal
+): Promise<BinaryFetchResult> {
+  const result = await fetchAuthenticatedBlob(path, fallbackFilename, signal);
+  const a = document.createElement('a');
+  a.href = result.blobUrl;
+  a.download = result.filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(result.blobUrl), 60_000);
+  return result;
+}

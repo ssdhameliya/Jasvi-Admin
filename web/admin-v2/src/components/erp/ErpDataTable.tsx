@@ -27,6 +27,7 @@ export interface ErpDataTableProps<TData extends { id: string | number }> {
   totalRows?: number;
   onPageChange?: (nextPage: number) => void;
   onExportCsv?: () => void;
+  onRowClick?: (row: TData) => void;
   emptyMessage?: string;
 }
 
@@ -42,6 +43,7 @@ export function ErpDataTable<TData extends { id: string | number }>({
   totalRows,
   onPageChange,
   onExportCsv,
+  onRowClick,
   emptyMessage = 'No records match the current filters.',
 }: ErpDataTableProps<TData>) {
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
@@ -73,8 +75,10 @@ export function ErpDataTable<TData extends { id: string | number }>({
     return [selectCol, ...columns];
   }, [columns, selectable]);
 
+  const tableData = useMemo(() => [...data], [data]);
+
   const table = useReactTable({
-    data: [...data],
+    data: tableData,
     columns: tableColumns,
     state: { rowSelection, columnVisibility },
     onRowSelectionChange: setRowSelection,
@@ -157,7 +161,19 @@ export function ErpDataTable<TData extends { id: string | number }>({
               </tr>
             ) : (
               table.getRowModel().rows.map((row) => (
-                <tr key={row.id}>
+                <tr
+                  key={row.id}
+                  style={onRowClick ? { cursor: 'pointer' } : undefined}
+                  onClick={
+                    onRowClick
+                      ? (e) => {
+                          const target = e.target as HTMLElement | null;
+                          if (target?.closest('button, a, input, select, textarea, label, [role="menu"], [role="menuitem"]')) return;
+                          onRowClick(row.original);
+                        }
+                      : undefined
+                  }
+                >
                   {row.getVisibleCells().map((cell) => {
                     const meta = cell.column.columnDef.meta as ErpColumnMeta | undefined;
                     const alignClass =

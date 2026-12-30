@@ -9,13 +9,14 @@ type FinTab = 'COA' | 'TB' | 'PNL' | 'BS' | 'AGING' | 'SETTLEMENTS';
 
 export function FinancePage() {
   const [tab, setTab] = useState<FinTab>('COA');
+  const [settleType, setSettleType] = useState<'SALE' | 'PURCHASE'>('SALE');
 
   const coaQ = useQuery({ queryKey: ['acc', 'accounts'], enabled: tab === 'COA', queryFn: async ({ signal }) => (await apiRequest<Record<string, unknown>[]>('/api/accounting/accounts', { signal })).data ?? [] });
   const tbQ = useQuery({ queryKey: ['acc', 'tb'], enabled: tab === 'TB', queryFn: async ({ signal }) => (await apiRequest<unknown>('/api/accounting/trial-balance', { signal })).data });
   const pnlQ = useQuery({ queryKey: ['fin', 'pnl'], enabled: tab === 'PNL', queryFn: async ({ signal }) => (await apiRequest<unknown>('/api/financial-statements/pnl', { signal })).data });
   const bsQ = useQuery({ queryKey: ['fin', 'bs'], enabled: tab === 'BS', queryFn: async ({ signal }) => (await apiRequest<unknown>('/api/financial-statements/balance-sheet', { signal })).data });
   const agingQ = useQuery({ queryKey: ['aging'], enabled: tab === 'AGING', queryFn: async ({ signal }) => (await apiRequest<unknown>('/api/aging', { signal })).data });
-  const setQ = useQuery({ queryKey: ['settlements', 'history'], enabled: tab === 'SETTLEMENTS', queryFn: async ({ signal }) => (await apiRequest<Record<string, unknown>[]>('/api/settlements/history', { signal })).data ?? [] });
+  const setQ = useQuery({ queryKey: ['settlements', 'history', settleType], enabled: tab === 'SETTLEMENTS', queryFn: async ({ signal }) => (await apiRequest<Record<string, unknown>[]>(`/api/settlements/history?type=${settleType}`, { signal })).data ?? [] });
 
   return (
     <WorkspaceSplitTemplate
@@ -55,10 +56,20 @@ export function FinancePage() {
           </div>
         ) : tab === 'SETTLEMENTS' ? (
           <div className="space-y-2">
+            <div className="flex gap-2">
+              <ErpButton roleVariant={settleType === 'SALE' ? 'primary' : 'ghost'} size="sm" onClick={() => setSettleType('SALE')}>Sales</ErpButton>
+              <ErpButton roleVariant={settleType === 'PURCHASE' ? 'primary' : 'ghost'} size="sm" onClick={() => setSettleType('PURCHASE')}>Purchases</ErpButton>
+            </div>
             {(setQ.data ?? []).slice(0, 40).map((s, i) => (
-              <div key={String(s.id ?? i)} className="erp-card p-3 flex items-center justify-between text-xs">
-                <span className="font-bold erp-mono">{String(s.paymentRef ?? s.reference ?? s.id ?? i)}</span>
-                <StatusBadge status={String(s.status ?? 'ALLOCATED')} tone="success" />
+              <div key={String(s.paymentId ?? s.id ?? i)} className="erp-card p-3 flex items-center justify-between text-xs gap-2">
+                <div>
+                  <div className="font-bold erp-mono">{String(s.paymentReference ?? s.referenceNo ?? s.invoiceNo ?? s.paymentId ?? i)}</div>
+                  <div className="erp-fg-neutral">{String(s.paymentDate ?? '')} • {String(s.paymentMode ?? '')}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <strong className="erp-mono erp-fg-success">{formatInr(Number(s.totalAmount ?? s.allocatedAmount ?? 0))}</strong>
+                  <StatusBadge status={String(s.settlementScope ?? s.status ?? 'ALLOCATED')} tone="success" />
+                </div>
               </div>
             ))}
           </div>

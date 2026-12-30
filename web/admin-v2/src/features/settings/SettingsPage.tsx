@@ -359,8 +359,10 @@ export function SettingsPage() {
                   </div>
                 ))}
               </div>
-              <form className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2" onSubmit={(e: FormEvent) => { e.preventDefault(); addWaChannelMut.mutate(); }}>
+              <form className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-2" onSubmit={(e: FormEvent) => { e.preventDefault(); addWaChannelMut.mutate(); }}>
+                <ErpInput placeholder="Channel Code (e.g. SALES)" value={newChannel.channelCode ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, channelCode: e.target.value }))} />
                 <ErpInput placeholder="Display Name" value={newChannel.displayName ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, displayName: e.target.value }))} />
+                <ErpInput placeholder="Phone Number (+91...)" value={newChannel.phoneNumber ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, phoneNumber: e.target.value }))} />
                 <ErpInput placeholder="Session Name" value={newChannel.sessionName ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, sessionName: e.target.value }))} />
                 <ErpButton type="submit" roleVariant="create" icon="create" disabled={addWaChannelMut.isPending}>Add Channel</ErpButton>
               </form>
