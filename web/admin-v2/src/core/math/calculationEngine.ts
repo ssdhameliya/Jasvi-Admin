@@ -151,7 +151,8 @@ export function calculateCharge(input: CalcChargeInput): CalcChargeResult {
 export function calculateDocumentTotals(
   lines: readonly CalcLineInput[],
   charges: readonly CalcChargeInput[] = [],
-  taxMode: string = 'GST'
+  taxMode: string = 'GST',
+  roundToRupee: boolean = true
 ): CalcTotalsResult {
   let grossItems = 0n;
   let discountAmount = 0n;
@@ -194,8 +195,7 @@ export function calculateDocumentTotals(
   }
 
   const subtotalBeforeRound = taxableAmount + (chargeAmount - taxableCharges) + totalTax;
-  const roundedRupees = divHalfUp(subtotalBeforeRound, 100n);
-  const grandTotal = roundedRupees * 100n;
+  const grandTotal = roundToRupee ? divHalfUp(subtotalBeforeRound, 100n) * 100n : subtotalBeforeRound;
   const roundOff = grandTotal - subtotalBeforeRound;
 
   return {

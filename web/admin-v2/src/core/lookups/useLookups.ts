@@ -1,24 +1,22 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiRequest } from '../api/httpClient';
 
-export interface LookupValue {
-  code: string;
-  label: string;
-  active: boolean;
-  sortOrder?: number;
-}
-
+/**
+ * Matches server MasterDtos.ValuesResponse(List<String> values) from
+ * GET /api/master/lookups/values/category/{code}.
+ */
 export function useLookupValues(categoryCode: string) {
   return useQuery({
-    queryKey: ['lookup', categoryCode],
+    queryKey: ['lookup', 'values', categoryCode],
     enabled: Boolean(categoryCode),
     staleTime: 5 * 60_000,
     queryFn: async ({ signal }) => {
-      const res = await apiRequest<LookupValue[]>(
+      const res = await apiRequest<{ values?: string[] } | string[]>(
         `/api/master/lookups/values/category/${encodeURIComponent(categoryCode)}`,
         { signal }
       );
-      return res.data;
+      if (Array.isArray(res.data)) return res.data.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+      return (res.data?.values ?? []).filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
     },
   });
 }
