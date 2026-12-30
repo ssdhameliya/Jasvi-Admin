@@ -586,6 +586,8 @@ export function SaleEditorPage({
           quantity: totalQuantity,
           emailSent: Boolean(currentSale?.emailSent),
           whatsappSent: Boolean(currentSale?.whatsappSent),
+          invoiceType: currentSale?.invoiceType || 'TAX INVOICE',
+          source: currentSale?.source ?? '',
           gstType: gstType || 'GST',
           paymentTerms: paymentTerms.trim(),
           salesperson: salesperson.trim() || 'Admin',
@@ -778,7 +780,7 @@ export function SaleEditorPage({
                     </ErpSelect>
                   </FormField>
                 </div>
-                <ErpButton size="sm" roleVariant="create" icon="create" className="shrink-0" disabled={busy} onClick={() => setNewCustomerOpen(true)}>+ New Customer</ErpButton>
+                <ErpButton size="sm" roleVariant="create" icon="create" className="shrink-0" disabled={busy} onClick={() => setNewCustomerOpen(true)}>New Customer</ErpButton>
               </div>
               <FormField label="Tax Mode" icon="tax" htmlFor="se-tax">
                 <ErpSelect id="se-tax" value={gstType} disabled={busy} onChange={(e) => { setDirty(true); setGstType(e.target.value); }}>
