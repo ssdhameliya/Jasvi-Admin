@@ -160,4 +160,90 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
       expect(src).toContain(label);
     }
   });
+
+  it('PurchasesRegisterPage matches exact 14 PurchaseList.fxml + 12 Inspector Items headers and uses authenticated PDF', () => {
+    const all = extractHeaders('features/purchases/PurchasesRegisterPage.tsx');
+    expect(all.slice(0, 14)).toEqual([
+      'Invoice No.',
+      'Date',
+      'Supplier',
+      'Godown',
+      'Mobile',
+      'Amount',
+      'Paid',
+      'Pending',
+      'Payment Due',
+      'Document Status',
+      'Payment Status',
+      'Return Status',
+      'Email',
+      'Actions',
+    ]);
+    expect(all.slice(14, 26)).toEqual([
+      '#',
+      'Item Code',
+      'Item Description',
+      'HSN / SAC',
+      'Unit',
+      'Godown',
+      'Quantity',
+      'Rate',
+      'Discount',
+      'GST %',
+      'GST Amount',
+      'Line Total',
+    ]);
+    const src = readSrc('features/purchases/PurchasesRegisterPage.tsx');
+    expect(src).not.toContain("window.open('/api/documents/render");
+    expect(src).not.toContain('window.open(`/api/documents/render');
+    expect(src).toContain('<OfficialDocPreviewModal');
+    expect(src).toContain('<PaymentRecordModal');
+    expect(src).toContain('<MultiBillReceiptModal');
+    expect(src).toContain('<PostingFlowModal');
+  });
+
+  it('PurchaseReturnsPage, DebitNotesPage, and SuppliersPage match exact Desktop FXML headers and APIs', () => {
+    expect(extractHeaders('features/purchases/PurchaseReturnsPage.tsx')).toEqual([
+      'Return No.',
+      'Return Date',
+      'Purchase No.',
+      'Supplier',
+      'Total Amount (₹)',
+      'Refund Amount (₹)',
+      'Return Status',
+      'Refund Status',
+      'Actions',
+    ]);
+    const prSrc = readSrc('features/purchases/PurchaseReturnsPage.tsx');
+    expect(prSrc).toContain('PURCHASE RETURN');
+    expect(prSrc).toContain('/api/returns/approve-by-no');
+    expect(prSrc).toContain('/api/returns/cancel-by-no');
+    expect(extractHeaders('features/purchases/DebitNotesPage.tsx')).toEqual([
+      'Debit Note No.',
+      'Date',
+      'Supplier Name',
+      'Original Purchase Bill',
+      'Reason',
+      'Stock Impact',
+      'Taxable (₹)',
+      'ITC Reversal (₹)',
+      'Total Amount (₹)',
+      'Status',
+      'Actions',
+    ]);
+    const supHeaders = extractHeaders('features/purchases/SuppliersPage.tsx');
+    expect(supHeaders.slice(0, 10)).toEqual([
+      'Supplier Code',
+      'Supplier Name',
+      'Contact Person',
+      'Mobile',
+      'Email',
+      'GSTIN',
+      'Address',
+      'Opening Balance',
+      'Status',
+      'Actions',
+    ]);
+    expect(readSrc('features/purchases/PurchaseEditorPage.tsx')).toContain('supplier: supObj');
+  });
 });
