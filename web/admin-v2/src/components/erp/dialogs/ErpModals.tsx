@@ -5,6 +5,23 @@ import type { IconKey, SemanticTone } from '../../../core/ui/iconRegistry';
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl' | 'workspace';
 
+export function ErpProgressBar({ percent, tone }: { percent: number; tone?: 'primary' | 'success' | 'warning' | 'danger' }) {
+  const safe = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
+  const bg =
+    tone === 'success' || safe >= 100
+      ? 'var(--tone-success)'
+      : tone === 'danger'
+        ? 'var(--tone-danger)'
+        : tone === 'warning'
+          ? 'var(--tone-warning)'
+          : 'var(--tone-primary)';
+  return (
+    <div className="erp-live-progress-track">
+      <div className="erp-live-progress-bar" style={{ width: `${safe}%`, background: bg }} />
+    </div>
+  );
+}
+
 export function ModalFrame({
   open,
   title,

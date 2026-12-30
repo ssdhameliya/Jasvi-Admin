@@ -17,6 +17,7 @@ import { formatBusinessDate, formatInr, resolveDatePreset, todayBusinessIso, typ
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
 import { useLookupValues } from '../../core/lookups/useLookups';
 import { CreateSalesReturnModal, EmailDispatchModal, OfficialDocPreviewModal, WhatsappDispatchModal } from './components/SalesDialogs';
+import { PostingFlowModal } from './components/PostingFlowModal';
 
 interface MasterLookupItem {
   lookupValue: string;
@@ -46,6 +47,7 @@ export function SalesReturnsPage() {
   const [reasonTarget, setReasonTarget] = useState<{ no: string; mode: 'EDIT' | 'REJECT'; value: string; rowVersion?: number; loading?: boolean } | null>(null);
   const [confirmState, setConfirmState] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
   const [refundTarget, setRefundTarget] = useState<ReturnSummaryDto | null>(null);
+  const [postingNo, setPostingNo] = useState<string | null>(null);
   const [refundType, setRefundType] = useState<'FULL' | 'PARTIAL'>('FULL');
   const [refundForm, setRefundForm] = useState({ date: todayBusinessIso(), amount: '', mode: '', reference: '', bankAccount: '', refundedParty: '', notes: '' });
   const [refundFile, setRefundFile] = useState<File | null>(null);
@@ -336,6 +338,7 @@ export function SalesReturnsPage() {
         : []),
       { id: 'pdf', label: 'View / Print PDF', icon: 'pdf', dividerBefore: true, onSelect: () => setPreviewNo(r.no) },
       { id: 'xlsx', label: 'Download Excel', icon: 'excel', onSelect: () => void downloadOfficialDocument('SALES_RETURN', r.no, 'XLSX').catch((e) => pushToast({ tone: 'danger', title: 'Excel Failed', body: String(e) })) },
+      { id: 'flow', label: 'View Posting Flow (GL/Stock/GST)', icon: 'ledger', onSelect: () => setPostingNo(r.no) },
       ...(canEmail ? [{ id: 'em', label: 'Send Email', icon: 'email' as const, onSelect: () => void openEmailFlow(r) }] : []),
       ...(canWhatsapp ? [{ id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp' as const, onSelect: () => void openWaFlow(r) }] : []),
       ...(canCancel && canCancelPerm
@@ -544,10 +547,14 @@ export function SalesReturnsPage() {
           },
         ] : []}
         dockActions={[
-          ...(detailQ.data ? [{ id: 'pdf', label: 'Preview PDF', icon: 'pdf' as const, roleVariant: 'export' as const, onClick: () => setPreviewNo(detailQ.data?.no ?? null) }] : []),
+          ...(detailQ.data ? [
+            { id: 'pdf', label: 'Preview PDF', icon: 'pdf' as const, roleVariant: 'export' as const, onClick: () => setPreviewNo(detailQ.data?.no ?? null) },
+            { id: 'flow', label: 'Posting Flow', icon: 'ledger' as const, roleVariant: 'primary' as const, onClick: () => setPostingNo(detailQ.data?.no ?? null) },
+          ] : []),
           { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspectedNo(null) },
         ]}
       />
+      {postingNo ? <PostingFlowModal open docType="SALES_RETURN" docNo={postingNo} onClose={() => setPostingNo(null)} /> : null}
 
       <ModalFrame open={Boolean(reasonTarget)} title={`${reasonTarget?.mode === 'EDIT' ? 'Edit Reason' : 'Reject Return'} — ${reasonTarget?.no ?? ''}`} icon="edit" onClose={() => setReasonTarget(null)}>
         <form

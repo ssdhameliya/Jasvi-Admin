@@ -7,6 +7,7 @@ import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { MasterCrudTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
 import { formatBusinessDate, formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
@@ -87,6 +88,7 @@ export function CustomersPage() {
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
+  const { openDeepLink } = useDeepLink();
   const { hasPermission } = useAuth();
   const canCreate = hasPermission('CUSTOMERS.CREATE');
   const canEdit = hasPermission('CUSTOMERS.EDIT');
@@ -508,6 +510,7 @@ export function CustomersPage() {
                 <div key={inv.id} className="erp-card p-2.5 flex justify-between gap-2">
                   <div><strong className="erp-mono erp-fg-primary">{inv.invoiceNo}</strong> • {formatBusinessDate(inv.invoiceDate)} • {inv.warehouseName || '—'}</div>
                   <div className="flex items-center gap-2">
+                    <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'SALE', reference: inv.invoiceNo, source: 'Customer 360' })}>Open</ErpButton>
                     <StatusBadge status={inv.paymentStatus || inv.documentStatus || '—'} />
                     <strong className="erp-mono">{formatInr(inv.totalAmount ?? 0)}</strong>
                     <span className="erp-mono erp-fg-danger">Due {formatInr(inv.outstanding ?? 0)}</span>
@@ -524,6 +527,7 @@ export function CustomersPage() {
                 <div key={q.id} className="erp-card p-2.5 flex justify-between gap-2">
                   <div><strong className="erp-mono erp-fg-indigo">{q.no}</strong> • {formatBusinessDate(q.date)} • Valid: {formatBusinessDate(q.valid)}</div>
                   <div className="flex items-center gap-2">
+                    <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'QUOTATION', reference: q.no, source: 'Customer 360' })}>Open</ErpButton>
                     <StatusBadge status={q.status ?? 'DRAFT'} />
                     <strong className="erp-mono">{formatInr(q.amount ?? 0)}</strong>
                   </div>
@@ -538,7 +542,10 @@ export function CustomersPage() {
               {(payments360.data ?? []).map((p) => (
                 <div key={p.id} className="erp-card p-2.5 flex justify-between gap-2">
                   <div><strong className="erp-mono erp-fg-primary">{p.referenceNo || `PAY-${p.id}`}</strong> • {formatBusinessDate(p.paymentDate)} • {p.invoiceNo || '—'} • {p.paymentMode}</div>
-                  <strong className="erp-mono erp-fg-success">{formatInr(p.amount ?? 0)}</strong>
+                  <div className="flex items-center gap-2">
+                    {p.invoiceNo ? <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'SALE', reference: p.invoiceNo, source: 'Customer 360' })}>Open Bill</ErpButton> : null}
+                    <strong className="erp-mono erp-fg-success">{formatInr(p.amount ?? 0)}</strong>
+                  </div>
                 </div>
               ))}
               {(payments360.data ?? []).length === 0 ? <p className="text-xs erp-fg-neutral m-0">No payments.</p> : null}

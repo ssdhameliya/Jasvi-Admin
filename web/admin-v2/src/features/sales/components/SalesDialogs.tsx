@@ -2,7 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../../components/erp/ErpControls';
 import { useToast } from '../../../components/erp/ToastProvider';
-import { LiveOperationModal, ModalFrame } from '../../../components/erp/dialogs/ErpModals';
+import { ErpProgressBar, LiveOperationModal, ModalFrame } from '../../../components/erp/dialogs/ErpModals';
+import { PostingFlowModal } from './PostingFlowModal';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../../core/api/httpClient';
 import { buildDocumentRenderUrl, downloadOfficialDocument } from '../../../core/documents/officialDocs';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
@@ -645,7 +646,15 @@ export function PaymentRecordModal({
   documentId,
   documentNo,
   partyName,
+  partyEmail = '',
+  partyPhone = '',
+  invoiceDate,
+  dueDate,
+  totalAmount = 0,
+  paidAmount = 0,
   dueAmount,
+  emailSent = false,
+  whatsappSent = false,
   onRecorded,
 }: {
   open: boolean;
@@ -654,7 +663,15 @@ export function PaymentRecordModal({
   documentId: number;
   documentNo: string;
   partyName: string;
+  partyEmail?: string;
+  partyPhone?: string;
+  invoiceDate?: string;
+  dueDate?: string;
+  totalAmount?: number;
+  paidAmount?: number;
   dueAmount: number;
+  emailSent?: boolean;
+  whatsappSent?: boolean;
   onRecorded?: (paymentId?: number) => void;
 }) {
   const { pushToast } = useToast();
@@ -667,6 +684,12 @@ export function PaymentRecordModal({
     enabled: open,
     queryFn: async ({ signal }) =>
       (await apiRequest<MasterLookupItem[]>('/api/master/lookups/by-category-code?code=BANK_ACCOUNT', { signal })).data ?? [],
+  });
+  const historyQ = useQuery({
+    queryKey: ['support', 'payments', documentType, documentId],
+    enabled: open && documentId > 0,
+    queryFn: async ({ signal }) =>
+      (await apiRequest<PaymentRowDto[]>(`/api/support/payments?type=${encodeURIComponent(documentType)}&id=${documentId}`, { signal })).data ?? [],
   });
 
   const [payDate, setPayDate] = useState(() => todayBusinessIso());
@@ -786,11 +809,28 @@ export function PaymentRecordModal({
     .map((b) => (b.description?.trim() ? `${b.lookupValue.trim()} - ${b.description.trim()}` : b.lookupValue.trim()));
   const balanceAfter = Math.max(0, dueAmount - (Number(amount) || 0));
 
+  const effTotal = totalAmount > 0 ? totalAmount : dueAmount + paidAmount;
+  const effPaid = paidAmount > 0 ? paidAmount : Math.max(0, effTotal - dueAmount);
+  const paidPct = effTotal > 0 ? Math.min(100, Math.round((effPaid / effTotal) * 100)) : 0;
+
   return (
-    <ModalFrame open={open} title={`Record Payment — ${documentNo}`} subtitle={`${partyName} • Balance Due: ${formatInr(dueAmount)}`} icon="payment" onClose={onClose}>
-      <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); payMut.mutate(); }}>
+    <ModalFrame open={open} size="workspace" title={`View / Record Payments — ${documentNo}`} subtitle={`${partyName}${partyPhone ? ` • ${partyPhone}` : ''}${partyEmail ? ` • ${partyEmail}` : ''}`} icon="payment" onClose={onClose}>
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+          <div className="erp-card p-2.5"><div className="erp-fg-info font-bold">1. Created</div><div>{formatBusinessDate(invoiceDate)}</div></div>
+          <div className="erp-card p-2.5"><div className="erp-fg-purple font-bold">2. Email</div><StatusBadge status={emailSent ? 'SENT' : 'PENDING'} tone={emailSent ? 'success' : 'neutral'} /></div>
+          <div className="erp-card p-2.5"><div className="erp-fg-success font-bold">3. WhatsApp</div><StatusBadge status={whatsappSent ? 'SENT' : 'PENDING'} tone={whatsappSent ? 'success' : 'neutral'} /></div>
+          <div className="erp-card p-2.5"><div className="erp-fg-warning font-bold">4. Paid</div><strong className="erp-mono">{formatInr(effPaid)} ({paidPct}%)</strong></div>
+          <div className="erp-card p-2.5"><div className="erp-fg-danger font-bold">5. Balance Due</div><strong className="erp-mono">{formatInr(dueAmount)}</strong></div>
+        </div>
+
+        <ErpProgressBar percent={paidPct} />
+
+        {dueAmount > 0.009 ? (
+      <form className="erp-card p-4 space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); payMut.mutate(); }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
+            <strong className="text-sm">Record New Payment</strong>
             <ErpButton
               size="sm"
               roleVariant={paymentType === 'FULL' ? 'primary' : 'ghost'}
@@ -805,7 +845,7 @@ export function PaymentRecordModal({
               Partial Payment
             </ErpButton>
           </div>
-          <span className="text-xs erp-mono erp-fg-warning font-bold">Balance After: {formatInr(balanceAfter)}</span>
+          <span className="text-xs erp-mono erp-fg-warning font-bold">Balance After: {formatInr(balanceAfter)} • Due Date: {formatBusinessDate(dueDate)}</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <FormField label="Date" icon="calendar" required htmlFor="pr-date">
@@ -863,16 +903,52 @@ export function PaymentRecordModal({
           </ErpButton>
         </div>
       </form>
+        ) : (
+          <div className="erp-card p-3 erp-tone-success text-xs font-bold">This invoice is fully paid ({formatInr(effTotal)}).</div>
+        )}
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <strong className="text-sm">Payment History ({historyQ.data?.length ?? 0})</strong>
+          </div>
+          <PaymentHistoryList
+            payments={historyQ.data ?? []}
+            documentNo={documentNo}
+            partyName={partyName}
+            partyEmail={partyEmail}
+            partyPhone={partyPhone}
+            onRefresh={() => void historyQ.refetch()}
+          />
+        </div>
+      </div>
     </ModalFrame>
   );
 }
 
-export function PaymentHistoryList({ payments, onRefresh }: { payments: PaymentRowDto[]; onRefresh?: () => void }) {
+export function PaymentHistoryList({
+  payments,
+  documentNo = '',
+  partyName = '',
+  partyEmail = '',
+  partyPhone = '',
+  onRefresh,
+}: {
+  payments: PaymentRowDto[];
+  documentNo?: string;
+  partyName?: string;
+  partyEmail?: string;
+  partyPhone?: string;
+  onRefresh?: () => void;
+}) {
   const { pushToast } = useToast();
   const qc = useQueryClient();
+  const { state: settings } = useSettings();
   const modesQ = useLookupValues('PAYMENT_MODE');
   const [filterMode, setFilterMode] = useState('');
   const [editing, setEditing] = useState<PaymentRowDto | null>(null);
+  const [postingDoc, setPostingDoc] = useState<{ type: string; no: string } | null>(null);
+  const [emailPay, setEmailPay] = useState<PaymentRowDto | null>(null);
+  const [waPay, setWaPay] = useState<PaymentRowDto | null>(null);
   const [editDate, setEditDate] = useState('');
   const [editAmount, setEditAmount] = useState('');
   const [editMode, setEditMode] = useState('');
@@ -938,7 +1014,16 @@ export function PaymentHistoryList({ payments, onRefresh }: { payments: PaymentR
             <div className="flex flex-wrap items-center gap-1.5">
               <strong className="erp-mono erp-fg-primary">{p.paymentReference ?? `PAY-${p.id}`}</strong>
               <StatusBadge status={p.mode ?? 'PAYMENT'} tone="info" />
-              {p.financeVoucherNo ? <StatusBadge status={p.financeVoucherNo} tone="indigo" /> : null}
+              {p.financeVoucherNo ? (
+                <ErpButton
+                  size="sm"
+                  roleVariant="ghost"
+                  icon="ledger"
+                  onClick={() => setPostingDoc({ type: 'JOURNAL', no: p.financeVoucherNo ?? '' })}
+                >
+                  <span className="erp-mono erp-fg-indigo">{p.financeVoucherNo}</span>
+                </ErpButton>
+              ) : null}
               <StatusBadge status={`Email: ${p.emailStatus ?? 'PENDING'}`} tone={(p.emailStatus ?? '').toUpperCase() === 'SENT' ? 'success' : 'neutral'} />
               <StatusBadge status={`WA: ${p.whatsappStatus ?? 'PENDING'}`} tone={(p.whatsappStatus ?? '').toUpperCase() === 'SENT' ? 'success' : 'neutral'} />
             </div>
@@ -948,6 +1033,20 @@ export function PaymentHistoryList({ payments, onRefresh }: { payments: PaymentR
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <strong className="erp-mono erp-fg-success text-sm">{formatInr(p.amount ?? 0)}</strong>
+            <ErpButton
+              size="sm"
+              roleVariant="secondary"
+              icon="ledger"
+              onClick={() => setPostingDoc({ type: 'PAYMENT_RECEIPT', no: p.paymentReference ?? String(p.id) })}
+            >
+              GL Flow
+            </ErpButton>
+            <ErpButton size="sm" roleVariant="comms" icon="email" onClick={() => setEmailPay(p)}>
+              Email Receipt
+            </ErpButton>
+            <ErpButton size="sm" roleVariant="save" icon="whatsapp" onClick={() => setWaPay(p)}>
+              WA Receipt
+            </ErpButton>
             <ErpButton
               size="sm"
               roleVariant="edit"
@@ -1010,6 +1109,41 @@ export function PaymentHistoryList({ payments, onRefresh }: { payments: PaymentR
           </div>
         </form>
       </ModalFrame>
+      {postingDoc ? <PostingFlowModal open docType={postingDoc.type} docNo={postingDoc.no} onClose={() => setPostingDoc(null)} /> : null}
+      {emailPay ? (
+        <EmailDispatchModal
+          open
+          onClose={() => setEmailPay(null)}
+          entityType="SALE"
+          entityId={emailPay.id}
+          referenceNo={emailPay.paymentReference ?? documentNo}
+          defaultRecipient={partyEmail}
+          defaultSubject={`Payment Receipt ${emailPay.paymentReference ?? ''} — ${settings.companyName}`}
+          defaultBody={`Dear ${partyName || emailPay.receivedFrom || 'Customer'},\n\nWe acknowledge receipt of ${formatInr(emailPay.amount ?? 0)} on ${formatBusinessDate(emailPay.date)} via ${emailPay.mode ?? 'Payment'} (Ref: ${emailPay.reference || '—'}) against ${documentNo}.\n\nRegards,\n${settings.companyName}`}
+          onSent={() => {
+            void apiRequest(`/api/support/payments/${emailPay.id}/email-status?status=SENT`, { method: 'PUT' }).catch(() => undefined);
+            void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
+            onRefresh?.();
+          }}
+        />
+      ) : null}
+      {waPay ? (
+        <WhatsappDispatchModal
+          open
+          onClose={() => setWaPay(null)}
+          documentType="PAYMENT"
+          documentNumber={waPay.paymentReference ?? documentNo}
+          documentId={waPay.id}
+          defaultPhone={partyPhone}
+          defaultMessage={`Payment Receipt from ${settings.companyName}: Received ${formatInr(waPay.amount ?? 0)} on ${formatBusinessDate(waPay.date)} via ${waPay.mode ?? 'Payment'} (Ref: ${waPay.reference || '—'}) for ${documentNo}.`}
+          rowVersion={waPay.rowVersion ?? 0}
+          onSent={() => {
+            void apiRequest(`/api/support/payments/${waPay.id}/whatsapp-status?status=SENT`, { method: 'PUT' }).catch(() => undefined);
+            void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
+            onRefresh?.();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

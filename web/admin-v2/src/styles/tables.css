@@ -23,9 +23,10 @@
 }
 
 .erp-table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
-  table-layout: fixed;
+  table-layout: auto;
   font-size: 0.84rem;
 }
 
@@ -53,6 +54,13 @@
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
   vertical-align: middle;
+  white-space: nowrap;
+}
+
+.erp-table td.erp-cell-wrap {
+  white-space: normal;
+  min-width: 140px;
+  max-width: 300px;
   word-break: break-word;
 }
 
