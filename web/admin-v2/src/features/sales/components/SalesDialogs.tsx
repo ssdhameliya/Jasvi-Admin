@@ -25,13 +25,13 @@ interface MasterLookupItem {
 export interface EmailDispatchProps {
   open: boolean;
   onClose: () => void;
-  entityType: 'SALE' | 'QUOTATION' | 'SALES_RETURN' | 'CREDIT_NOTE' | 'ENQUIRY';
+  entityType: 'SALE' | 'PURCHASE' | 'QUOTATION' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'ENQUIRY';
   entityId: number;
   referenceNo: string;
   defaultRecipient?: string;
   defaultSubject: string;
   defaultBody: string;
-  renderType?: 'SALE' | 'QUOTATION' | 'SALES_RETURN' | 'CREDIT_NOTE';
+  renderType?: 'SALE' | 'PURCHASE' | 'QUOTATION' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'CREDIT_NOTE' | 'DEBIT_NOTE';
   onSent?: () => void;
 }
 
@@ -132,7 +132,18 @@ export function EmailDispatchModal({
       }
       const loggedRecip = recipients.join(', ');
       appendLog(1, `Step 1/3: Transmitting email to ${loggedRecip}...`, 55);
-      const templateKey = entityType === 'SALE' ? 'sale' : entityType === 'QUOTATION' ? 'quote' : entityType === 'SALES_RETURN' ? 'sales_return' : undefined;
+      const templateKey =
+        entityType === 'SALE'
+          ? 'sale'
+          : entityType === 'PURCHASE'
+            ? 'purchase'
+            : entityType === 'QUOTATION'
+              ? 'quote'
+              : entityType === 'SALES_RETURN'
+                ? 'sales_return'
+                : entityType === 'PURCHASE_RETURN'
+                  ? 'purchase_return'
+                  : undefined;
       const resp = await apiRequest<{ success?: boolean; message?: string }>('/api/authority/email', {
         method: 'POST',
         body: {
@@ -155,6 +166,8 @@ export function EmailDispatchModal({
       appendLog(2, 'Step 2/3: Recording communication status in audit register...', 82);
       if (entityType === 'SALE' && entityId > 0) {
         await apiRequest(`/api/operations/sales/email-sent/${entityId}`, { method: 'POST' }).catch(() => undefined);
+      } else if (entityType === 'PURCHASE' && entityId > 0) {
+        await apiRequest(`/api/operations/purchases/email-sent/${entityId}`, { method: 'POST' }).catch(() => undefined);
       }
       appendLog(3, `Step 3/3: Email delivery complete — ${referenceNo} sent to ${loggedRecip}`, 100);
       return resp;
@@ -287,7 +300,7 @@ export function WhatsappDispatchModal({
 }: {
   open: boolean;
   onClose: () => void;
-  documentType: 'SALE' | 'QUOTATION' | 'SALES_RETURN' | 'CREDIT_NOTE' | 'PAYMENT' | 'ENQUIRY';
+  documentType: 'SALE' | 'PURCHASE' | 'QUOTATION' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'PAYMENT' | 'ENQUIRY';
   documentNumber: string;
   documentId: number;
   defaultPhone?: string;
@@ -364,7 +377,18 @@ export function WhatsappDispatchModal({
               recipientPhone: phones.join(', '),
               customMessage: message,
               rowVersion,
-              templateKey: documentType === 'SALE' ? 'sale' : documentType === 'QUOTATION' ? 'quote' : documentType === 'SALES_RETURN' ? 'sales_return' : undefined,
+              templateKey:
+                documentType === 'SALE'
+                  ? 'sale'
+                  : documentType === 'PURCHASE'
+                    ? 'purchase'
+                    : documentType === 'QUOTATION'
+                      ? 'quote'
+                      : documentType === 'SALES_RETURN'
+                        ? 'sales_return'
+                        : documentType === 'PURCHASE_RETURN'
+                          ? 'purchase_return'
+                          : undefined,
               includeSignature: false,
             },
           });
@@ -453,7 +477,7 @@ export function OfficialDocPreviewModal({
 }: {
   open: boolean;
   onClose: () => void;
-  type: 'SALE' | 'QUOTATION' | 'SALES_RETURN' | 'CREDIT_NOTE' | 'PAYMENT_RECEIPT';
+  type: 'SALE' | 'PURCHASE' | 'QUOTATION' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'PAYMENT_RECEIPT';
   docNumber: string;
 }) {
   const { pushToast } = useToast();
@@ -795,8 +819,10 @@ export function PaymentRecordModal({
             : `${formatInr(amount)} for ${documentNo}`,
       });
       void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'purchases'] });
       void qc.invalidateQueries({ queryKey: ['support', 'payments', documentType, documentId] });
       void qc.invalidateQueries({ queryKey: ['c360'] });
+      void qc.invalidateQueries({ queryKey: ['supplier-360'] });
       onRecorded?.(createdId > 0 ? createdId : undefined);
       onClose();
     },
@@ -913,6 +939,7 @@ export function PaymentRecordModal({
           </div>
           <PaymentHistoryList
             payments={historyQ.data ?? []}
+            documentType={documentType}
             documentNo={documentNo}
             partyName={partyName}
             partyEmail={partyEmail}
@@ -927,6 +954,7 @@ export function PaymentRecordModal({
 
 export function PaymentHistoryList({
   payments,
+  documentType = 'SALE',
   documentNo = '',
   partyName = '',
   partyEmail = '',
@@ -934,6 +962,7 @@ export function PaymentHistoryList({
   onRefresh,
 }: {
   payments: PaymentRowDto[];
+  documentType?: 'SALE' | 'PURCHASE';
   documentNo?: string;
   partyName?: string;
   partyEmail?: string;
@@ -978,6 +1007,7 @@ export function PaymentHistoryList({
       setEditing(null);
       void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });
+      void qc.invalidateQueries({ queryKey: ['operations', 'purchases'] });
       onRefresh?.();
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Update Failed', body: err instanceof Error ? err.message : 'Error' }),
@@ -1114,12 +1144,12 @@ export function PaymentHistoryList({
         <EmailDispatchModal
           open
           onClose={() => setEmailPay(null)}
-          entityType="SALE"
+          entityType={documentType === 'PURCHASE' ? 'PURCHASE' : 'SALE'}
           entityId={emailPay.id}
           referenceNo={emailPay.paymentReference ?? documentNo}
           defaultRecipient={partyEmail}
-          defaultSubject={`Payment Receipt ${emailPay.paymentReference ?? ''} — ${settings.companyName}`}
-          defaultBody={`Dear ${partyName || emailPay.receivedFrom || 'Customer'},\n\nWe acknowledge receipt of ${formatInr(emailPay.amount ?? 0)} on ${formatBusinessDate(emailPay.date)} via ${emailPay.mode ?? 'Payment'} (Ref: ${emailPay.reference || '—'}) against ${documentNo}.\n\nRegards,\n${settings.companyName}`}
+          defaultSubject={`Payment ${documentType === 'PURCHASE' ? 'Advice' : 'Receipt'} ${emailPay.paymentReference ?? ''} — ${settings.companyName}`}
+          defaultBody={`Dear ${partyName || emailPay.receivedFrom || (documentType === 'PURCHASE' ? 'Supplier' : 'Customer')},\n\nWe ${documentType === 'PURCHASE' ? 'confirm payment' : 'acknowledge receipt'} of ${formatInr(emailPay.amount ?? 0)} on ${formatBusinessDate(emailPay.date)} via ${emailPay.mode ?? 'Payment'} (Ref: ${emailPay.reference || '—'}) against ${documentNo}.\n\nRegards,\n${settings.companyName}`}
           onSent={() => {
             void apiRequest(`/api/support/payments/${emailPay.id}/email-status?status=SENT`, { method: 'PUT' }).catch(() => undefined);
             void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
@@ -1153,28 +1183,31 @@ export function CreateSalesReturnModal({
   onClose,
   invoiceNo,
   partyId,
+  returnType = 'SALES RETURN',
   onCreated,
 }: {
   open: boolean;
   onClose: () => void;
   invoiceNo: string;
   partyId: number;
+  returnType?: 'SALES RETURN' | 'PURCHASE RETURN';
   onCreated?: (returnNo?: string) => void;
 }) {
+  const isPurchase = returnType === 'PURCHASE RETURN';
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const reasonsQ = useLookupValues('SALES_RETURN_REASON');
+  const reasonsQ = useLookupValues(isPurchase ? 'PURCHASE_RETURN_REASON' : 'SALES_RETURN_REASON');
   const [returnDate, setReturnDate] = useState(() => todayBusinessIso());
   const [qtyMap, setQtyMap] = useState<Record<number, string>>({});
   const [reasonMap, setReasonMap] = useState<Record<number, string>>({});
 
   const linesQ = useQuery({
-    queryKey: ['returns', 'returnable-lines', invoiceNo],
+    queryKey: ['returns', 'returnable-lines', returnType, invoiceNo],
     enabled: open && Boolean(invoiceNo),
     queryFn: async ({ signal }) =>
       (
         await apiRequest<ReturnableLineDto[]>(
-          `/api/returns/returnable-lines?type=${encodeURIComponent('SALES RETURN')}&invoice=${encodeURIComponent(invoiceNo)}`,
+          `/api/returns/returnable-lines?type=${encodeURIComponent(returnType)}&invoice=${encodeURIComponent(invoiceNo)}`,
           { signal }
         )
       ).data ?? [],
@@ -1206,17 +1239,17 @@ export function CreateSalesReturnModal({
       if (selected.length === 0) throw new Error('Enter a return quantity > 0 for at least one line.');
       return apiRequest<{ returnNo?: string }>('/api/returns', {
         method: 'POST',
-        body: { type: 'SALES RETURN', invoiceNo, partyId, returnDate, lines: selected },
+        body: { type: returnType, invoiceNo, partyId, returnDate, lines: selected },
       });
     },
     onSuccess: (res) => {
       pushToast({
         tone: res.staged ? 'warning' : 'success',
-        title: res.staged ? 'Return Staged (HTTP 202)' : `Sales Return Created: ${res.data?.returnNo ?? ''}`,
+        title: res.staged ? 'Return Staged (HTTP 202)' : `${isPurchase ? 'Purchase' : 'Sales'} Return Created: ${res.data?.returnNo ?? ''}`,
         body: res.staged?.userMessage,
       });
       void qc.invalidateQueries({ queryKey: ['returns'] });
-      void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });
+      void qc.invalidateQueries({ queryKey: ['operations', isPurchase ? 'purchases' : 'sales'] });
       onCreated?.(res.data?.returnNo);
       onClose();
     },
@@ -1224,12 +1257,12 @@ export function CreateSalesReturnModal({
   });
 
   return (
-    <ModalFrame open={open} size="lg" title={`Create Sales Return — ${invoiceNo}`} icon="return" onClose={onClose}>
+    <ModalFrame open={open} size="lg" title={`Create ${isPurchase ? 'Purchase' : 'Sales'} Return — ${invoiceNo}`} icon="return" onClose={onClose}>
       <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); createMut.mutate(); }}>
         <FormField label="Return Date" icon="calendar" required htmlFor="cr-dt">
           <ErpDatePicker id="cr-dt" value={returnDate} onChange={setReturnDate} />
         </FormField>
-        {linesQ.isLoading ? <p className="text-xs erp-fg-neutral m-0">Loading returnable invoice lines...</p> : null}
+        {linesQ.isLoading ? <p className="text-xs erp-fg-neutral m-0">Loading returnable {isPurchase ? 'purchase' : 'invoice'} lines...</p> : null}
         {linesQ.isError ? <div className="erp-card p-3 erp-tone-danger text-xs">Failed to load returnable lines.</div> : null}
         <div className="space-y-2 max-h-80 overflow-y-auto">
           {(linesQ.data ?? []).map((l) => {
@@ -1238,7 +1271,7 @@ export function CreateSalesReturnModal({
               <div key={l.sourceLineId} className="erp-card p-2.5 grid grid-cols-1 sm:grid-cols-4 gap-2 items-end text-xs">
                 <div className="sm:col-span-2">
                   <div className="font-bold">{l.description ?? l.code}</div>
-                  <div className="erp-fg-neutral erp-mono">Sold: {l.quantity} • Returned: {l.returnedQuantity ?? 0} • Avail: {avail}</div>
+                  <div className="erp-fg-neutral erp-mono">{isPurchase ? 'Purchased' : 'Sold'}: {l.quantity} • Returned: {l.returnedQuantity ?? 0} • Avail: {avail}</div>
                 </div>
                 <FormField label="Return Qty" htmlFor={`rq-${l.sourceLineId}`}>
                   <ErpInput
