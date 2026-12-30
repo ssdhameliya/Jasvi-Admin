@@ -1,0 +1,236 @@
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+
+export type DeepLinkView =
+  | 'dashboard'
+  | 'sales'
+  | 'sale-editor'
+  | 'quotations'
+  | 'enquiries'
+  | 'sales-returns'
+  | 'credit-notes'
+  | 'customers'
+  | 'purchases'
+  | 'purchase-editor'
+  | 'purchase-returns'
+  | 'debit-notes'
+  | 'suppliers'
+  | 'items'
+  | 'inventory'
+  | 'barcode'
+  | 'import'
+  | 'finance'
+  | 'banking'
+  | 'compliance'
+  | 'collab'
+  | 'maker-checker'
+  | 'governance'
+  | 'superadmin'
+  | 'settings'
+  | 'masters'
+  | 'access'
+  | 'profile'
+  | 'ui-kit';
+
+export interface DeepLinkTarget {
+  view: DeepLinkView;
+  moduleKey: string;
+  reference: string;
+  recordId?: number | string | null;
+  action?: 'VIEW' | 'EDIT' | 'APPROVE' | 'PAYMENT';
+  source: string;
+  nonce: number;
+}
+
+/**
+ * 1:1 Web port of Jasvi-Desktop DeepLinkRouter.java.
+ * Resolves moduleKey / targetFxml / reference prefix (PRF, JV, IN/, QT/, SR/, CN/, ENQ/, etc.)
+ * into the exact target screen + filter reference.
+ */
+export function resolveDeepLinkTarget(input: {
+  moduleKey?: string;
+  targetFxml?: string;
+  reference?: string;
+  recordId?: number | string | null;
+  action?: 'VIEW' | 'EDIT' | 'APPROVE' | 'PAYMENT';
+  source?: string;
+}): DeepLinkTarget | null {
+  const ref = (input.reference ?? '').trim();
+  const rawMod = (input.moduleKey ?? '').trim().toUpperCase();
+  const fxml = (input.targetFxml ?? '').trim().toLowerCase();
+  const upperRef = ref.toUpperCase();
+
+  let view: DeepLinkView | null = null;
+  let canonical = rawMod;
+
+  if (upperRef.startsWith('PRF')) {
+    view = rawMod.includes('PURCH') || fxml.includes('purchase') ? 'purchases' : 'sales';
+    canonical = view === 'purchases' ? 'PURCHASE' : 'SALE';
+  } else if (upperRef.startsWith('JV')) {
+    view = 'finance';
+    canonical = 'JOURNAL';
+  } else if (rawMod.includes('SALES_RETURN') || rawMod.includes('SALE RETURN') || fxml.includes('salesreturns') || upperRef.startsWith('SR/')) {
+    view = 'sales-returns';
+    canonical = 'SALES_RETURN';
+  } else if (rawMod.includes('PURCHASE_RETURN') || rawMod.includes('PURCHASE RETURN') || fxml.includes('purchasereturn') || upperRef.startsWith('PR/')) {
+    view = 'purchase-returns';
+    canonical = 'PURCHASE_RETURN';
+  } else if (rawMod.includes('CREDIT') || fxml.includes('creditnote') || upperRef.startsWith('CN/')) {
+    view = 'credit-notes';
+    canonical = 'CREDIT_NOTE';
+  } else if (rawMod.includes('DEBIT') || fxml.includes('debitnote') || upperRef.startsWith('DN/')) {
+    view = 'debit-notes';
+    canonical = 'DEBIT_NOTE';
+  } else if (rawMod.includes('QUOT') || fxml.includes('quotation') || upperRef.startsWith('QT/')) {
+    view = 'quotations';
+    canonical = 'QUOTATION';
+  } else if (rawMod.includes('ENQ') || rawMod.includes('FEEDBACK') || fxml.includes('enquir') || upperRef.startsWith('ENQ')) {
+    view = 'enquiries';
+    canonical = 'ENQUIRY';
+  } else if (rawMod.includes('CUST') || fxml.includes('customer') || upperRef.startsWith('CUS/')) {
+    view = 'customers';
+    canonical = 'CUSTOMER';
+  } else if (rawMod.includes('SUPP') || fxml.includes('supplier') || upperRef.startsWith('SUP/')) {
+    view = 'suppliers';
+    canonical = 'SUPPLIER';
+  } else if (rawMod.includes('SALE') || fxml.includes('saleslist') || fxml.includes('recordpayment') || upperRef.startsWith('IN/')) {
+    view = 'sales';
+    canonical = 'SALE';
+  } else if (rawMod.includes('PURCH') || fxml.includes('purchaselist') || fxml.includes('purchasepayment') || upperRef.startsWith('PU/')) {
+    view = 'purchases';
+    canonical = 'PURCHASE';
+  } else if (rawMod.includes('ITEM') || rawMod.includes('INVENT') || fxml.includes('itemmaster') || fxml.includes('inventory') || upperRef.startsWith('ITM/')) {
+    view = 'items';
+    canonical = 'ITEM';
+  } else if (rawMod.includes('BANK') || fxml.includes('bankstatement')) {
+    view = 'banking';
+    canonical = 'BANK_STATEMENT';
+  } else if (rawMod.includes('FINANCE') || rawMod.includes('EXPENSE') || fxml.includes('bankexpense')) {
+    view = 'finance';
+    canonical = 'FINANCE';
+  } else if (rawMod.includes('APPROV') || rawMod.includes('MAKER')) {
+    view = 'maker-checker';
+    canonical = 'APPROVAL';
+  } else if (rawMod.includes('AUDIT') || rawMod.includes('GOVERN')) {
+    view = 'governance';
+    canonical = 'AUDIT';
+  } else if (rawMod.includes('USER') || fxml.includes('useraccess')) {
+    view = 'access';
+    canonical = 'USER';
+  }
+
+  if (!view) return null;
+
+  return {
+    view,
+    moduleKey: canonical || 'RECORD',
+    reference: ref,
+    recordId: input.recordId ?? null,
+    action: input.action ?? 'VIEW',
+    source: input.source ?? 'DeepLink',
+    nonce: Date.now() + Math.random(),
+  };
+}
+
+export function writeHashRoute(view: DeepLinkView, ref?: string, id?: number | string | null): void {
+  if (typeof window === 'undefined') return;
+  const params = new URLSearchParams();
+  if (ref && ref.trim()) params.set('ref', ref.trim());
+  if (id !== undefined && id !== null && String(id).trim()) params.set('id', String(id));
+  const qs = params.toString();
+  const next = `#${view}${qs ? `?${qs}` : ''}`;
+  if (window.location.hash !== next) {
+    window.history.replaceState(null, '', next);
+  }
+}
+
+export function parseHashRoute(): { view: DeepLinkView | null; ref: string; id: string | null } {
+  if (typeof window === 'undefined') return { view: null, ref: '', id: null };
+  const raw = window.location.hash.replace(/^#/, '').trim();
+  if (!raw) return { view: null, ref: '', id: null };
+  const [viewPart, qsPart] = raw.split('?');
+  const params = new URLSearchParams(qsPart ?? '');
+  const validViews = new Set<string>([
+    'dashboard', 'sales', 'sale-editor', 'quotations', 'enquiries', 'sales-returns', 'credit-notes',
+    'customers', 'purchases', 'purchase-editor', 'purchase-returns', 'debit-notes', 'suppliers',
+    'items', 'inventory', 'barcode', 'import', 'finance', 'banking', 'compliance', 'collab',
+    'maker-checker', 'governance', 'superadmin', 'settings', 'masters', 'access', 'profile', 'ui-kit',
+  ]);
+  const v = viewPart && validViews.has(viewPart) ? (viewPart as DeepLinkView) : null;
+  return { view: v, ref: params.get('ref') ?? '', id: params.get('id') };
+}
+
+interface DeepLinkContextValue {
+  pending: DeepLinkTarget | null;
+  openDeepLink: (input: Parameters<typeof resolveDeepLinkTarget>[0]) => boolean;
+  consumeForView: (view: DeepLinkView) => DeepLinkTarget | null;
+  clearPending: () => void;
+}
+
+const DeepLinkContext = createContext<DeepLinkContextValue | null>(null);
+
+export function DeepLinkProvider({
+  onNavigateView,
+  children,
+}: {
+  onNavigateView: (view: DeepLinkView) => void;
+  children: ReactNode;
+}) {
+  const [pending, setPending] = useState<DeepLinkTarget | null>(() => {
+    const parsed = parseHashRoute();
+    if (parsed.view && (parsed.ref || parsed.id)) {
+      return {
+        view: parsed.view,
+        moduleKey: parsed.view.toUpperCase(),
+        reference: parsed.ref,
+        recordId: parsed.id,
+        action: 'VIEW',
+        source: 'URL Hash',
+        nonce: Date.now(),
+      };
+    }
+    return null;
+  });
+
+  const openDeepLink = useCallback(
+    (input: Parameters<typeof resolveDeepLinkTarget>[0]) => {
+      const target = resolveDeepLinkTarget(input);
+      if (!target) return false;
+      setPending(target);
+      writeHashRoute(target.view, target.reference, target.recordId);
+      onNavigateView(target.view);
+      return true;
+    },
+    [onNavigateView]
+  );
+
+  const consumeForView = useCallback(
+    (view: DeepLinkView) => {
+      if (!pending || pending.view !== view) return null;
+      setPending(null);
+      return pending;
+    },
+    [pending]
+  );
+
+  const clearPending = useCallback(() => setPending(null), []);
+
+  const value = useMemo(
+    () => ({ pending, openDeepLink, consumeForView, clearPending }),
+    [pending, openDeepLink, consumeForView, clearPending]
+  );
+
+  return <DeepLinkContext.Provider value={value}>{children}</DeepLinkContext.Provider>;
+}
+
+export function useDeepLink(): DeepLinkContextValue {
+  const ctx = useContext(DeepLinkContext);
+  if (!ctx) {
+    return {
+      pending: null,
+      openDeepLink: () => false,
+      consumeForView: () => null,
+      clearPending: () => undefined,
+    };
+  }
+  return ctx;
+}

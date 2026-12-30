@@ -6,7 +6,8 @@ import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, ErpTextarea, FormField, 
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
-import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import type { QuotationPageDto, QuoteDto, QuoteLineDto, WarehouseDto } from '../../core/api/salesTypes';
@@ -58,8 +59,19 @@ export function QuotationsPage() {
   const canWhatsapp = allowedSubSection('QUOTATION', 'WHATSAPP');
   const canConvert = allowedSubSection('QUOTATION', 'CONVERT_SALE') && canEdit && hasPermission('SALES.CREATE');
   const canDuplicate = allowedSubSection('QUOTATION', 'DUPLICATE') && canCreate;
+  const { openDeepLink, consumeForView } = useDeepLink();
 
   const sourcesQ = useLookupValues('QUOTATION_SOURCE');
+
+  useEffect(() => {
+    const target = consumeForView('quotations');
+    if (!target || !target.reference) return;
+    setNumberFilter(target.reference);
+    setQ(target.reference);
+    setDebouncedQ(target.reference);
+    setPage(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
@@ -168,19 +180,38 @@ export function QuotationsPage() {
     { id: 'avg', label: 'Average Value', value: formatInr(m?.average ?? 0), icon: 'amount', tone: 'info', sublabel: 'All quotations' },
   ];
 
+  // Exact 12-column 1:1 parity with Jasvi-Desktop Quotations.fxml
   const columns = useMemo<ColumnDef<QuoteDto>[]>(
     () => [
-      { accessorKey: 'no', header: 'Quotation #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.no}</span>, meta: { widthPercent: 12 } },
+      { accessorKey: 'no', header: 'Quotation No.', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.no}</span>, meta: { widthPercent: 11 } },
       { accessorKey: 'date', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.date), meta: { widthPercent: 8 } },
-      { accessorKey: 'valid', header: 'Valid Till', cell: ({ row }) => formatBusinessDate(row.original.valid), meta: { widthPercent: 8 } },
-      { accessorKey: 'customer', header: 'Customer', meta: { widthPercent: 15 } },
-      { accessorKey: 'salesperson', header: 'Salesperson', meta: { widthPercent: 8 } },
+      { accessorKey: 'customer', header: 'Customer', meta: { widthPercent: 14 } },
+      { accessorKey: 'amount', header: 'Amount', cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{formatInr(row.original.amount ?? 0)}</span>, meta: { widthPercent: 8, align: 'right' } },
+      { accessorKey: 'valid', header: 'Valid Upto', cell: ({ row }) => formatBusinessDate(row.original.valid), meta: { widthPercent: 8 } },
+      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'DRAFT'} />, meta: { widthPercent: 7, align: 'center' } },
       { accessorKey: 'followUp', header: 'Follow Up', cell: ({ row }) => formatBusinessDate(row.original.followUp), meta: { widthPercent: 8 } },
-      { accessorKey: 'sourceEnquiryNo', header: 'Enquiry', cell: ({ row }) => <span className="erp-mono erp-fg-indigo">{row.original.sourceEnquiryNo || '—'}</span>, meta: { widthPercent: 8 } },
-      { accessorKey: 'converted', header: 'Converted', cell: ({ row }) => <span className="erp-mono">{row.original.converted || '—'}</span>, meta: { widthPercent: 8 } },
-      { accessorKey: 'createdBy', header: 'Created By', meta: { widthPercent: 7 } },
-      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'DRAFT'} />, meta: { widthPercent: 6, align: 'center' } },
-      { accessorKey: 'amount', header: 'Total', cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{formatInr(row.original.amount ?? 0)}</span>, meta: { widthPercent: 7, align: 'right' } },
+      {
+        accessorKey: 'sourceEnquiryNo',
+        header: 'Enquiry Ref',
+        cell: ({ row }) => row.original.sourceEnquiryNo ? (
+          <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: 'ENQUIRY', reference: row.original.sourceEnquiryNo, source: 'Quotation Register' })}>
+            <span className="erp-mono erp-fg-indigo">{row.original.sourceEnquiryNo}</span>
+          </ErpButton>
+        ) : '—',
+        meta: { widthPercent: 8 },
+      },
+      {
+        accessorKey: 'converted',
+        header: 'Converted To',
+        cell: ({ row }) => row.original.converted ? (
+          <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: 'SALE', reference: row.original.converted, source: 'Quotation Register' })}>
+            <span className="erp-mono erp-fg-primary">{row.original.converted}</span>
+          </ErpButton>
+        ) : '—',
+        meta: { widthPercent: 9 },
+      },
+      { accessorKey: 'salesperson', header: 'Sales Person', meta: { widthPercent: 7 } },
+      { accessorKey: 'createdBy', header: 'Created By', meta: { widthPercent: 6 } },
       {
         id: 'actions',
         header: 'Actions',
@@ -304,29 +335,79 @@ export function QuotationsPage() {
         }
       />
 
-      <ModalFrame open={Boolean(inspected)} size="lg" title={`Quotation — ${inspected?.no ?? ''}`} icon="quotation" onClose={() => setInspected(null)}>
-        {inspected ? (
-          <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Customer</div><strong>{inspected.customer}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Amount</div><strong className="erp-mono erp-fg-success">{formatInr(inspected.amount ?? 0)}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Valid Till</div><strong>{formatBusinessDate(inspected.valid)}</strong></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Converted</div><strong className="erp-mono">{inspected.converted || '—'}</strong></div>
-            </div>
-            <div className="erp-card p-2.5">Phone: {inspected.phone || '—'} • Email: {inspected.email || '—'} • GSTIN: {inspected.gstin || '—'} • Source Enquiry: <strong className="erp-mono">{inspected.sourceEnquiryNo || '—'}</strong></div>
-            <div className="space-y-1">
-              <strong>Quoted Items ({quoteLinesQ.data?.length ?? 0})</strong>
-              {quoteLinesQ.isLoading ? <p className="erp-fg-neutral m-0">Loading lines...</p> : (quoteLinesQ.data ?? []).map((l, i) => (
-                <div key={i} className="erp-card p-2 flex flex-wrap justify-between gap-2">
-                  <span><strong className="erp-mono">{l.code}</strong> {l.description} • Qty {l.quantity} {l.unit ?? ''} • Rate {formatInr(l.rate)} • Disc {l.discount}% • GST {l.gst}%</span>
-                  <strong className="erp-mono">{formatInr(l.total)}</strong>
+      <DocumentInspectionModal
+        open={Boolean(inspected)}
+        icon="quotation"
+        docNumber={inspected?.no ?? ''}
+        partyName={inspected?.customer ?? ''}
+        status={inspected?.status ?? 'DRAFT'}
+        badges={inspected?.converted ? [`Converted: ${inspected.converted}`] : inspected?.sourceEnquiryNo ? [`Enquiry: ${inspected.sourceEnquiryNo}`] : []}
+        onCopyNumber={() => { if (inspected) { void navigator.clipboard?.writeText(inspected.no); pushToast({ tone: 'info', title: 'Copied', body: inspected.no }); } }}
+        onClose={() => setInspected(null)}
+        overviewCards={inspected ? [
+          { label: 'Total Amount', value: formatInr(inspected.amount ?? 0), tone: 'success', icon: 'amount' },
+          { label: 'Valid Upto', value: formatBusinessDate(inspected.valid), tone: 'warning', icon: 'calendar' },
+          { label: 'Follow Up', value: formatBusinessDate(inspected.followUp), tone: 'info', icon: 'clock' },
+          { label: 'Converted To', value: inspected.converted || 'Not Converted', tone: 'indigo', icon: 'transfer' },
+        ] : []}
+        tabs={inspected ? [
+          {
+            id: 'items',
+            label: 'Quoted Items',
+            icon: 'item',
+            badge: quoteLinesQ.data?.length ?? 0,
+            content: quoteLinesQ.isLoading ? <p className="text-xs erp-fg-neutral m-0">Loading lines...</p> : (
+              <div className="space-y-1.5 text-xs">
+                {(quoteLinesQ.data ?? []).map((l, i) => (
+                  <div key={i} className="erp-card p-2.5 flex flex-wrap justify-between gap-2">
+                    <span><strong className="erp-mono erp-fg-primary">{l.code}</strong> {l.description} • Qty {l.quantity} {l.unit ?? ''} • Rate {formatInr(l.rate)} • Disc {l.discount}% • GST {l.gst}%</span>
+                    <strong className="erp-mono erp-fg-success">{formatInr(l.total)}</strong>
+                  </div>
+                ))}
+              </div>
+            ),
+          },
+          {
+            id: 'followup',
+            label: 'Follow-Up & Conversion',
+            icon: 'transfer',
+            content: (
+              <div className="space-y-2 text-xs">
+                <div className="erp-card p-3">Follow Up Date: <strong>{formatBusinessDate(inspected.followUp)}</strong> • Sales Person: <strong>{inspected.salesperson || '—'}</strong> • Created By: <strong>{inspected.createdBy || '—'}</strong></div>
+                <div className="erp-card p-3 flex flex-wrap gap-2 items-center">
+                  <span>Source Enquiry:</span>
+                  {inspected.sourceEnquiryNo ? (
+                    <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'ENQUIRY', reference: inspected.sourceEnquiryNo, source: 'Quotation Inspector' })}>{inspected.sourceEnquiryNo}</ErpButton>
+                  ) : <strong>—</strong>}
+                  <span>• Converted Invoice:</span>
+                  {inspected.converted ? (
+                    <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'SALE', reference: inspected.converted, source: 'Quotation Inspector' })}>{inspected.converted}</ErpButton>
+                  ) : <strong>—</strong>}
                 </div>
-              ))}
-            </div>
-            <div className="erp-card p-2.5">Remarks: {inspected.remarks || '—'}</div>
-          </div>
-        ) : null}
-      </ModalFrame>
+              </div>
+            ),
+          },
+          {
+            id: 'notes',
+            label: 'Terms & Notes',
+            icon: 'edit',
+            content: (
+              <div className="space-y-2 text-xs">
+                <div className="erp-card p-3">Phone: <strong>{inspected.phone || '—'}</strong> • Email: <strong>{inspected.email || '—'}</strong> • GSTIN: <strong className="erp-mono">{inspected.gstin || '—'}</strong></div>
+                <div className="erp-card p-3">Remarks: {inspected.remarks || '—'}</div>
+              </div>
+            ),
+          },
+        ] : []}
+        dockActions={inspected ? [
+          ...(canEdit && !inspected.converted ? [{ id: 'edit', label: 'Edit', icon: 'edit' as const, roleVariant: 'edit' as const, onClick: () => { setInspected(null); setEditorState({ open: true, id: inspected.id }); } }] : []),
+          ...(canExport ? [{ id: 'pdf', label: 'Preview PDF', icon: 'pdf' as const, roleVariant: 'export' as const, onClick: () => setPreviewNo(inspected.no) }] : []),
+          ...(canEmail ? [{ id: 'em', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, onClick: () => setEmailRow(inspected) }] : []),
+          ...(canWhatsapp ? [{ id: 'wa', label: 'WhatsApp', icon: 'whatsapp' as const, roleVariant: 'save' as const, onClick: () => setWaRow(inspected) }] : []),
+          ...(canConvert && !inspected.converted ? [{ id: 'conv', label: 'Convert to Sale', icon: 'transfer' as const, roleVariant: 'primary' as const, onClick: () => setConvertTarget({ row: inspected, warehouseId: '' }) }] : []),
+          { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspected(null) },
+        ] : []}
+      />
 
       <ModalFrame open={Boolean(followTarget)} title={`Follow-Up — ${followTarget?.row.no ?? ''}`} icon="clock" onClose={() => setFollowTarget(null)}>
         <form

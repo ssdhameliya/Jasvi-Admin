@@ -4,6 +4,7 @@ import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { Analytics360Template } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import { formatBusinessDate, formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 
 /** Exact v12.0.24 InsightDtos.DashboardBundle */
 export interface DashboardSnapshotDto {
@@ -38,6 +39,10 @@ export interface NotificationDto {
   message?: string;
   severity?: string;
   category?: string;
+  moduleKey?: string;
+  targetFxml?: string;
+  recordId?: number;
+  referenceNo?: string;
   read?: boolean;
   createdAt?: number | string;
 }
@@ -59,6 +64,7 @@ interface ReminderRow {
 }
 
 export function DashboardPage() {
+  const { openDeepLink } = useDeepLink();
   const dashboardQuery = useQuery({
     queryKey: ['insights', 'dashboard'],
     queryFn: async ({ signal }) =>
@@ -168,7 +174,13 @@ export function DashboardPage() {
                 {recent.slice(0, 8).map((a, idx) => (
                   <div key={`${a.number ?? idx}`} className="erp-card p-3 flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-xs font-bold erp-mono">{a.number ?? a.type}</div>
+                      <ErpButton
+                        size="sm"
+                        roleVariant="ghost"
+                        onClick={() => openDeepLink({ moduleKey: a.type, reference: a.number, source: 'Dashboard Recent' })}
+                      >
+                        <span className="text-xs font-bold erp-mono erp-fg-primary">{a.number ?? a.type}</span>
+                      </ErpButton>
                       <div className="text-xs erp-fg-neutral">{a.party ?? '—'} {a.date ? `• ${formatBusinessDate(a.date)}` : ''}</div>
                     </div>
                     <strong className="text-xs erp-mono erp-fg-success">{formatInr(a.amount ?? 0)}</strong>
@@ -194,7 +206,19 @@ export function DashboardPage() {
                   <div key={String(n.id ?? idx)} className="erp-card p-3 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <strong className="text-xs">{n.title ?? 'Notification'}</strong>
-                      <StatusBadge status={n.severity ?? (n.read ? 'READ' : 'UNREAD')} />
+                      <div className="flex items-center gap-1.5">
+                        <StatusBadge status={n.severity ?? (n.read ? 'READ' : 'UNREAD')} />
+                        {n.referenceNo || n.targetFxml || n.moduleKey ? (
+                          <ErpButton
+                            size="sm"
+                            roleVariant="view"
+                            icon="link"
+                            onClick={() => openDeepLink({ moduleKey: n.moduleKey ?? n.category, targetFxml: n.targetFxml, reference: n.referenceNo, recordId: n.recordId, source: `Dashboard Notification #${n.id ?? ''}` })}
+                          >
+                            Open
+                          </ErpButton>
+                        ) : null}
+                      </div>
                     </div>
                     {n.message ? <div className="text-xs erp-fg-neutral">{n.message}</div> : null}
                     {n.createdAt ? (

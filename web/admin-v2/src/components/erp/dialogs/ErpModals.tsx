@@ -1,7 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Maximize2, Minimize2, X } from 'lucide-react';
 import { ErpButton, ErpIcon, StatusBadge } from '../ErpControls';
 import type { IconKey, SemanticTone } from '../../../core/ui/iconRegistry';
+
+export type ModalSize = 'sm' | 'md' | 'lg' | 'xl' | 'workspace';
 
 export function ModalFrame({
   open,
@@ -17,13 +19,19 @@ export function ModalFrame({
   title: string;
   subtitle?: string;
   icon?: IconKey;
-  size?: 'md' | 'lg' | 'xl';
+  size?: ModalSize;
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [maximized, setMaximized] = useState(false);
+  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null);
+
   useEffect(() => {
     if (!open) return;
+    setOffset({ x: 0, y: 0 });
+    setMaximized(false);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -31,12 +39,61 @@ export function ModalFrame({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  const onHeaderPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    if (maximized) return;
+    if ((e.target as HTMLElement | null)?.closest('button, a, input, select')) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragRef.current = { startX: e.clientX, startY: e.clientY, baseX: offset.x, baseY: offset.y };
+  };
+
+  const onHeaderPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    if (!dragRef.current) return;
+    setOffset({
+      x: dragRef.current.baseX + (e.clientX - dragRef.current.startX),
+      y: dragRef.current.baseY + (e.clientY - dragRef.current.startY),
+    });
+  };
+
+  const onHeaderPointerUp = () => {
+    dragRef.current = null;
+  };
+
   if (!open) return null;
-  const sizeClass = size === 'xl' ? 'erp-modal-xl' : size === 'lg' ? 'erp-modal-lg' : '';
+  const sizeClass =
+    size === 'sm'
+      ? 'erp-modal-sm'
+      : size === 'workspace'
+        ? 'erp-modal-workspace'
+        : size === 'xl'
+          ? 'erp-modal-xl'
+          : size === 'lg'
+            ? 'erp-modal-lg'
+            : 'erp-modal-md';
+
   return (
-    <div className="erp-modal-backdrop" role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`erp-modal ${sizeClass}`.trim()}>
-        <header className="erp-modal-header">
+    <div
+      className="erp-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className={`erp-modal ${sizeClass} ${maximized ? 'erp-modal-maximized' : ''}`.trim()}
+        style={maximized || (offset.x === 0 && offset.y === 0) ? undefined : { transform: `translate(${offset.x}px, ${offset.y}px)` }}
+      >
+        <header
+          className="erp-modal-header"
+          onPointerDown={onHeaderPointerDown}
+          onPointerMove={onHeaderPointerMove}
+          onPointerUp={onHeaderPointerUp}
+          onPointerCancel={onHeaderPointerUp}
+          onDoubleClick={() => {
+            if (size !== 'sm') setMaximized((m) => !m);
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
             {icon ? <ErpIcon name={icon} size={18} /> : null}
             <div style={{ minWidth: 0 }}>
@@ -44,9 +101,21 @@ export function ModalFrame({
               {subtitle ? <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{subtitle}</div> : null}
             </div>
           </div>
-          <ErpButton roleVariant="ghost" size="sm" aria-label="Close modal" onClick={onClose}>
-            <X size={15} />
-          </ErpButton>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
+            {size !== 'sm' ? (
+              <ErpButton
+                roleVariant="ghost"
+                size="sm"
+                aria-label={maximized ? 'Restore dialog size' : 'Maximize dialog'}
+                onClick={() => setMaximized((m) => !m)}
+              >
+                {maximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </ErpButton>
+            ) : null}
+            <ErpButton roleVariant="ghost" size="sm" aria-label="Close modal" onClick={onClose}>
+              <X size={15} />
+            </ErpButton>
+          </div>
         </header>
         <div className="erp-modal-body">{children}</div>
         {footer ? <footer className="erp-modal-footer">{footer}</footer> : null}
@@ -55,6 +124,14 @@ export function ModalFrame({
   );
 }
 
+/**
+ * 1:1 Web parity with Jasvi-Desktop LiveOperationDialog.java:
+ * - Animated indeterminate / determinate progress bar
+ * - Live ticking 00:00 elapsed timer
+ * - Real-time Step X/N stage indicator
+ * - Rolling 4-line activity log box
+ * - Cancel / Done footer
+ */
 export function LiveOperationModal({
   open,
   title,
@@ -62,6 +139,10 @@ export function LiveOperationModal({
   stageLabels = ['1. Prepare', '2. Transmit / Process', '3. Result Summary'],
   statusMessage,
   progressPercent,
+  logs = [],
+  statusLabel,
+  failed = false,
+  onCancel,
   onClose,
   children,
 }: {
@@ -71,19 +152,49 @@ export function LiveOperationModal({
   stageLabels?: readonly [string, string, string];
   statusMessage: string;
   progressPercent?: number;
+  logs?: readonly string[];
+  statusLabel?: string;
+  failed?: boolean;
+  onCancel?: () => void;
   onClose: () => void;
   children?: ReactNode;
 }) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!open) return;
+    setElapsedSec(0);
+    if (stage === 3) return;
+    const start = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [open, stage === 3]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const mins = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+  const secs = String(elapsedSec % 60).padStart(2, '0');
+  const visibleLogs = logs.length > 0 ? logs.slice(-4) : [statusMessage];
+  const isIndeterminate = progressPercent === undefined && stage < 3;
+  const resolvedStatus = statusLabel ?? (failed ? 'Failed' : stage === 3 ? 'Completed' : 'In Progress');
+
   return (
     <ModalFrame
       open={open}
+      size="sm"
       title={title}
       icon="activity"
       onClose={onClose}
       footer={
-        <ErpButton roleVariant={stage === 3 ? 'save' : 'secondary'} onClick={onClose}>
-          {stage === 3 ? 'Done' : 'Close'}
-        </ErpButton>
+        stage < 3 && onCancel ? (
+          <ErpButton roleVariant="ghost" onClick={onCancel}>
+            Cancel
+          </ErpButton>
+        ) : (
+          <ErpButton roleVariant={failed ? 'delete' : stage === 3 ? 'save' : 'secondary'} onClick={onClose}>
+            {stage === 3 ? 'Done' : 'Close'}
+          </ErpButton>
+        )
       }
     >
       <div className="erp-stage-pills">
@@ -97,13 +208,32 @@ export function LiveOperationModal({
           );
         })}
       </div>
-      <p style={{ margin: '0 0 0.75rem', fontSize: '0.86rem', color: 'var(--text-primary)' }}>{statusMessage}</p>
-      {progressPercent !== undefined ? (
-        <div style={{ height: '0.5rem', borderRadius: '9999px', background: 'var(--bg-surface-muted)', overflow: 'hidden', border: '1px solid var(--border-subtle)', marginBottom: '0.9rem' }}>
-          <div style={{ height: '100%', width: `${Math.min(100, Math.max(0, progressPercent))}%`, background: 'var(--tone-primary)', transition: 'width 0.25s ease' }} />
-        </div>
-      ) : null}
-      {children}
+      <p style={{ margin: '0 0 0.6rem', fontSize: '0.88rem', fontWeight: 700, color: failed ? 'var(--tone-danger)' : 'var(--text-primary)' }}>
+        {statusMessage}
+      </p>
+      <div className="erp-live-progress-track">
+        {isIndeterminate ? (
+          <div className="erp-live-progress-bar erp-live-progress-indeterminate" />
+        ) : (
+          <div
+            className="erp-live-progress-bar"
+            style={{
+              width: `${Math.min(100, Math.max(0, progressPercent ?? (stage === 3 ? 100 : 0)))}%`,
+              background: failed ? 'var(--tone-danger)' : stage === 3 ? 'var(--tone-success)' : 'var(--tone-primary)',
+            }}
+          />
+        )}
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+        <span className="erp-mono">{mins}:{secs} elapsed</span>
+        <StatusBadge status={resolvedStatus} tone={failed ? 'danger' : stage === 3 ? 'success' : 'info'} />
+      </div>
+      <div className="erp-live-log-box">
+        {visibleLogs.map((entry, idx) => (
+          <div key={`${idx}-${entry}`}>• {entry}</div>
+        ))}
+      </div>
+      {children ? <div style={{ marginTop: '0.85rem' }}>{children}</div> : null}
     </ModalFrame>
   );
 }
@@ -136,6 +266,7 @@ export function DocumentInspectionModal({
   docNumber,
   partyName,
   status,
+  icon = 'sales',
   badges = [],
   overviewCards,
   tabs,
@@ -147,6 +278,7 @@ export function DocumentInspectionModal({
   docNumber: string;
   partyName: string;
   status: string;
+  icon?: IconKey;
   badges?: readonly string[];
   overviewCards: readonly InspectorOverviewCard[];
   tabs: readonly InspectorTab[];
@@ -164,8 +296,8 @@ export function DocumentInspectionModal({
   return (
     <ModalFrame
       open={open}
-      size="xl"
-      icon="sales"
+      size="workspace"
+      icon={icon}
       title={docNumber}
       subtitle={partyName}
       onClose={onClose}

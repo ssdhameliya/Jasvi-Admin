@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   flexRender,
   getCoreRowModel,
@@ -30,6 +30,7 @@ export interface ErpDataTableProps<TData extends { id: string | number }> {
   onPageChange?: (nextPage: number) => void;
   onExportCsv?: () => void;
   onRowClick?: (row: TData) => void;
+  highlightedRowId?: string | number | null;
   emptyMessage?: string;
 }
 
@@ -48,11 +49,21 @@ export function ErpDataTable<TData extends { id: string | number }>({
   onPageChange,
   onExportCsv,
   onRowClick,
+  highlightedRowId,
   emptyMessage = 'No records match the current filters.',
 }: ErpDataTableProps<TData>) {
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [showColPicker, setShowColPicker] = useState(false);
+  const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
+
+  useEffect(() => {
+    if (highlightedRowId === undefined || highlightedRowId === null) return;
+    const rowEl = tbodyRef.current?.querySelector(`[data-row-id="${CSS.escape(String(highlightedRowId))}"]`);
+    if (rowEl instanceof HTMLElement) {
+      rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [highlightedRowId, data]);
 
   const tableColumns = useMemo<ColumnDef<TData>[]>(() => {
     if (!selectable) return [...columns];
@@ -156,7 +167,7 @@ export function ErpDataTable<TData extends { id: string | number }>({
               </tr>
             ))}
           </thead>
-          <tbody>
+          <tbody ref={tbodyRef}>
             {table.getRowModel().rows.length === 0 ? (
               <tr>
                 <td colSpan={table.getVisibleLeafColumns().length} className="erp-table-align-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>
@@ -167,6 +178,8 @@ export function ErpDataTable<TData extends { id: string | number }>({
               table.getRowModel().rows.map((row) => (
                 <tr
                   key={row.id}
+                  data-row-id={row.id}
+                  className={highlightedRowId !== undefined && highlightedRowId !== null && String(row.id) === String(highlightedRowId) ? 'erp-linked-highlight' : undefined}
                   style={onRowClick ? { cursor: 'pointer' } : undefined}
                   onClick={
                     onRowClick

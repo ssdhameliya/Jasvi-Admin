@@ -5,7 +5,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1.25rem;
+  padding: 0.75rem;
   background: var(--bg-overlay);
   backdrop-filter: blur(2px);
 }
@@ -13,27 +13,112 @@
 .erp-modal {
   display: flex;
   flex-direction: column;
-  width: 100%;
-  max-width: 560px;
-  max-height: calc(100vh - 2.5rem);
+  width: min(90vw, calc(100vw - 1.5rem));
+  max-width: 90vw;
+  min-width: min(440px, calc(100vw - 1.5rem));
+  max-height: calc(100vh - 1.5rem);
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
+  resize: both;
 }
 
-.erp-modal-lg { max-width: 820px; }
-.erp-modal-xl { max-width: 1080px; }
+.erp-modal-sm {
+  width: min(560px, calc(100vw - 1.5rem));
+  max-width: 560px;
+  min-width: min(320px, calc(100vw - 1.5rem));
+  resize: none;
+}
+
+.erp-modal-md {
+  width: min(90vw, calc(100vw - 1.5rem));
+  max-width: 90vw;
+  min-height: min(52vh, 420px);
+  max-height: 92vh;
+}
+
+.erp-modal-lg {
+  width: min(92vw, calc(100vw - 1.5rem));
+  max-width: 92vw;
+  height: min(90vh, calc(100vh - 1.5rem));
+  min-height: min(65vh, 480px);
+  max-height: 94vh;
+}
+
+.erp-modal-xl,
+.erp-modal-workspace {
+  width: min(95vw, calc(100vw - 1.5rem));
+  max-width: 95vw;
+  height: min(94vh, calc(100vh - 1.5rem));
+  min-height: min(72vh, 520px);
+  max-height: 96vh;
+}
+
+.erp-modal-maximized {
+  width: calc(100vw - 1rem) !important;
+  max-width: calc(100vw - 1rem) !important;
+  height: calc(100vh - 1rem) !important;
+  max-height: calc(100vh - 1rem) !important;
+  transform: none !important;
+}
 
 .erp-modal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 1rem 1.25rem;
+  padding: 0.85rem 1.25rem;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface-muted);
+  cursor: grab;
+  user-select: none;
+}
+
+.erp-modal-header:active {
+  cursor: grabbing;
+}
+
+.erp-live-progress-track {
+  height: 0.55rem;
+  border-radius: 9999px;
+  background: var(--bg-surface-muted);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 0.75rem;
+  position: relative;
+}
+
+.erp-live-progress-bar {
+  height: 100%;
+  background: var(--tone-primary);
+  transition: width 0.25s ease;
+  border-radius: 9999px;
+}
+
+.erp-live-progress-indeterminate {
+  width: 38%;
+  position: absolute;
+  inset-block: 0;
+  animation: erp-indeterminate 1.25s ease-in-out infinite;
+}
+
+@keyframes erp-indeterminate {
+  0% { left: -38%; }
+  100% { left: 100%; }
+}
+
+.erp-live-log-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-muted);
+  font-size: 0.76rem;
+  color: var(--text-secondary);
 }
 
 .erp-modal-body {
