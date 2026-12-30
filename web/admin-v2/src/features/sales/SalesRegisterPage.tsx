@@ -16,7 +16,7 @@ import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { AuditTimelineDrawer, DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
-import { apiRequest } from '../../core/api/httpClient';
+import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
 import {
   partyEmailOf,
   partyGstinOf,
@@ -49,6 +49,27 @@ import {
   PaymentRecordModal,
   WhatsappDispatchModal,
 } from './components/SalesDialogs';
+import { MultiBillReceiptModal } from './components/MultiBillReceiptModal';
+import { PostingFlowModal } from './components/PostingFlowModal';
+
+interface LinkageItemDto {
+  statementTransactionId?: number;
+  statementReference?: string;
+  bankName?: string;
+  bankAccount?: string;
+  transactionDate?: string;
+  originalReference?: string;
+  financeVoucherNo?: string;
+  paymentReference?: string;
+  settledBy?: string;
+  allocatedAmount?: number;
+  status?: string;
+}
+
+interface DocumentLinkageDto {
+  linked?: boolean;
+  linkages?: LinkageItemDto[];
+}
 
 export type { SaleDto, SaleLineDto } from '../../core/api/salesTypes';
 
@@ -134,6 +155,10 @@ export function SalesRegisterPage({
   const [liveStatusSale, setLiveStatusSale] = useState<SaleDto | null>(null);
   const [returnSale, setReturnSale] = useState<SaleDto | null>(null);
   const [auditSale, setAuditSale] = useState<SaleDto | null>(null);
+  const [postingSale, setPostingSale] = useState<SaleDto | null>(null);
+  const [ewaySale, setEwaySale] = useState<SaleDto | null>(null);
+  const [multiBillOpen, setMultiBillOpen] = useState(false);
+  const [attUploading, setAttUploading] = useState(false);
   const [saveViewOpen, setSaveViewOpen] = useState(false);
   const [viewName, setViewName] = useState('');
   const [exporting, setExporting] = useState(false);
@@ -252,6 +277,27 @@ export function SalesRegisterPage({
     queryFn: async ({ signal }) =>
       (await apiRequest<PaymentRowDto[]>(`/api/support/payments?type=SALE&id=${inspected?.id}`, { signal })).data ?? [],
   });
+
+  const inspectLinkagesQ = useQuery({
+    queryKey: ['bank-statements', 'linkage', 'SALE', inspected?.id, inspected?.invoiceNo],
+    enabled: Boolean(inspected?.id),
+    queryFn: async ({ signal }) =>
+      (await apiRequest<DocumentLinkageDto>(`/api/bank-statements/linkage?type=SALE&id=${inspected?.id}&docNo=${encodeURIComponent(inspected?.invoiceNo ?? '')}`, { signal })).data,
+  });
+
+  const handleUploadSaleAttachment = async (sale: SaleDto, file: File) => {
+    setAttUploading(true);
+    try {
+      await uploadBinary(`/api/support/documents/SALE/${sale.id}/attachment-file?rowVersion=${sale.rowVersion ?? 0}`, file, file.name);
+      pushToast({ tone: 'success', title: 'Attachment Uploaded', body: file.name });
+      void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });
+      void inspectDetailQ.refetch();
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Upload Failed', body: err instanceof Error ? err.message : 'Error' });
+    } finally {
+      setAttUploading(false);
+    }
+  };
 
   const savedViewsQ = useQuery({
     queryKey: ['support', 'saved-views', 'SALES_REGISTER'],
@@ -428,9 +474,14 @@ export function SalesRegisterPage({
       ...(canEmail ? [{ id: 'email', label: 'Send Email', icon: 'email' as const, dividerBefore: true, disabled: inactive || approvalLocked, onSelect: () => setEmailSale(row) }] : []),
       ...(canWhatsapp ? [{ id: 'whatsapp', label: 'Send WhatsApp', icon: 'whatsapp' as const, disabled: inactive || approvalLocked, onSelect: () => setWaSale(row) }] : []),
       { id: 'payment', label: 'View / Record Payments', icon: 'payment', dividerBefore: true, disabled: inactive || approvalLocked, onSelect: () => setPaymentSale(row) },
+      { id: 'linkages', label: 'View Linkages', icon: 'link', onSelect: () => setInspected(row) },
+      ...(canEdit ? [{ id: 'attach', label: 'Attach Document...', icon: 'attachment' as const, disabled: inactive, onSelect: () => setInspected(row) }] : []),
       ...(canReturn ? [{ id: 'return', label: 'Create Sales Return', icon: 'return' as const, disabled: !returnEligible, onSelect: () => setReturnSale(row) }] : []),
       ...(onNavigate ? [{ id: 'ret-reg', label: 'View Returns & Approvals', icon: 'folder' as const, onSelect: () => { if (!openDeepLink({ moduleKey: 'SALES_RETURN', reference: row.invoiceNo, source: 'Sales Register' })) onNavigate('sales-returns'); } }] : []),
+      { id: 'posting', label: 'View Posting Flow (GL/Stock/GST)', icon: 'ledger', dividerBefore: true, onSelect: () => setPostingSale(row) },
+      { id: 'live-open', label: 'View Live Bill Status', icon: 'view', onSelect: () => setLiveStatusSale(row) },
       { id: 'live', label: 'Copy Live Status Link', icon: 'link', onSelect: () => setLiveStatusSale(row) },
+      { id: 'eway', label: 'E-Way Bill & Transit', icon: 'challan', onSelect: () => setEwaySale(row) },
       ...(canCancel ? [{ id: 'cancel', label: 'Cancel Sale', icon: 'cancel' as const, dividerBefore: true, disabled: inactive || finLocked, onSelect: () => setConfirmAction({ kind: 'CANCEL', sale: row }) }] : []),
       ...(canDelete ? [{ id: 'delete', label: 'Delete Sale', icon: 'delete' as const, disabled: ds === 'DELETED' || finLocked, onSelect: () => setConfirmAction({ kind: 'DELETE', sale: row }) }] : []),
     ];
@@ -522,7 +573,9 @@ export function SalesRegisterPage({
         actions={
           <div className="flex flex-wrap gap-2">
             {canCreate ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => onOpenEditor(undefined)}>New Sale</ErpButton> : null}
-            {canExport ? <ErpButton roleVariant="export" size="sm" icon="excel" disabled={exporting} onClick={() => void exportAllFilteredCsv()}>{exporting ? 'Exporting...' : 'Export'}</ErpButton> : null}
+            <ErpButton roleVariant="secondary" size="sm" icon="payment" onClick={() => setMultiBillOpen(true)}>Multi-Bill Receipt</ErpButton>
+            {canExport ? <ErpButton roleVariant="export" size="sm" icon="excel" disabled={exporting} onClick={() => void exportAllFilteredCsv()}>{exporting ? 'Exporting...' : 'Export Excel'}</ErpButton> : null}
+            <ErpButton roleVariant="secondary" size="sm" icon="print" onClick={() => window.print()}>Print</ErpButton>
             <ErpButton roleVariant="secondary" size="sm" icon="save" onClick={() => setSaveViewOpen(true)}>Save View</ErpButton>
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void salesQuery.refetch()}>Refresh</ErpButton>
           </div>
@@ -649,18 +702,56 @@ export function SalesRegisterPage({
               ) : lines.length === 0 ? (
                 <p className="text-xs erp-fg-neutral m-0">No line items recorded.</p>
               ) : (
-                <div className="space-y-1.5 text-xs">
-                  {lines.map((l, i) => (
-                    <div key={`${l.itemCode ?? i}-${i}`} className="erp-card p-2.5 flex justify-between gap-2">
-                      <div>
-                        <strong>{l.itemDescription ?? l.itemCode}</strong>
-                        <div className="erp-fg-neutral erp-mono">{l.itemCode} • HSN {l.itemHsn || '—'} • {l.quantity} {l.itemUnit || ''} × {formatInr(l.rate ?? 0)} • GST {l.gstPercent ?? 0}%</div>
-                      </div>
-                      <span className="erp-mono font-bold erp-fg-success">{formatInr(l.totalAmount ?? 0)}</span>
-                    </div>
-                  ))}
+                <div className="space-y-3 text-xs">
+                  <ErpDataTable
+                    data={lines.map((l, i) => ({ ...l, id: `${l.itemCode ?? i}-${i}` }))}
+                    columns={[
+                      { id: 'idx', header: '#', cell: ({ row }) => row.index + 1, meta: { align: 'center' } },
+                      { accessorKey: 'itemCode', header: 'Item Code', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.itemCode}</span> },
+                      { accessorKey: 'itemDescription', header: 'Item Description' },
+                      { accessorKey: 'itemHsn', header: 'HSN / SAC', cell: ({ row }) => <span className="erp-mono">{row.original.itemHsn || '—'}</span> },
+                      { accessorKey: 'itemUnit', header: 'Unit' },
+                      { accessorKey: 'warehouseName', header: 'Godown', cell: ({ row }) => row.original.warehouseName || detail.warehouseName || '—' },
+                      { accessorKey: 'quantity', header: 'Quantity', cell: ({ row }) => <span className="erp-mono">{row.original.quantity ?? 0}</span>, meta: { align: 'right' } },
+                      { accessorKey: 'rate', header: 'Rate', cell: ({ row }) => <span className="erp-mono">{formatInr(row.original.rate ?? 0)}</span>, meta: { align: 'right' } },
+                      { accessorKey: 'discountAmount', header: 'Discount', cell: ({ row }) => <span className="erp-mono">{formatInr(row.original.discountAmount ?? 0)}</span>, meta: { align: 'right' } },
+                      { accessorKey: 'gstPercent', header: 'GST %', cell: ({ row }) => <span className="erp-mono">{row.original.gstPercent ?? 0}%</span>, meta: { align: 'right' } },
+                      {
+                        id: 'gstAmt',
+                        header: 'GST Amount',
+                        cell: ({ row }) => {
+                          const taxable = Math.max(0, Number(row.original.quantity ?? 0) * Number(row.original.rate ?? 0) - Number(row.original.discountAmount ?? 0));
+                          return <span className="erp-mono erp-fg-warning">{formatInr((taxable * Number(row.original.gstPercent ?? 0)) / 100)}</span>;
+                        },
+                        meta: { align: 'right' },
+                      },
+                      { accessorKey: 'totalAmount', header: 'Line Total', cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{formatInr(row.original.totalAmount ?? 0)}</span>, meta: { align: 'right' } },
+                      { accessorKey: 'unitCostSnapshot', header: 'Unit Cost', cell: ({ row }) => <span className="erp-mono">{formatInr(row.original.unitCostSnapshot ?? 0)}</span>, meta: { align: 'right' } },
+                      {
+                        id: 'lineProfit',
+                        header: 'Line Profit',
+                        cell: ({ row }) => {
+                          const taxable = Math.max(0, Number(row.original.quantity ?? 0) * Number(row.original.rate ?? 0) - Number(row.original.discountAmount ?? 0));
+                          const cost = Number(row.original.unitCostSnapshot ?? 0) * Number(row.original.quantity ?? 0);
+                          return <span className={`erp-mono font-bold ${taxable - cost >= 0 ? 'erp-fg-primary' : 'erp-fg-danger'}`}>{formatInr(taxable - cost)}</span>;
+                        },
+                        meta: { align: 'right' },
+                      },
+                      {
+                        id: 'marginPct',
+                        header: 'Margin %',
+                        cell: ({ row }) => {
+                          const taxable = Math.max(0, Number(row.original.quantity ?? 0) * Number(row.original.rate ?? 0) - Number(row.original.discountAmount ?? 0));
+                          const cost = Number(row.original.unitCostSnapshot ?? 0) * Number(row.original.quantity ?? 0);
+                          return <span className="erp-mono">{taxable > 0 ? `${(((taxable - cost) / taxable) * 100).toFixed(1)}%` : '—'}</span>;
+                        },
+                        meta: { align: 'right' },
+                      },
+                    ]}
+                    emptyMessage="No line items."
+                  />
                   {charges.length > 0 ? (
-                    <div className="pt-2 border-t space-y-1">
+                    <div className="erp-card p-3 space-y-1">
                       <strong className="text-xs">Additional Charges</strong>
                       {charges.map((c, i) => (
                         <div key={`${c.chargeType}-${i}`} className="flex justify-between">
@@ -681,7 +772,21 @@ export function SalesRegisterPage({
               content: inspectPaymentsQ.isLoading ? (
                 <p className="text-xs erp-fg-neutral m-0">Loading payment history...</p>
               ) : (
-                <PaymentHistoryList payments={inspectPaymentsQ.data ?? []} onRefresh={() => void inspectPaymentsQ.refetch()} />
+                <div className="space-y-3">
+                  {!isInactiveSale(detail) && !isApprovalLockedSale(detail) && saleDueAmount(detail) > 0.009 ? (
+                    <div className="flex justify-end">
+                      <ErpButton size="sm" roleVariant="save" icon="payment" onClick={() => setPaymentSale(detail)}>Record Payment</ErpButton>
+                    </div>
+                  ) : null}
+                  <PaymentHistoryList
+                    payments={inspectPaymentsQ.data ?? []}
+                    documentNo={detail.invoiceNo}
+                    partyName={partyNameOf(detail.customer)}
+                    partyEmail={partyEmailOf(detail.customer)}
+                    partyPhone={partyPhoneOf(detail.customer)}
+                    onRefresh={() => void inspectPaymentsQ.refetch()}
+                  />
+                </div>
               ),
             },
             {
@@ -689,9 +794,63 @@ export function SalesRegisterPage({
               label: 'Attachments',
               icon: 'attachment',
               content: (
-                <div className="space-y-2 text-xs">
-                  <div>Invoice Attachment: <strong>{detail.attachmentPath || 'None'}</strong></div>
-                  <div className="erp-fg-neutral">Payment proofs appear directly inside the Payments tab for each receipt.</div>
+                <div className="space-y-3 text-xs">
+                  <div className="erp-card p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>Invoice Attachment: <strong className="erp-mono">{detail.attachmentPath || 'None'}</strong></div>
+                    <div className="flex flex-wrap gap-2">
+                      {detail.attachmentPath ? (
+                        <>
+                          <ErpButton
+                            size="sm"
+                            roleVariant="view"
+                            icon="view"
+                            onClick={async () => {
+                              try {
+                                const blob = await fetchAuthenticatedBlob(`/api/support/documents/SALE/${detail.id}/attachment-file`, detail.attachmentPath || 'attachment');
+                                window.open(blob.blobUrl, '_blank', 'noopener');
+                              } catch (err) {
+                                pushToast({ tone: 'danger', title: 'Open Failed', body: err instanceof Error ? err.message : 'Error' });
+                              }
+                            }}
+                          >
+                            Open File
+                          </ErpButton>
+                          <ErpButton
+                            size="sm"
+                            roleVariant="export"
+                            icon="export"
+                            onClick={async () => {
+                              try {
+                                const blob = await fetchAuthenticatedBlob(`/api/support/documents/SALE/${detail.id}/attachment-file`, detail.attachmentPath || 'attachment');
+                                const a = document.createElement('a');
+                                a.href = blob.blobUrl;
+                                a.download = blob.filename;
+                                a.click();
+                              } catch (err) {
+                                pushToast({ tone: 'danger', title: 'Download Failed', body: err instanceof Error ? err.message : 'Error' });
+                              }
+                            }}
+                          >
+                            Download
+                          </ErpButton>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                  {canEdit ? (
+                    <FormField label={attUploading ? 'Uploading...' : 'Upload / Replace Document'} icon="attachment" htmlFor="ins-att">
+                      <ErpInput
+                        id="ins-att"
+                        type="file"
+                        disabled={attUploading}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleUploadSaleAttachment(detail, f);
+                        }}
+                      />
+                    </FormField>
+                  ) : null}
+                  <div className="erp-fg-neutral">Payment proofs appear directly inside the Payments & Allocations tab for each receipt.</div>
                 </div>
               ),
             },
@@ -700,13 +859,18 @@ export function SalesRegisterPage({
               label: 'Transport & Notes',
               icon: 'challan',
               content: (
-                <div className="space-y-1.5 text-xs">
-                  <div>Transporter: <strong>{detail.transporter || '—'}</strong></div>
-                  <div>Vehicle: <strong className="erp-mono">{detail.vehicleNumber || '—'}</strong> • Door Delivery: <strong>{detail.doorDelivery || '—'}</strong></div>
-                  <div>Billing Address: {detail.billingAddress || '—'}</div>
-                  <div>Delivery Address: {detail.deliveryAddress || '—'}</div>
-                  <div>Contact: {detail.contactPerson || '—'} {detail.contactPersonMobile || ''}</div>
-                  <div>Notes: {detail.notes || detail.remarks || '—'}</div>
+                <div className="space-y-2 text-xs">
+                  <div className="erp-card p-3 space-y-1">
+                    <div>Transporter: <strong>{detail.transporter || '—'}</strong> • GSTIN: <strong className="erp-mono">{detail.transporterGstin || '—'}</strong></div>
+                    <div>Vehicle: <strong className="erp-mono">{detail.vehicleNumber || '—'}</strong> • Door Delivery: <strong>{detail.doorDelivery || '—'}</strong></div>
+                    <div>E-Way Bill: <strong className="erp-mono erp-fg-indigo">{detail.ewayBillNo || 'Not Generated'}</strong> • Date: <strong>{detail.ewayBillDate || '—'}</strong> • Distance: <strong>{detail.distanceKm ?? 0} km</strong></div>
+                  </div>
+                  <div className="erp-card p-3 space-y-1">
+                    <div>Billing Address: {detail.billingAddress || '—'}</div>
+                    <div>Delivery Address: {detail.deliveryAddress || '—'}</div>
+                    <div>Contact: {detail.contactPerson || '—'} {detail.contactPersonMobile || ''}</div>
+                    <div>Notes: {detail.notes || detail.remarks || '—'}</div>
+                  </div>
                 </div>
               ),
             },
@@ -715,15 +879,42 @@ export function SalesRegisterPage({
               label: 'Linked Records',
               icon: 'link',
               content: (
-                <div className="space-y-2 text-xs">
-                  <div className="erp-card p-2.5">Invoice ID: <strong className="erp-mono">#{detail.id}</strong> • PO/Order: <strong>{detail.orderNo || '—'}</strong> • Ref: <strong>{detail.referenceNo || '—'}</strong></div>
-                  {settlement ? (
-                    <div className="erp-card p-2.5">
-                      Return Status: <StatusBadge status={settlement.returnStatus ?? 'N/A'} /> • Approved Return: <strong className="erp-mono">{formatInr(settlement.approvedReturnAmount ?? 0)}</strong> • Refunded: <strong className="erp-mono">{formatInr(settlement.settledAmount ?? 0)}</strong>
+                <div className="space-y-3 text-xs">
+                  <div className="erp-card p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>Invoice ID: <strong className="erp-mono">#{detail.id}</strong> • PO/Order: <strong>{detail.orderNo || '—'}</strong> • Ref: <strong>{detail.referenceNo || '—'}</strong></div>
+                    <div className="flex gap-2">
+                      <ErpButton size="sm" roleVariant="secondary" icon="ledger" onClick={() => setPostingSale(detail)}>Posting Flow (GL/Stock/GST)</ErpButton>
+                      <ErpButton size="sm" roleVariant="secondary" icon="audit" onClick={() => setAuditSale(detail)}>Audit Trail</ErpButton>
                     </div>
-                  ) : (
-                    <p className="erp-fg-neutral m-0">No sales returns linked to this invoice.</p>
-                  )}
+                  </div>
+                  <div className="space-y-1.5">
+                    <strong>Returns & Financial Notes</strong>
+                    {settlement ? (
+                      <div className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div>Return Status: <StatusBadge status={settlement.returnStatus ?? 'N/A'} /> • Approved Return: <strong className="erp-mono">{formatInr(settlement.approvedReturnAmount ?? 0)}</strong> • Refunded: <strong className="erp-mono">{formatInr(settlement.settledAmount ?? 0)}</strong></div>
+                        <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'SALES_RETURN', reference: detail.invoiceNo, source: 'Sale Inspector' })}>Open Returns</ErpButton>
+                      </div>
+                    ) : (
+                      <p className="erp-fg-neutral m-0">No sales returns linked to this invoice.</p>
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    <strong>Bank & Statement Reconciliations ({inspectLinkagesQ.data?.linkages?.length ?? 0})</strong>
+                    {(inspectLinkagesQ.data?.linkages ?? []).length === 0 ? (
+                      <p className="erp-fg-neutral m-0">No bank statement allocations linked yet.</p>
+                    ) : (
+                      (inspectLinkagesQ.data?.linkages ?? []).map((lk, i) => (
+                        <div key={`${lk.statementTransactionId ?? i}-${i}`} className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <strong className="erp-mono erp-fg-primary">{lk.statementReference || lk.originalReference || '—'}</strong> • {lk.bankName ?? ''} {lk.bankAccount ?? ''} • {formatBusinessDate(lk.transactionDate)}
+                            {lk.financeVoucherNo ? <> • <StatusBadge status={lk.financeVoucherNo} tone="indigo" /></> : null}
+                            {lk.paymentReference ? <> • <span className="erp-mono">{lk.paymentReference}</span></> : null}
+                          </div>
+                          <strong className="erp-mono erp-fg-success">{formatInr(lk.allocatedAmount ?? 0)}</strong>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               ),
             },
@@ -736,17 +927,24 @@ export function SalesRegisterPage({
                 ]
               : []),
             ...(canEdit && !isInactiveSale(detail) && !isFinanciallyLockedSale(detail)
-              ? [{ id: 'edit', label: 'Edit', icon: 'edit' as const, roleVariant: 'edit' as const, onClick: () => { setInspected(null); onOpenEditor(detail); } }]
+              ? [{ id: 'edit', label: 'Edit Sale', icon: 'edit' as const, roleVariant: 'edit' as const, onClick: () => { setInspected(null); onOpenEditor(detail); } }]
               : []),
+            ...(canDuplicate ? [{ id: 'dup', label: 'Duplicate', icon: 'duplicate' as const, roleVariant: 'secondary' as const, onClick: () => { setInspected(null); void handleDuplicateToEditor(detail); } }] : []),
             ...(!isInactiveSale(detail) && !isApprovalLockedSale(detail) && saleDueAmount(detail) > 0.009
-              ? [{ id: 'pay', label: 'Payment', icon: 'payment' as const, roleVariant: 'save' as const, onClick: () => { setPaymentSale(detail); setInspected(null); } }]
+              ? [{ id: 'pay', label: 'Record Payment', icon: 'payment' as const, roleVariant: 'save' as const, onClick: () => setPaymentSale(detail) }]
               : []),
-            { id: 'pdf', label: 'PDF', icon: 'pdf', roleVariant: 'export', onClick: () => setPreviewDocNo(detail.invoiceNo) },
+            ...(canReturn && !isInactiveSale(detail) && !isApprovalLockedSale(detail)
+              ? [{ id: 'ret', label: 'Sales Return', icon: 'return' as const, roleVariant: 'warning' as const, onClick: () => setReturnSale(detail) }]
+              : []),
+            { id: 'pdf', label: 'Tax Invoice PDF', icon: 'pdf', roleVariant: 'export', onClick: () => setPreviewDocNo(detail.invoiceNo) },
             { id: 'excel', label: 'Excel', icon: 'excel', roleVariant: 'export', onClick: () => void handleDownload(detail, 'XLSX') },
             ...(canEmail && !isInactiveSale(detail) && !isApprovalLockedSale(detail)
               ? [{ id: 'email', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, onClick: () => setEmailSale(detail) }]
               : []),
             { id: 'bc', label: 'Barcode', icon: 'barcode', roleVariant: 'secondary', onClick: () => setBarcodeSale(detail) },
+            { id: 'audit', label: 'Audit Trail', icon: 'audit', roleVariant: 'secondary', onClick: () => setAuditSale(detail) },
+            { id: 'flow', label: 'Posting Flow', icon: 'ledger', roleVariant: 'primary', onClick: () => setPostingSale(detail) },
+            { id: 'eway', label: 'E-Way Bill', icon: 'challan', roleVariant: 'secondary', onClick: () => setEwaySale(detail) },
           ]}
           onCopyNumber={() => {
             void navigator.clipboard?.writeText(detail.invoiceNo);
@@ -756,7 +954,43 @@ export function SalesRegisterPage({
         />
       ) : null}
 
-      {paymentSale ? <PaymentRecordModal open onClose={() => setPaymentSale(null)} documentType="SALE" documentId={paymentSale.id} documentNo={paymentSale.invoiceNo} partyName={partyNameOf(paymentSale.customer)} dueAmount={saleDueAmount(paymentSale)} /> : null}
+      {paymentSale ? (
+        <PaymentRecordModal
+          open
+          onClose={() => setPaymentSale(null)}
+          documentType="SALE"
+          documentId={paymentSale.id}
+          documentNo={paymentSale.invoiceNo}
+          partyName={partyNameOf(paymentSale.customer)}
+          partyEmail={partyEmailOf(paymentSale.customer)}
+          partyPhone={partyPhoneOf(paymentSale.customer)}
+          invoiceDate={paymentSale.invoiceDate}
+          dueDate={paymentSale.dueDate}
+          totalAmount={paymentSale.totalAmount ?? 0}
+          paidAmount={paymentSale.paidAmount ?? 0}
+          dueAmount={saleDueAmount(paymentSale)}
+          emailSent={Boolean(paymentSale.emailSent)}
+          whatsappSent={Boolean(paymentSale.whatsappSent)}
+        />
+      ) : null}
+      {postingSale ? <PostingFlowModal open docType="SALE" docNo={postingSale.invoiceNo} onClose={() => setPostingSale(null)} /> : null}
+      {multiBillOpen ? <MultiBillReceiptModal open documentType="SALE" onClose={() => setMultiBillOpen(false)} /> : null}
+      <ModalFrame open={Boolean(ewaySale)} size="sm" title={`E-Way Bill & Transit — ${ewaySale?.invoiceNo ?? ''}`} icon="challan" onClose={() => setEwaySale(null)}>
+        {ewaySale ? (
+          <div className="space-y-2 text-xs">
+            <div className="erp-card p-3 space-y-1">
+              <div>E-Way Bill No.: <strong className="erp-mono erp-fg-primary">{ewaySale.ewayBillNo || 'Not Generated'}</strong></div>
+              <div>E-Way Bill Date: <strong>{ewaySale.ewayBillDate || '—'}</strong></div>
+              <div>Distance: <strong>{ewaySale.distanceKm ?? 0} km</strong></div>
+              <div>Transporter: <strong>{ewaySale.transporter || '—'}</strong> ({ewaySale.transporterGstin || '—'})</div>
+              <div>Vehicle No.: <strong className="erp-mono">{ewaySale.vehicleNumber || '—'}</strong></div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <ErpButton roleVariant="ghost" size="sm" onClick={() => setEwaySale(null)}>Close</ErpButton>
+            </div>
+          </div>
+        ) : null}
+      </ModalFrame>
       {previewDocNo ? <OfficialDocPreviewModal open onClose={() => setPreviewDocNo(null)} type="SALE" docNumber={previewDocNo} /> : null}
       {emailSale ? (
         <EmailDispatchModal

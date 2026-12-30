@@ -17,6 +17,7 @@ import { downloadOfficialDocument } from '../../core/documents/officialDocs';
 import { useLookupValues } from '../../core/lookups/useLookups';
 import { SalesReturnsPage } from './SalesReturnsPage';
 import { DispatchBarcodeModal, EmailDispatchModal, OfficialDocPreviewModal, WhatsappDispatchModal } from './components/SalesDialogs';
+import { PostingFlowModal } from './components/PostingFlowModal';
 
 const FALLBACK_REASONS = ['Sales Return', 'Rate Difference', 'Post-Sale Discount', 'Correction'] as const;
 const FALLBACK_GST_RATES = ['0', '5', '12', '18', '28'] as const;
@@ -67,6 +68,7 @@ export function CreditNotesPage() {
   const [emailCtx, setEmailCtx] = useState<{ note: CreditNoteDto; returnNo: string; entityId: number; recipient: string } | null>(null);
   const [waCtx, setWaCtx] = useState<{ note: CreditNoteDto; returnNo: string; docId: number; rowVersion: number; phone: string } | null>(null);
   const [barcodeNote, setBarcodeNote] = useState<CreditNoteDto | null>(null);
+  const [postingCnNo, setPostingCnNo] = useState<string | null>(null);
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
@@ -319,6 +321,7 @@ export function CreditNotesPage() {
               ...(canWhatsapp ? [{ id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp' as const, onSelect: () => void openLinkedWa(row.original, returnRef) }] : []),
             ] : []),
             ...(canPrint ? [{ id: 'bc', label: 'Print Barcode', icon: 'barcode' as const, dividerBefore: !returnRef, onSelect: () => setBarcodeNote(row.original) }] : []),
+            { id: 'flow', label: 'View Posting Flow (GL/Stock/GST)', icon: 'ledger', onSelect: () => setPostingCnNo(row.original.creditNoteNo ?? null) },
             ...(canCancel && !isLocked ? [{ id: 'cancel', label: 'Cancel Note', icon: 'cancel' as const, dividerBefore: true, onSelect: () => setConfirmState({ title: 'Cancel Credit Note', message: `Cancel ${row.original.creditNoteNo}? This will reverse GL postings and adjust inventory.`, onConfirm: () => cancelMut.mutate(row.original.id ?? 0) }) }] : []),
             ...(canDelete && !isDeleted ? [{ id: 'del', label: 'Delete Note', icon: 'delete' as const, onSelect: () => setConfirmState({ title: 'Delete Credit Note', message: `Delete ${row.original.creditNoteNo}? This voids the credit note, reverses GL postings, and restores inventory.`, onConfirm: () => delMut.mutate(row.original.id ?? 0) }) }] : []),
           ];
@@ -468,9 +471,12 @@ export function CreditNotesPage() {
           },
         ] : []}
         dockActions={[
+          ...(inspected?.creditNoteNo ? [{ id: 'flow', label: 'Posting Flow', icon: 'ledger' as const, roleVariant: 'primary' as const, onClick: () => setPostingCnNo(inspected.creditNoteNo ?? null) }] : []),
+          ...(inspected && canPrint ? [{ id: 'bc', label: 'Barcode', icon: 'barcode' as const, roleVariant: 'secondary' as const, onClick: () => setBarcodeNote(inspected) }] : []),
           { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspectedRow(null) },
         ]}
       />
+      {postingCnNo ? <PostingFlowModal open docType="CREDIT_NOTE" docNo={postingCnNo} onClose={() => setPostingCnNo(null)} /> : null}
 
       <ModalFrame open={createOpen} size="lg" title="Create Credit Note" icon="sales" onClose={() => setCreateOpen(false)}>
         <form

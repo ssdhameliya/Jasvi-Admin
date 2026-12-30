@@ -8,6 +8,7 @@ import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
+import { triggerCsvDownload } from '../../core/export/exportCsv';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import type { QuotationPageDto, QuoteDto, QuoteLineDto, WarehouseDto } from '../../core/api/salesTypes';
@@ -271,8 +272,21 @@ export function QuotationsPage() {
         subtitle="Manage all quotations, follow-ups, conversion and customer communication"
         icon="quotation"
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {canCreate ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setEditorState({ open: true })}>New Quotation</ErpButton> : null}
+            {canExport ? (
+              <ErpButton
+                roleVariant="export"
+                size="sm"
+                icon="excel"
+                onClick={() => {
+                  const rowsOut = (query.data?.rows ?? []).map((r) => [r.no, r.date ?? '', r.customer, String(r.amount ?? 0), r.valid ?? '', r.status ?? '', r.followUp ?? '', r.sourceEnquiryNo ?? '', r.converted ?? '', r.salesperson ?? '', r.createdBy ?? '']);
+                  triggerCsvDownload('quotations-register.csv', ['Quotation No.', 'Date', 'Customer', 'Amount', 'Valid Upto', 'Status', 'Follow Up', 'Enquiry Ref', 'Converted To', 'Sales Person', 'Created By'], rowsOut);
+                }}
+              >
+                Export CSV
+              </ErpButton>
+            ) : null}
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }

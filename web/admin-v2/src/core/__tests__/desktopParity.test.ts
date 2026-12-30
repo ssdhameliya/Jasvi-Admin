@@ -11,8 +11,9 @@ function extractHeaders(fileRel: string): string[] {
 }
 
 describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
-  it('SalesRegisterPage matches exact 15 SalesList.fxml headers and order', () => {
-    expect(extractHeaders('features/sales/SalesRegisterPage.tsx')).toEqual([
+  it('SalesRegisterPage matches exact 15 SalesList.fxml + 15 Inspector Consignment Items headers', () => {
+    const all = extractHeaders('features/sales/SalesRegisterPage.tsx');
+    expect(all.slice(0, 15)).toEqual([
       'Invoice No.',
       'Date',
       'Customer',
@@ -28,6 +29,23 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
       'Return Status',
       'Email',
       'Actions',
+    ]);
+    expect(all.slice(15, 30)).toEqual([
+      '#',
+      'Item Code',
+      'Item Description',
+      'HSN / SAC',
+      'Unit',
+      'Godown',
+      'Quantity',
+      'Rate',
+      'Discount',
+      'GST %',
+      'GST Amount',
+      'Line Total',
+      'Unit Cost',
+      'Line Profit',
+      'Margin %',
     ]);
   });
 
@@ -113,5 +131,33 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(resolveDeepLinkTarget({ reference: 'ENQ-001' })?.view).toBe('enquiries');
     expect(resolveDeepLinkTarget({ reference: 'PRF-100', moduleKey: 'SALE' })?.view).toBe('sales');
     expect(resolveDeepLinkTarget({ reference: 'JV-0042' })?.view).toBe('finance');
+  });
+
+  it('Tables use auto layout + min-width 100% so wide registers never clip headers', () => {
+    const css = readSrc('styles/tables.css');
+    expect(css).toContain('table-layout: auto');
+    expect(css).toContain('min-width: 100%');
+  });
+
+  it('PostingFlowModal & MultiBillReceiptModal are wired across Sales stack', () => {
+    expect(readSrc('features/sales/SalesRegisterPage.tsx')).toContain('<PostingFlowModal');
+    expect(readSrc('features/sales/SalesRegisterPage.tsx')).toContain('<MultiBillReceiptModal');
+    expect(readSrc('features/sales/SalesReturnsPage.tsx')).toContain('<PostingFlowModal');
+    expect(readSrc('features/sales/CreditNotesPage.tsx')).toContain('<PostingFlowModal');
+    expect(readSrc('features/sales/components/SalesDialogs.tsx')).toContain('<PostingFlowModal');
+  });
+
+  it('SalesRegisterPage exposes all 20 Desktop row actions', () => {
+    const src = readSrc('features/sales/SalesRegisterPage.tsx');
+    for (const label of [
+      'View Sale', 'Audit Trail', 'Edit Sale', 'View / Print Tax Invoice',
+      'Print Dispatch Barcode Label', 'View / Download Excel', 'Send Email',
+      'Send WhatsApp', 'View / Record Payments', 'View Linkages',
+      'Attach Document...', 'Create Sales Return', 'View Returns & Approvals',
+      'View Posting Flow (GL/Stock/GST)', 'View Live Bill Status',
+      'Copy Live Status Link', 'E-Way Bill & Transit', 'Cancel Sale', 'Delete Sale',
+    ]) {
+      expect(src).toContain(label);
+    }
   });
 });
