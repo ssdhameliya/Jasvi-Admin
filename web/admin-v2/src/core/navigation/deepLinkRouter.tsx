@@ -83,7 +83,13 @@ export function resolveDeepLinkTarget(input: {
   let view: DeepLinkView | null = null;
   let canonical = rawMod;
 
-  if (upperRef.startsWith('PRF')) {
+  if (rawMod === 'SALE_EDITOR') {
+    view = 'sale-editor';
+    canonical = 'SALE_EDITOR';
+  } else if (rawMod === 'PURCHASE_EDITOR') {
+    view = 'purchase-editor';
+    canonical = 'PURCHASE_EDITOR';
+  } else if (upperRef.startsWith('PRF')) {
     view = rawMod.includes('PURCH') || fxml.includes('purchase') ? 'purchases' : 'sales';
     canonical = view === 'purchases' ? 'PURCHASE' : 'SALE';
   } else if (upperRef.startsWith('JV')) {

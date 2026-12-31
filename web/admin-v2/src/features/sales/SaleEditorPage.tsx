@@ -30,6 +30,7 @@ import { addDaysToIso, formatBusinessDate, formatInr, todayBusinessIso } from '.
 import { handleWorkflowEnterKey } from '../../core/keyboard/shortcuts';
 import { calculateDocumentTotals, calculateLine } from '../../core/math/calculationEngine';
 import { useSettings } from '../../core/settings/settingsStore';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { DispatchBarcodeModal } from './components/SalesDialogs';
 
 interface MasterItemDto {
@@ -266,6 +267,37 @@ export function SaleEditorPage({
   const [godownSwitchMsg, setGodownSwitchMsg] = useState<string | null>(null);
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   const [newCustForm, setNewCustForm] = useState({ name: '', phone: '', email: '', gstin: '', address: '' });
+
+  const { pending, consumeForView } = useDeepLink();
+  useEffect(() => {
+    if (initialSale || !pending || pending.view !== 'sale-editor' || !pending.reference) return;
+    if (customerList.length === 0 && (itemsQ.data ?? []).length === 0) return;
+    const ref = pending.reference.trim();
+    const matchedCust =
+      (pending.recordId != null ? customerList.find((c) => String(c.id) === String(pending.recordId)) : undefined) ??
+      customerList.find((c) => c.partyCode === ref);
+    if (matchedCust?.id) {
+      setSelectedCustomerId(String(matchedCust.id));
+      consumeForView('sale-editor');
+      return;
+    }
+    const matchedItem = (itemsQ.data ?? []).find((it) => it.itemCode === ref);
+    if (matchedItem) {
+      setEntryLine((prev) => ({
+        ...prev,
+        itemCode: matchedItem.itemCode,
+        itemDescription: matchedItem.description ?? '',
+        itemCategory: matchedItem.category ?? '',
+        itemHsn: matchedItem.hsn ?? '',
+        itemUnit: matchedItem.unit ?? 'NOS',
+        rate: String(matchedItem.sellingPrice ?? 0),
+        gstPercent: String(matchedItem.gst ?? 18),
+        discountPercent: String(matchedItem.discountPercent ?? 0),
+        unitCostSnapshot: Number(matchedItem.purchasePrice ?? 0),
+      }));
+      consumeForView('sale-editor');
+    }
+  }, [initialSale, pending, consumeForView, customerList, itemsQ.data]);
 
   useEffect(() => {
     const errs: string[] = [];
