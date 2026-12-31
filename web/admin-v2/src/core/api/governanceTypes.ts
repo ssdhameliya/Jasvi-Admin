@@ -150,6 +150,8 @@ export interface MakerCheckerRequestRow {
   beforeSnapshotJson?: string;
   payloadJson?: string;
   revisionComment?: string;
+  summaryText?: string;
+  createdAt?: string;
   submittedAt?: string;
 }
 

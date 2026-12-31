@@ -4,6 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
 import { ErpButton, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
@@ -13,6 +14,7 @@ import { apiRequest } from '../../core/api/httpClient';
 import { type EnquiryPageDto, type EnquiryRowDto } from '../../core/api/salesTypes';
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDateTime } from '../../core/clock/businessClock';
+import { triggerCsvDownload } from '../../core/export/exportCsv';
 import { useSettings } from '../../core/settings/settingsStore';
 import { validateGstin } from '../../core/validation/gstin';
 import { QuotationEditorPage } from './QuotationEditorPage';
@@ -341,6 +343,7 @@ export function EnquiriesPage() {
           <div className="flex gap-2">
             <ErpButton roleVariant={tab === 'RFQ_ALL' ? 'primary' : 'ghost'} size="sm" onClick={() => { setTab('RFQ_ALL'); setPage(1); setStatusFilter(''); }}>Enquiries & RFQs</ErpButton>
             <ErpButton roleVariant={tab === 'FEEDBACK' ? 'primary' : 'ghost'} size="sm" onClick={() => { setTab('FEEDBACK'); setPage(1); setStatusFilter(''); }}>Client Feedback</ErpButton>
+            <ExportMenu onExportExcel={() => triggerCsvDownload('enquiries.csv', ['Ref #', 'Date', 'Type', 'Company', 'Phone', 'Email', 'City/State', 'Status'], rows.map((r) => [r.enquiryNo, r.createdAt ?? '', r.enquiryType ?? '', r.companyName ?? '', r.phone ?? '', r.email ?? '', r.cityState ?? '', r.status ?? '']))} />
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }

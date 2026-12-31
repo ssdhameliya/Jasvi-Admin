@@ -509,7 +509,7 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
             roleVariant="view"
             icon="view"
             onClick={() => setInspectDiag({
-              title: row.original.message.slice(0, 80),
+              title: String(row.original.message ?? '').slice(0, 80),
               level: row.original.level,
               component: row.original.component,
               message: row.original.message,
@@ -650,7 +650,7 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
                       <option value="SHORT_SHIPMENT">SHORT_SHIPMENT</option>
                     </ErpSelect>
                   </div>
-                  <ErpDataTable data={matchRows} columns={matchCols} emptyMessage="No 3-way match logs yet." />
+                  <ErpDataTable data={matchRows} columns={matchCols} onRowClick={(r) => setInspectMatch(r)} emptyMessage="No 3-way match logs yet." />
                 </div>
               ) : autoTab === 'REORDERS' ? (
                 <div className="space-y-2">
@@ -713,7 +713,7 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
                   <option value="INFO">INFO Only</option>
                 </ErpSelect>
               </div>
-              <ErpDataTable data={diagRows} columns={diagCols} emptyMessage="No diagnostic events found." />
+              <ErpDataTable data={diagRows} columns={diagCols} onRowClick={(r) => setInspectDiag({ title: String(r.message ?? '').slice(0, 80), level: r.level, component: r.component, message: r.message, guidance: r.guidance, trace: r.trace })} emptyMessage="No diagnostic events found." />
             </div>
           ) : (
             <div className="erp-card p-6 space-y-3 text-xs">

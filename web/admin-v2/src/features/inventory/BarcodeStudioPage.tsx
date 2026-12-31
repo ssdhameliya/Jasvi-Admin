@@ -4,6 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
 import { ErpButton, ErpInput, FormField, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
@@ -11,6 +12,7 @@ import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import type { BarcodeScanLogDto, DesktopBarcodeItemDto } from '../../core/api/inventoryTypes';
 import { formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
+import { triggerCsvDownload } from '../../core/export/exportCsv';
 import { DispatchBarcodeModal } from '../sales/components/SalesDialogs';
 
 function generateEan13(): string {
@@ -148,6 +150,7 @@ export function BarcodeStudioPage() {
             <ErpButton size="sm" roleVariant="secondary" icon="barcode" onClick={() => setOrderPickerOpen(true)}>Order Dispatch Label</ErpButton>
             <ErpButton size="sm" roleVariant="primary" icon="print" disabled={!filtered.length} onClick={() => { if (filtered[0]) setPreviewDoc({ code: filtered[0].barcode || filtered[0].itemCode, name: filtered[0].itemName }); }}>Print Thermal Labels</ErpButton>
             <ErpButton size="sm" roleVariant="secondary" icon="print" onClick={() => window.print()}>Print A4 Sheet</ErpButton>
+            <ExportMenu onExportExcel={() => triggerCsvDownload('barcode-studio.csv', ['Item Code', 'Item Name', 'Barcode', 'Category', 'Selling Price'], filtered.map((i) => [i.itemCode, i.itemName, i.barcode ?? '', i.category ?? '', i.sellingPrice ?? 0]))} />
           </form>
         }
         kpis={<KpiCardRow items={kpis} />}

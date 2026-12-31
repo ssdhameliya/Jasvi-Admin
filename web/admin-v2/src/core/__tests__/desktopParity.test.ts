@@ -512,4 +512,35 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(comp).toContain('o.batchReference');
     expect(comp).toContain("'documents'");
   });
+
+  it('Waves 1-3 parity locks: UserAccess matrix, Remote QR, MakerChecker Policy, Settlements Allocator, TeamChat & Governance guard', () => {
+    const ua = readSrc('features/access/UserAccessPage.tsx');
+    expect(ua).toContain('/api/admin/permissions/targets');
+    expect(ua).toContain('/api/admin/registration-role');
+    expect(ua).toContain('Apply Template');
+    expect(ua).toContain('Copy From Role');
+
+    const sa = readSrc('features/superadmin/SuperAdminPage.tsx');
+    expect(sa).toContain('/api/remote-access/qr-image');
+    expect(sa).toContain('ExportMenu');
+
+    const mc = readSrc('features/governance/MakerCheckerPage.tsx');
+    expect(mc).toContain('/api/maker-checker/policy/full');
+    expect(mc).toContain('/api/maker-checker/bulk-decision');
+    expect(mc).toContain('return-revision');
+    expect(mc).toContain('Policy Matrix');
+
+    const st = readSrc('features/finance/components/AgingSettlementsView.tsx');
+    expect(st).toContain('/api/settlements/open-bills');
+    expect(st).toContain('/api/settlements/multi-allocate');
+    expect(st).toContain('/api/settlements/adjust-advance');
+
+    const ch = readSrc('features/collab/CollabAiPage.tsx');
+    expect(ch).toContain('/api/chat/channels/direct');
+    expect(ch).toContain('/api/chat/channels/group');
+    expect(ch).not.toContain('placeholder="Real-time channel composer connects via /api/chat/stream" disabled');
+
+    const gov = readSrc('features/governance/GovernancePage.tsx');
+    expect(gov).toContain("String(row.original.message ?? '').slice(0, 80)");
+  });
 });

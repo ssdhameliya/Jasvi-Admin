@@ -11,6 +11,7 @@ import {
   StatusBadge,
 } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { AuditTimelineDrawer, DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
@@ -18,6 +19,7 @@ import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import type { DebitNoteDto, PurchaseDto } from '../../core/api/purchaseTypes';
 import type { MasterPartyDto } from '../../core/api/salesTypes';
+import { triggerCsvDownload } from '../../core/export/exportCsv';
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
@@ -288,6 +290,7 @@ export function DebitNotesPage() {
         actions={
           <div className="flex flex-wrap gap-2">
             <ErpButton size="sm" roleVariant="create" icon="create" disabled={!canCreate} onClick={() => setCreateOpen(true)}>New Return / Debit Note</ErpButton>
+            <ExportMenu onExportExcel={() => triggerCsvDownload('debit-notes.csv', ['Debit Note #', 'Date', 'Supplier', 'Bill Ref', 'Total'], filtered.map((d) => [d.debitNoteNo, d.noteDate ?? '', d.supplierName ?? '', d.originalBillNo ?? '', d.totalAmount ?? 0]))} />
             <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }
