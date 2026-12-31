@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
@@ -415,11 +416,11 @@ export function CustomersPage() {
               {canDelete ? <ErpButton size="sm" roleVariant="delete" icon="delete" disabled={!selectedRow || selectedRow.realId == null} onClick={() => { if (selectedRow && selectedRow.realId != null) setConfirmState({ title: 'Delete Customer', message: `Delete customer "${selectedRow.name}"?`, onConfirm: () => deleteMut.mutate({ ...selectedRow, id: selectedRow.realId }) }); }}>Delete</ErpButton> : null}
               <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
               <ErpButton size="sm" roleVariant="secondary" icon="import" onClick={() => openDeepLink({ moduleKey: 'IMPORT', reference: 'customers', source: 'Customers Master' })}>Import Excel</ErpButton>
-              <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportCustomersCsv}>Export Excel</ErpButton>
+              <ExportMenu onExportExcel={exportCustomersCsv} />
             </div>
           </div>
         }
-        content={<ErpDataTable data={filtered} columns={columns} onRowClick={(row) => setSelectedRow(row)} onExportCsv={exportCustomersCsv} emptyMessage={query.isLoading ? 'Loading customers...' : 'No customers found.'} />}
+        content={<ErpDataTable data={filtered} columns={columns} onRowClick={(row) => setSelectedRow(row)} hideCsvButton onExportCsv={exportCustomersCsv} emptyMessage={query.isLoading ? 'Loading customers...' : 'No customers found.'} />}
       />
 
       <ModalFrame open={Boolean(editModal)} size="lg" title={isEditingCustomer ? 'Edit Customer' : 'Add Customer'} icon="customer" onClose={() => setEditModal(null)}>

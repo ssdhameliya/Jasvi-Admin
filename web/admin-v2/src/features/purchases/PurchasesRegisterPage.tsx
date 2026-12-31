@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import {
   ErpButton,
   ErpDatePicker,
@@ -651,9 +652,15 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
             <div className="flex flex-wrap items-center justify-between gap-2">
               <QuickDatePresetsBar value={preset} onChange={(p) => { setPreset(p); setFromDate(''); setToDate(''); setPage(1); }} />
               <div className="flex flex-wrap gap-2">
-                <ErpButton roleVariant="export" size="sm" icon="excel" disabled={!canExport || exporting} onClick={() => void exportAllFiltered('CSV')}>{exporting ? 'Exporting...' : 'Export All Excel'}</ErpButton>
-                <ErpButton roleVariant="export" size="sm" icon="pdf" disabled={!canExport || exporting} onClick={() => void exportAllFiltered('PDF')}>Export All PDF</ErpButton>
-                <ErpButton roleVariant="primary" size="sm" icon="print" onClick={() => window.print()}>Print</ErpButton>
+                {canExport ? (
+                  <ExportMenu
+                    exporting={exporting}
+                    onExportExcel={() => void exportAllFiltered('CSV')}
+                    onExportPdf={() => void exportAllFiltered('PDF')}
+                  />
+                ) : (
+                  <ExportMenu />
+                )}
                 <ErpButton roleVariant="secondary" size="sm" icon="filter" onClick={resetFilters}>Reset</ErpButton>
                 <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
               </div>
@@ -670,6 +677,7 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
             onPageChange={setPage}
             onPageSizeChange={(n) => { setPageSize(n); setPage(1); }}
             highlightedRowId={highlightedRowId}
+            hideCsvButton
             onExportCsv={() => void exportAllFiltered('CSV')}
             footerTotals={{
               invoiceNo: 'Totals',

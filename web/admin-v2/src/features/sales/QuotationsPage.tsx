@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
@@ -275,18 +276,15 @@ export function QuotationsPage() {
           <div className="flex flex-wrap gap-2">
             {canCreate ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setEditorState({ open: true })}>New Quotation</ErpButton> : null}
             {canExport ? (
-              <ErpButton
-                roleVariant="export"
-                size="sm"
-                icon="excel"
-                onClick={() => {
+              <ExportMenu
+                onExportExcel={() => {
                   const rowsOut = (query.data?.rows ?? []).map((r) => [r.no, r.date ?? '', r.customer, String(r.amount ?? 0), r.valid ?? '', r.status ?? '', r.followUp ?? '', r.sourceEnquiryNo ?? '', r.converted ?? '', r.salesperson ?? '', r.createdBy ?? '']);
                   triggerCsvDownload('quotations-register.csv', ['Quotation No.', 'Date', 'Customer', 'Amount', 'Valid Upto', 'Status', 'Follow Up', 'Enquiry Ref', 'Converted To', 'Sales Person', 'Created By'], rowsOut);
                 }}
-              >
-                Export CSV
-              </ErpButton>
-            ) : null}
+              />
+            ) : (
+              <ExportMenu />
+            )}
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }

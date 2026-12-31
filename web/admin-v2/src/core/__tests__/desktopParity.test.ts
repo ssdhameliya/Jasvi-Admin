@@ -262,19 +262,59 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     ]);
     expect(readSrc('App.tsx')).toContain('Downloads & Transfers');
     expect(readSrc('features/purchases/PurchasesRegisterPage.tsx')).not.toContain('setPdfDoc(rows[0])');
-    expect(readSrc('features/purchases/PurchasesRegisterPage.tsx')).toContain('Export All PDF');
-    expect(readSrc('features/sales/SalesRegisterPage.tsx')).toContain('Export All PDF');
+    expect(readSrc('features/purchases/PurchasesRegisterPage.tsx')).toContain('<ExportMenu');
+    expect(readSrc('features/sales/SalesRegisterPage.tsx')).toContain('<ExportMenu');
+    expect(readSrc('components/erp/ExportMenu.tsx')).toContain('Export Excel (All Filtered)');
+    expect(readSrc('components/erp/ExportMenu.tsx')).toContain('Export PDF (All Filtered)');
+    expect(readSrc('components/erp/ExportMenu.tsx')).toContain('Print Register');
+    expect(readSrc('components/erp/ExportMenu.tsx')).toContain('Downloads & Transfer Center');
+    expect(readSrc('features/downloads/DownloadsPage.tsx')).toContain('Download Copy');
+    expect(readSrc('features/downloads/DownloadsPage.tsx')).toContain('Preview PDF');
+    expect(readSrc('features/downloads/DownloadsPage.tsx')).toContain('Retry / Regenerate');
+    expect(readSrc('features/downloads/DownloadsPage.tsx')).toContain('hideCsvButton');
   });
 
-  it('AppShell matches Desktop auto-hide sidebar (0px, 14px hover-peek, 250ms delay, slim scrollbar)', () => {
+  it('AppShell matches Desktop auto-hide sidebar (default hidden, 0px, full-height 14px hover-peek, 250ms delay, slim scrollbar)', () => {
     const shell = readSrc('components/layout/AppShell.tsx');
     const css = readSrc('styles/dialogs.css');
     expect(shell).toContain('jasvi.admin.sidebarVisible');
+    expect(shell).toContain('saved === null ? false');
     expect(shell).toContain('HOVER_HIDE_DELAY_MS = 250');
     expect(shell).toContain('erp-sidebar-edge-trigger');
     expect(css).toContain('grid-template-columns: 0 1fr');
+    expect(css).toContain('top: 0;\n  bottom: 0;');
     expect(css).toContain('width: 14px');
     expect(css).toContain('scrollbar-width: thin');
+  });
+
+  it('Central Template Engine (20 canonical keys), TemplatesStudioModal, EmailPanel Outbox fix & WhatsappPanel Test WA are locked', () => {
+    const eng = readSrc('core/comms/templateEngine.ts');
+    for (const k of [
+      'sale', 'quote', 'purchase', 'payment', 'purchase_remittance',
+      'refund_confirmation', 'sales_return', 'purchase_return', 'aging_collection', 'enquiry_client_ack',
+      'auth_otp', 'mfa_enrollment', 'security_lock_superadmin', 'security_lock_admin', 'security_unlock',
+      'security_recovery_reset', 'briefing_dispatch', 'storage_alert', 'scheduled_report', 'smtp_test',
+    ]) {
+      expect(eng).toContain(`key: '${k}'`);
+    }
+    const emailPanel = readSrc('features/settings/panels/EmailPanel.tsx');
+    expect(emailPanel).toContain('recipientTo');
+    expect(emailPanel).toContain('OutboxSummary');
+    expect(emailPanel).toContain('TemplatesStudioModal');
+    expect(emailPanel).toContain('EMAIL_FORMAT_MODE_KEY');
+    expect(emailPanel).not.toContain('row.toEmail');
+
+    const waPanel = readSrc('features/settings/panels/WhatsappPanel.tsx');
+    expect(waPanel).toContain('Send Test WhatsApp');
+    expect(waPanel).toContain('TemplatesStudioModal');
+    expect(waPanel).toContain('/api/authority/whatsapp/send-text');
+
+    const dialogs = readSrc('features/sales/components/SalesDialogs.tsx');
+    expect(dialogs).toContain('resolveEmailTemplate');
+    expect(dialogs).toContain('resolveWhatsappTemplate');
+    expect(dialogs).toContain('buildExecutiveEmailHtml');
+    expect(dialogs).toContain('roleVariant="primary" icon="send"');
+    expect(dialogs).not.toContain('roleVariant="comms" icon="send"');
   });
 
   it('ItemMasterPage, InventoryGodownPage, BarcodeStudioPage, and DataImportPage match Desktop FXMLs and DTOs', () => {

@@ -254,8 +254,8 @@
 
 .erp-sidebar-edge-trigger {
   position: fixed;
-  top: 3.35rem;
-  bottom: 2rem;
+  top: 0;
+  bottom: 0;
   left: 0;
   width: 14px;
   z-index: 55;
@@ -280,8 +280,8 @@
 
 .erp-sidebar[data-peek='true'] {
   position: fixed;
-  top: 3.35rem;
-  bottom: 2rem;
+  top: 0;
+  bottom: 0;
   left: 0;
   width: 15.5rem;
   z-index: 60;

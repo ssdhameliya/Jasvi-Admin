@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import {
   ErpButton,
   ErpInput,
@@ -290,7 +291,7 @@ export function ItemMasterPage() {
               <ErpButton roleVariant="secondary" size="sm" icon="filter" onClick={() => setSearch('')}>Reset</ErpButton>
               <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
               <ErpButton roleVariant="secondary" size="sm" icon="import" onClick={() => openDeepLink({ moduleKey: 'IMPORT', reference: 'items', source: 'Item Master' })}>Import Excel</ErpButton>
-              <ErpButton roleVariant="export" size="sm" icon="excel" onClick={exportCsv}>Export Excel</ErpButton>
+              <ExportMenu onExportExcel={exportCsv} />
             </div>
             {selectedCodes.length > 0 ? (
               <div className="flex items-center gap-2 text-xs">
@@ -308,6 +309,7 @@ export function ItemMasterPage() {
             data={filtered.map((r, i) => ({ ...r, id: r.id ?? i }))}
             columns={columns}
             onRowClick={(r) => setSelectedRow(r)}
+            hideCsvButton
             onExportCsv={exportCsv}
             emptyMessage={query.isLoading ? 'Loading items...' : 'No items found.'}
           />

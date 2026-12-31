@@ -10,6 +10,16 @@ import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/c
 import { useAuth } from '../../../core/auth/permissions';
 import { useLookupValues } from '../../../core/lookups/useLookups';
 import { useSettings } from '../../../core/settings/settingsStore';
+import {
+  TEMPLATE_CATALOG,
+  buildExecutiveEmailHtml,
+  emailBodyKey,
+  emailSubjectKey,
+  resolveEmailTemplate,
+  resolveTemplateKeyForEntity,
+  resolveWhatsappTemplate,
+  whatsappBodyKey,
+} from '../../../core/comms/templateEngine';
 import type { BarcodePreviewDto, PaymentRowDto, ReturnableLineDto } from '../../../core/api/salesTypes';
 
 const ALLOWED_PROOF_EXT = /\.(pdf|png|jpe?g)$/i;
@@ -51,8 +61,12 @@ export function EmailDispatchModal({
   const [cc, setCc] = useState('');
   const [bcc, setBcc] = useState('');
   const [showCcBcc, setShowCcBcc] = useState(false);
+  const [selectedTpl, setSelectedTpl] = useState(() => resolveTemplateKeyForEntity(entityType));
   const [subject, setSubject] = useState(defaultSubject);
   const [body, setBody] = useState(defaultBody);
+  const [formatMode, setFormatMode] = useState<'HTML' | 'STANDARD'>('HTML');
+  const [senderEmail, setSenderEmail] = useState<string | undefined>(undefined);
+  const [senderDisplayName, setSenderDisplayName] = useState<string | undefined>(undefined);
   const [attachPdf, setAttachPdf] = useState(Boolean(renderType));
   const [modeTab, setModeTab] = useState<'EDIT' | 'PREVIEW'>('EDIT');
   const [liveOp, setLiveOp] = useState<{ open: boolean; stage: 1 | 2 | 3; message: string; progress?: number; logs: string[]; failed: boolean }>({
@@ -63,21 +77,60 @@ export function EmailDispatchModal({
     failed: false,
   });
   const { pushToast } = useToast();
-  const { state: settings } = useSettings();
+  const { state: settings, getSetting } = useSettings();
+  const emailTemplates = TEMPLATE_CATALOG.filter((t) => t.supportsEmail);
+
+  const buildTokens = () => ({
+    CompanyName: settings.companyName,
+    DocumentNo: referenceNo,
+    DocumentDate: formatBusinessDate(todayBusinessIso()),
+    DueDate: formatBusinessDate(todayBusinessIso()),
+    PartyName: entityType === 'PURCHASE' || entityType === 'PURCHASE_RETURN' || entityType === 'DEBIT_NOTE' ? 'Supplier' : 'Customer',
+    CustomerName: 'Customer',
+    SupplierName: 'Supplier',
+    TotalAmount: '',
+    PaidAmount: '',
+    BalanceAmount: '',
+    Recipient: recipient,
+    Timestamp: formatBusinessDate(todayBusinessIso()),
+  });
+
+  const applyTemplateByKey = (tplKey: string, preferDefaultProps: boolean) => {
+    const resolved = resolveEmailTemplate(tplKey, getSetting, buildTokens());
+    const hasCustomSub = getSetting(emailSubjectKey(tplKey), '').trim().length > 0;
+    const hasCustomBody = getSetting(emailBodyKey(tplKey), '').trim().length > 0;
+    setFormatMode(resolved.formatMode);
+    setSenderEmail(resolved.senderEmail);
+    setSenderDisplayName(resolved.senderDisplayName);
+    setCc((prev) => prev || resolved.defaultCc);
+    setBcc((prev) => prev || resolved.defaultBcc);
+    if (resolved.defaultCc || resolved.defaultBcc) setShowCcBcc(true);
+    setSubject(preferDefaultProps && !hasCustomSub ? defaultSubject : resolved.subject);
+    setBody(preferDefaultProps && !hasCustomBody ? defaultBody : resolved.body);
+  };
 
   useEffect(() => {
     if (open) {
+      const defKey = resolveTemplateKeyForEntity(entityType);
+      setSelectedTpl(defKey);
       setRecipient(defaultRecipient);
-      setCc('');
-      setBcc('');
-      setShowCcBcc(false);
-      setSubject(defaultSubject);
-      setBody(defaultBody);
+      const resolved = resolveEmailTemplate(defKey, getSetting, buildTokens());
+      setCc(resolved.defaultCc);
+      setBcc(resolved.defaultBcc);
+      setShowCcBcc(Boolean(resolved.defaultCc || resolved.defaultBcc));
+      setFormatMode(resolved.formatMode);
+      setSenderEmail(resolved.senderEmail);
+      setSenderDisplayName(resolved.senderDisplayName);
+      const hasCustomSub = getSetting(emailSubjectKey(defKey), '').trim().length > 0;
+      const hasCustomBody = getSetting(emailBodyKey(defKey), '').trim().length > 0;
+      setSubject(hasCustomSub ? resolved.subject : defaultSubject);
+      setBody(hasCustomBody ? resolved.body : defaultBody);
       setAttachPdf(Boolean(renderType));
       setModeTab('EDIT');
       setLiveOp({ open: false, stage: 1, message: 'Connecting to SMTP server...', logs: [], failed: false });
     }
-  }, [open, defaultRecipient, defaultSubject, defaultBody, renderType]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, entityType, referenceNo, defaultRecipient, defaultSubject, defaultBody, renderType]);
 
   const appendLog = (stage: 1 | 2 | 3, message: string, progress?: number, failed = false) => {
     setLiveOp((prev) => ({
@@ -101,10 +154,16 @@ export function EmailDispatchModal({
   };
 
   const handlePreviewHtml = () => {
-    const escapedBody = body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>');
-    const escapedSub = subject.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapedSub}</title></head><body><main><h2>${settings.companyName}</h2><p>${entityType} &bull; ${referenceNo} &bull; To: ${recipient}</p><hr/><div>${escapedBody}</div></main></body></html>`;
-    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const html = buildExecutiveEmailHtml({
+      companyName: settings.companyName,
+      entityType,
+      referenceNo,
+      recipient,
+      subject,
+      body,
+      formatMode,
+    });
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
     window.open(url, '_blank', 'noopener');
   };
 
@@ -154,10 +213,12 @@ export function EmailDispatchModal({
           body,
           attachmentName,
           attachmentBase64,
+          senderEmail,
+          senderDisplayName,
           entityType,
           entityId,
           referenceNo,
-          templateKey,
+          templateKey: selectedTpl || templateKey,
         },
       });
       if (resp.data && resp.data.success === false) {
@@ -185,8 +246,25 @@ export function EmailDispatchModal({
 
   return (
     <>
-      <ModalFrame open={open && !liveOp.open} size="lg" title={`Send Email — ${referenceNo}`} subtitle={`Official ${entityType} transmission • ${settings.companyName}`} icon="email" onClose={onClose}>
+      <ModalFrame open={open && !liveOp.open} size="lg" title={`Send Email — ${referenceNo}`} subtitle={`Official ${entityType} transmission • ${settings.companyName}${senderEmail ? ` • From: ${senderDisplayName || senderEmail}` : ''}`} icon="email" onClose={onClose}>
         <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); sendMut.mutate(); }}>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
+            <div className="md:col-span-2">
+              <FormField label="Email Template (from Settings)" icon="email" htmlFor="em-tpl">
+                <ErpSelect id="em-tpl" value={selectedTpl} onChange={(e) => { setSelectedTpl(e.target.value); applyTemplateByKey(e.target.value, false); }}>
+                  {emailTemplates.map((t) => (
+                    <option key={t.key} value={t.key}>{t.displayName}</option>
+                  ))}
+                </ErpSelect>
+              </FormField>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pb-1">
+              <StatusBadge status={formatMode === 'HTML' ? 'HTML CARD' : 'PLAIN TEXT'} tone={formatMode === 'HTML' ? 'indigo' : 'neutral'} />
+              <ErpButton size="sm" roleVariant="secondary" icon="edit" onClick={() => setFormatMode((m) => (m === 'HTML' ? 'STANDARD' : 'HTML'))}>
+                Switch Mode
+              </ErpButton>
+            </div>
+          </div>
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex-1 min-w-64">
               <FormField label="Recipient Email(s)" icon="email" required htmlFor="em-to">
@@ -253,7 +331,7 @@ export function EmailDispatchModal({
           ) : null}
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
-            <ErpButton type="submit" roleVariant="comms" icon="send" disabled={sendMut.isPending || !recipient.trim()}>
+            <ErpButton type="submit" roleVariant="primary" icon="send" disabled={sendMut.isPending || !recipient.trim()}>
               {sendMut.isPending ? 'Sending...' : 'Send Email'}
             </ErpButton>
           </div>
@@ -309,6 +387,7 @@ export function WhatsappDispatchModal({
   onSent?: () => void;
 }) {
   const [phone, setPhone] = useState(defaultPhone);
+  const [selectedTpl, setSelectedTpl] = useState(() => resolveTemplateKeyForEntity(documentType));
   const [message, setMessage] = useState(defaultMessage);
   const [channelId, setChannelId] = useState('');
   const [waLive, setWaLive] = useState<{ open: boolean; stage: 1 | 2 | 3; message: string; progress?: number; logs: string[]; failed: boolean }>({
@@ -320,14 +399,32 @@ export function WhatsappDispatchModal({
   });
   const { pushToast } = useToast();
   const { isAdmin } = useAuth();
+  const { state: settings, getSetting } = useSettings();
+  const waTemplates = TEMPLATE_CATALOG.filter((t) => t.supportsWhatsapp);
+
+  const buildWaTokens = () => ({
+    CompanyName: settings.companyName,
+    DocumentNo: documentNumber,
+    DocumentDate: formatBusinessDate(todayBusinessIso()),
+    DueDate: formatBusinessDate(todayBusinessIso()),
+    PartyName: documentType === 'PURCHASE' || documentType === 'PURCHASE_RETURN' || documentType === 'DEBIT_NOTE' ? 'Supplier' : 'Customer',
+    CustomerName: 'Customer',
+    SupplierName: 'Supplier',
+    TotalAmount: '',
+    BalanceAmount: '',
+  });
 
   useEffect(() => {
     if (open) {
+      const defKey = resolveTemplateKeyForEntity(documentType);
+      setSelectedTpl(defKey);
       setPhone(defaultPhone);
-      setMessage(defaultMessage);
+      const hasCustomWa = getSetting(whatsappBodyKey(defKey), '').trim().length > 0;
+      setMessage(hasCustomWa ? resolveWhatsappTemplate(defKey, getSetting, buildWaTokens()).message : defaultMessage);
       setWaLive({ open: false, stage: 1, message: 'Connecting to WhatsApp Business Engine...', logs: [], failed: false });
     }
-  }, [open, defaultPhone, defaultMessage]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, documentType, documentNumber, defaultPhone, defaultMessage]);
 
   const channelsQ = useQuery({
     queryKey: ['authority', 'whatsapp', 'channels'],
@@ -365,7 +462,7 @@ export function WhatsappDispatchModal({
       const resp = documentType === 'ENQUIRY'
         ? await apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-text', {
             method: 'POST',
-            body: { recipientPhone: phones.join(', '), message, channelId: channelId ? Number(channelId) : undefined, templateKey: 'enquiry_client_ack', includeSignature: false },
+            body: { recipientPhone: phones.join(', '), message, channelId: channelId ? Number(channelId) : undefined, templateKey: selectedTpl || 'enquiry_client_ack', includeSignature: false },
           })
         : await apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-document', {
             method: 'POST',
@@ -377,18 +474,7 @@ export function WhatsappDispatchModal({
               recipientPhone: phones.join(', '),
               customMessage: message,
               rowVersion,
-              templateKey:
-                documentType === 'SALE'
-                  ? 'sale'
-                  : documentType === 'PURCHASE'
-                    ? 'purchase'
-                    : documentType === 'QUOTATION'
-                      ? 'quote'
-                      : documentType === 'SALES_RETURN'
-                        ? 'sales_return'
-                        : documentType === 'PURCHASE_RETURN'
-                          ? 'purchase_return'
-                          : undefined,
+              templateKey: selectedTpl || resolveTemplateKeyForEntity(documentType),
               includeSignature: false,
             },
           });
@@ -426,6 +512,13 @@ export function WhatsappDispatchModal({
     <>
       <ModalFrame open={open && !waLive.open} size="lg" title={`Send WhatsApp — ${documentNumber}`} subtitle="Direct delivery via WhatsApp Business Engine" icon="whatsapp" onClose={onClose}>
         <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); sendMut.mutate(); }}>
+          <FormField label="WhatsApp Template (from Settings)" icon="whatsapp" htmlFor="wa-tpl">
+            <ErpSelect id="wa-tpl" value={selectedTpl} onChange={(e) => { const k = e.target.value; setSelectedTpl(k); setMessage(resolveWhatsappTemplate(k, getSetting, buildWaTokens()).message); }}>
+              {waTemplates.map((t) => (
+                <option key={t.key} value={t.key}>{t.displayName}</option>
+              ))}
+            </ErpSelect>
+          </FormField>
           <FormField label="Recipient Phone" icon="phone" required htmlFor="wa-ph">
             <ErpInput id="wa-ph" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+9198XXXXXXXX" />
           </FormField>

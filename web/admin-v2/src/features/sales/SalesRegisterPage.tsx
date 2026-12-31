@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import {
   ErpButton,
   ErpDatePicker,
@@ -614,9 +615,15 @@ export function SalesRegisterPage({
           <div className="flex flex-wrap gap-2">
             {canCreate ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => onOpenEditor(undefined)}>New Sale</ErpButton> : null}
             <ErpButton roleVariant="secondary" size="sm" icon="payment" onClick={() => setMultiBillOpen(true)}>Multi-Bill Receipt</ErpButton>
-            {canExport ? <ErpButton roleVariant="export" size="sm" icon="excel" disabled={exporting} onClick={() => void exportAllFilteredCsv()}>{exporting ? 'Exporting...' : 'Export All Excel'}</ErpButton> : null}
-            {canExport ? <ErpButton roleVariant="export" size="sm" icon="pdf" disabled={exporting} onClick={() => void exportAllFilteredPdf()}>Export All PDF</ErpButton> : null}
-            <ErpButton roleVariant="secondary" size="sm" icon="print" onClick={() => window.print()}>Print</ErpButton>
+            {canExport ? (
+              <ExportMenu
+                exporting={exporting}
+                onExportExcel={() => void exportAllFilteredCsv()}
+                onExportPdf={() => void exportAllFilteredPdf()}
+              />
+            ) : (
+              <ExportMenu />
+            )}
             <ErpButton roleVariant="secondary" size="sm" icon="save" onClick={() => setSaveViewOpen(true)}>Save View</ErpButton>
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void salesQuery.refetch()}>Refresh</ErpButton>
           </div>

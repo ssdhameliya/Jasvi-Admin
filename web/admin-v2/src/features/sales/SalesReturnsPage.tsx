@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { QuickDatePresetsBar } from '../../components/erp/FilterBars';
@@ -402,7 +403,7 @@ export function SalesReturnsPage() {
         actions={
           <div className="flex gap-2">
             {canEdit ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setPickSaleOpen(true)}>Add Sales Return</ErpButton> : null}
-            {canExport ? <ErpButton roleVariant="export" size="sm" icon="export" onClick={() => void exportCsv()}>Export All CSV</ErpButton> : null}
+            {canExport ? <ExportMenu onExportExcel={() => void exportCsv()} /> : <ExportMenu />}
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }

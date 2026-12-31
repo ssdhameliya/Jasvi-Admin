@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import {
   ErpButton,
   ErpDatePicker,
@@ -439,13 +440,14 @@ export function InventoryGodownPage() {
             </ErpSelect>
             <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setSearch(''); setCategoryFilter(''); setGodownFilter(''); setStatusFilter(''); }}>Reset</ErpButton>
             <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={invalidateInv}>Refresh</ErpButton>
-            <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportCsv}>Export Excel</ErpButton>
+            <ExportMenu onExportExcel={exportCsv} />
           </div>
         }
         table={
           <ErpDataTable
             data={filtered.map((r, i) => ({ ...r, id: r.id ?? i }))}
             columns={columns}
+            hideCsvButton
             onExportCsv={exportCsv}
             emptyMessage={itemsQ.isLoading ? 'Loading stock register...' : 'No stock records found.'}
           />
