@@ -13,16 +13,19 @@ import {
   EMAIL_FORMAT_MODE_KEY,
   TEMPLATE_CATALOG,
   buildExecutiveEmailHtml,
+  buildSampleTokens,
   emailBodyKey,
   emailFormatKey,
   emailSignatureKey,
   emailSubjectKey,
   resolveTemplateSpec,
+  substituteTokens,
   whatsappBodyKey,
   whatsappSignatureKey,
   type EmailFormatMode,
   type SignatureAttachMode,
 } from '../../../core/comms/templateEngine';
+import { formatBusinessDate, todayBusinessIso } from '../../../core/clock/businessClock';
 import { useSettings } from '../../../core/settings/settingsStore';
 
 export function TemplatesStudioModal({
@@ -46,16 +49,29 @@ export function TemplatesStudioModal({
   const { state: settings } = useSettings();
   const isEmail = channel === 'EMAIL';
 
-  const specs = TEMPLATE_CATALOG.filter((t) => (isEmail ? t.supportsEmail : t.supportsWhatsapp));
-  const [selectedKey, setSelectedKey] = useState(specs[0]?.key ?? 'sale');
+  const allSpecs = TEMPLATE_CATALOG.filter((t) => (isEmail ? t.supportsEmail : t.supportsWhatsapp));
+  const categories = Array.from(new Set(allSpecs.map((t) => t.category)));
+  const [catFilter, setCatFilter] = useState<string>('ALL');
+  const [tplSearch, setTplSearch] = useState<string>('');
+  const specs = allSpecs.filter((t) => {
+    if (catFilter !== 'ALL' && t.category !== catFilter) return false;
+    const q = tplSearch.trim().toLowerCase();
+    return !q || `${t.displayName} ${t.key} ${t.category}`.toLowerCase().includes(q);
+  });
+  const [selectedKey, setSelectedKey] = useState(allSpecs[0]?.key ?? 'sale');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [formatMode, setFormatMode] = useState<EmailFormatMode>('INHERIT');
   const [sigMode, setSigMode] = useState<SignatureAttachMode>('INHERIT');
   const [previewTab, setPreviewTab] = useState<'EDIT' | 'PREVIEW'>('EDIT');
 
-  const spec = specs.find((s) => s.key === selectedKey) ?? resolveTemplateSpec(specs[0]?.key);
+  const spec = allSpecs.find((s) => s.key === selectedKey) ?? resolveTemplateSpec(allSpecs[0]?.key);
   const readVal = (key: string, fallback = '') => draft[key] ?? values[key] ?? fallback;
+  const sampleTokens = buildSampleTokens(
+    settings.companyName,
+    formatBusinessDate(todayBusinessIso()),
+    readVal('email.signature', `Regards,\n${settings.companyName}`)
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -116,10 +132,10 @@ export function TemplatesStudioModal({
     const html = buildExecutiveEmailHtml({
       companyName: settings.companyName,
       entityType: spec.key.toUpperCase(),
-      referenceNo: 'DOC/001',
-      recipient: 'customer@example.com',
-      subject,
-      body,
+      referenceNo: sampleTokens.DocumentNo ?? 'DOC/001',
+      recipient: sampleTokens.AdminEmail ?? 'customer@example.com',
+      subject: substituteTokens(subject, sampleTokens),
+      body: substituteTokens(body, sampleTokens),
       formatMode: effMode,
     });
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
@@ -146,19 +162,26 @@ export function TemplatesStudioModal({
       }
     >
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 text-xs">
-        <div className="erp-card p-3 space-y-1.5 max-h-[70vh] overflow-y-auto">
-          <div className="font-bold text-sm pb-1">Templates ({specs.length})</div>
-          {specs.map((s) => (
-            <ErpButton
-              key={s.key}
-              size="sm"
-              roleVariant={selectedKey === s.key ? 'primary' : 'ghost'}
-              className="w-full justify-start"
-              onClick={() => setSelectedKey(s.key)}
-            >
-              {s.displayName}
-            </ErpButton>
-          ))}
+        <div className="erp-card p-3 space-y-2 max-h-[70vh] overflow-y-auto">
+          <div className="font-bold text-sm">Templates ({specs.length} / {allSpecs.length})</div>
+          <ErpInput placeholder="Search template..." value={tplSearch} onChange={(e) => setTplSearch(e.target.value)} />
+          <ErpSelect value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+            <option value="ALL">All Categories</option>
+            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+          </ErpSelect>
+          <div className="space-y-1">
+            {specs.map((s) => (
+              <ErpButton
+                key={s.key}
+                size="sm"
+                roleVariant={selectedKey === s.key ? 'primary' : 'ghost'}
+                className="w-full justify-start"
+                onClick={() => setSelectedKey(s.key)}
+              >
+                {s.displayName}
+              </ErpButton>
+            ))}
+          </div>
         </div>
 
         <div className="lg:col-span-3 space-y-3">
@@ -221,8 +244,8 @@ export function TemplatesStudioModal({
                 </div>
                 <StatusBadge status={spec.key.toUpperCase()} tone="indigo" />
               </div>
-              {isEmail ? <div className="text-sm font-bold">{subject}</div> : null}
-              <div className="whitespace-pre-wrap leading-relaxed">{body}</div>
+              {isEmail ? <div className="text-sm font-bold">{substituteTokens(subject, sampleTokens)}</div> : null}
+              <div className="whitespace-pre-wrap leading-relaxed">{substituteTokens(body, sampleTokens)}</div>
             </div>
           )}
         </div>

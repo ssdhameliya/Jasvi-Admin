@@ -39,9 +39,72 @@ export interface StockHistoryDto {
   timestamp?: string;
   entityType?: string;
   entityId?: number | null;
+  discountAmount?: number;
+  taxableAmount?: number;
+  gstPercent?: number;
+  taxAmount?: number;
   lineTotal?: number;
   documentStatus?: string;
+  returnedQty?: number;
+  commCount?: number;
+  latestCommChannel?: string;
+  latestCommStatus?: string;
   warehouseName?: string;
+}
+
+export interface StockAdjustmentEntryDto {
+  id: number;
+  itemCode: string;
+  itemDescription?: string;
+  unit?: string;
+  adjustmentDate?: string;
+  adjustmentType?: string;
+  quantityDelta?: number;
+  unitCost?: number;
+  glValue?: number;
+  reason?: string;
+  referenceNo?: string;
+  journalVoucherNo?: string;
+  glStatus?: string;
+  createdBy?: string;
+  createdAt?: string;
+}
+
+export interface BatchStockAdjustmentResult {
+  adjustedCount: number;
+  glPostedCount: number;
+  totalGlValue: number;
+  adjustmentIds: number[];
+  message?: string;
+}
+
+export interface ItemChoiceDto {
+  itemId: number;
+  itemCode: string;
+  description: string;
+  unit?: string;
+  totalStock?: number;
+  purchasePrice?: number;
+  unmappedStock?: number;
+}
+
+export interface GodownOverviewDto {
+  mappedItemCount: number;
+  mappedQty: number;
+  unmappedItemCount: number;
+  unmappedQty: number;
+  overMappedItemCount?: number;
+  overMappedQty?: number;
+  defaultWarehouseId?: number | null;
+  defaultWarehouseCode?: string;
+  defaultWarehouseName?: string;
+}
+
+export interface SyncGodownStockResult {
+  syncedItemsCount: number;
+  syncedTotalQty: number;
+  targetWarehouseName?: string;
+  message?: string;
 }
 
 export interface GodownWarehouseDto {
@@ -87,14 +150,24 @@ export interface GodownTransactionDto {
   type?: string;
   referenceNo?: string;
   entityType?: string;
+  entityId?: number | null;
+  itemId?: number;
   itemCode?: string;
   itemName?: string;
+  unit?: string;
   partyName?: string;
+  partyGstin?: string;
   quantity?: number;
+  rate?: number;
+  unitCost?: number;
+  gstPercent?: number;
+  taxAmount?: number;
   lineTotal?: number;
+  userName?: string;
   warehouseName?: string;
   rackBin?: string;
   status?: string;
+  notes?: string;
 }
 
 export interface BatchRowDto {
