@@ -92,9 +92,36 @@ export function resolveDeepLinkTarget(input: {
   } else if (upperRef.startsWith('PRF')) {
     view = rawMod.includes('PURCH') || fxml.includes('purchase') ? 'purchases' : 'sales';
     canonical = view === 'purchases' ? 'PURCHASE' : 'SALE';
-  } else if (upperRef.startsWith('JV')) {
+  } else if (upperRef.startsWith('JV') || upperRef.startsWith('JRN') || rawMod === 'JOURNAL_ENTRY' || rawMod === 'JOURNAL') {
     view = 'finance';
     canonical = 'JOURNAL';
+  } else if (rawMod === 'RETURN_REFUND') {
+    view = upperRef.startsWith('PR/') || upperRef.startsWith('PU/') ? 'purchase-returns' : 'sales-returns';
+    canonical = 'RETURN_REFUND';
+  } else if (rawMod === 'PURCHASE_RECON' || fxml.includes('purchaserecon')) {
+    view = 'purchase-recon';
+    canonical = 'PURCHASE_RECON';
+  } else if (rawMod === 'RECON_SUPPLIER' || fxml.includes('reconsupplier')) {
+    view = 'recon-supplier';
+    canonical = 'RECON_SUPPLIER';
+  } else if (rawMod === 'STATEMENT_TX') {
+    view = 'bank-statement';
+    canonical = 'BANK_STATEMENT';
+  } else if (rawMod === 'MANUAL_PAYMENT') {
+    view = 'bank-entry';
+    canonical = 'BANK_ENTRY';
+  } else if (rawMod === 'BANK_RECON' || rawMod === 'BRS') {
+    view = 'bank-brs';
+    canonical = 'BANK_RECON';
+  } else if (rawMod === 'FINANCIAL_STATEMENTS' || fxml.includes('financialstatements')) {
+    view = 'financial-statements';
+    canonical = 'FINANCIAL_STATEMENTS';
+  } else if (rawMod === 'AGING_ANALYSIS' || fxml.includes('aginganalysis')) {
+    view = 'aging-analysis';
+    canonical = 'AGING_ANALYSIS';
+  } else if (rawMod === 'COMPLIANCE' || rawMod === 'EWAY_BILL' || rawMod === 'EWAY') {
+    view = 'eway-bill';
+    canonical = 'COMPLIANCE';
   } else if (rawMod.includes('SALES_RETURN') || rawMod.includes('SALE RETURN') || fxml.includes('salesreturns') || upperRef.startsWith('SR/')) {
     view = 'sales-returns';
     canonical = 'SALES_RETURN';

@@ -113,8 +113,9 @@ function isReturnEligibleSale(row: SaleDto, settlement?: ReturnSettlementDto): b
   const ps = (row.paymentStatus ?? '').toUpperCase();
   const isFullyPaid = ps === 'PAID' || ps === 'SETTLED' || (total > 0 && paid + 0.009 >= total);
   if (!isFullyPaid) return false;
-  const rs = (settlement?.returnStatus ?? '').toUpperCase();
-  if (['FULLY RETURNED', 'RETURNED', 'RETURN APPROVAL PENDING', 'RETURN PENDING', 'RETURN PARTIAL'].some((x) => rs.includes(x) || ps.includes(x))) {
+  const rs = (settlement?.returnStatus ?? '').trim().toUpperCase();
+  const blocked = new Set(['FULLY RETURNED', 'RETURNED', 'RETURN APPROVAL PENDING', 'RETURN PENDING']);
+  if (blocked.has(rs) || blocked.has(ps)) {
     return false;
   }
   return true;
@@ -146,6 +147,7 @@ export function SalesRegisterPage({
   const [maxAmount, setMaxAmount] = useState('');
 
   const [inspected, setInspected] = useState<SaleDto | null>(null);
+  const [inspectInitialTab, setInspectInitialTab] = useState<string>('items');
   const [paymentSale, setPaymentSale] = useState<SaleDto | null>(null);
   const [rejectSale, setRejectSale] = useState<SaleDto | null>(null);
   const [rejectReason, setRejectReason] = useState('');
@@ -168,7 +170,7 @@ export function SalesRegisterPage({
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { state: settings } = useSettings();
-  const { hasPermission } = useAuth();
+  const { hasPermission, isAdmin } = useAuth();
   const { consumeForView, openDeepLink } = useDeepLink();
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
 
@@ -190,16 +192,16 @@ export function SalesRegisterPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const canCreate = hasPermission('SALES.CREATE');
-  const canEdit = hasPermission('SALES.EDIT');
-  const canApprove = hasPermission('SALES.APPROVE');
-  const canDuplicate = hasPermission('SALES.DUPLICATE');
-  const canEmail = hasPermission('SALES.EMAIL');
-  const canWhatsapp = hasPermission('SALES.WHATSAPP');
-  const canReturn = hasPermission('SALES.RETURN');
-  const canCancel = hasPermission('SALES.CANCEL');
-  const canDelete = hasPermission('SALES.DELETE');
-  const canExport = hasPermission('SALES.EXPORT');
+  const canCreate = isAdmin || hasPermission('SALES.CREATE');
+  const canEdit = isAdmin || hasPermission('SALES.EDIT');
+  const canApprove = isAdmin || hasPermission('SALES.APPROVE');
+  const canDuplicate = isAdmin || hasPermission('SALES.DUPLICATE');
+  const canEmail = isAdmin || hasPermission('SALES.EMAIL') || hasPermission('COMMUNICATION.CREATE');
+  const canWhatsapp = isAdmin || hasPermission('SALES.WHATSAPP') || canEmail;
+  const canReturn = isAdmin || hasPermission('SALES.RETURN');
+  const canCancel = isAdmin || hasPermission('SALES.CANCEL');
+  const canDelete = isAdmin || hasPermission('SALES.DELETE');
+  const canExport = isAdmin || hasPermission('SALES.EXPORT');
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -503,7 +505,7 @@ export function SalesRegisterPage({
     const finLocked = isFinanciallyLockedSale(row);
     const returnEligible = isReturnEligibleSale(row, settlementByInvoice.get(row.invoiceNo));
     return [
-      { id: 'view', label: 'View Sale', icon: 'view', onSelect: () => setInspected(row) },
+      { id: 'view', label: 'View Sale', icon: 'view', onSelect: () => { setInspectInitialTab('items'); setInspected(row); } },
       { id: 'audit', label: 'Audit Trail', icon: 'audit', onSelect: () => setAuditSale(row) },
       ...(canEdit ? [{ id: 'edit', label: 'Edit Sale', icon: 'edit' as const, disabled: inactive || finLocked, onSelect: () => onOpenEditor(row) }] : []),
       ...(canDuplicate
@@ -515,7 +517,7 @@ export function SalesRegisterPage({
       ...(canEmail ? [{ id: 'email', label: 'Send Email', icon: 'email' as const, dividerBefore: true, disabled: inactive || approvalLocked, onSelect: () => setEmailSale(row) }] : []),
       ...(canWhatsapp ? [{ id: 'whatsapp', label: 'Send WhatsApp', icon: 'whatsapp' as const, disabled: inactive || approvalLocked, onSelect: () => setWaSale(row) }] : []),
       { id: 'payment', label: 'View / Record Payments', icon: 'payment', dividerBefore: true, disabled: inactive || approvalLocked, onSelect: () => setPaymentSale(row) },
-      { id: 'linkages', label: 'View Linkages', icon: 'link', onSelect: () => setInspected(row) },
+      { id: 'linkages', label: 'View Linkages', icon: 'link', onSelect: () => { setInspectInitialTab('links'); setInspected(row); } },
       ...(canEdit ? [{ id: 'attach', label: 'Attach Document...', icon: 'attachment' as const, disabled: inactive, onSelect: () => setInspected(row) }] : []),
       ...(canReturn ? [{ id: 'return', label: 'Create Sales Return', icon: 'return' as const, disabled: !returnEligible, onSelect: () => setReturnSale(row) }] : []),
       ...(onNavigate ? [{ id: 'ret-reg', label: 'View Returns & Approvals', icon: 'folder' as const, onSelect: () => { if (!openDeepLink({ moduleKey: 'SALES_RETURN', reference: row.invoiceNo, source: 'Sales Register' })) onNavigate('sales-returns'); } }] : []),
@@ -729,6 +731,7 @@ export function SalesRegisterPage({
       {inspected && detail ? (
         <DocumentInspectionModal
           open
+          initialTabId={inspectInitialTab}
           docNumber={detail.invoiceNo}
           partyName={`${partyNameOf(detail.customer)}${partyGstinOf(detail) ? ` • ${partyGstinOf(detail)}` : ''}`}
           status={payStatusOf(detail)}
@@ -947,53 +950,84 @@ export function SalesRegisterPage({
                     )}
                   </div>
                   <div className="space-y-1.5">
-                    <strong>Bank & Statement Reconciliations ({inspectLinkagesQ.data?.linkages?.length ?? 0})</strong>
-                    {(inspectLinkagesQ.data?.linkages ?? []).length === 0 ? (
+                    <strong>Bank &amp; Statement Reconciliations ({inspectLinkagesQ.data?.linkages?.length ?? 0})</strong>
+                    {inspectLinkagesQ.isLoading ? (
+                      <p className="erp-fg-neutral m-0">Checking bank &amp; voucher linkages...</p>
+                    ) : inspectLinkagesQ.isError ? (
+                      <div className="erp-card p-2.5 erp-tone-danger flex items-center justify-between gap-2">
+                        <span>Unable to load bank linkages: {inspectLinkagesQ.error instanceof Error ? inspectLinkagesQ.error.message : 'Check BANK_EXPENSE.VIEW permission.'}</span>
+                        <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void inspectLinkagesQ.refetch()}>Retry</ErpButton>
+                      </div>
+                    ) : (inspectLinkagesQ.data?.linkages ?? []).length === 0 ? (
                       <p className="erp-fg-neutral m-0">No bank statement allocations linked yet.</p>
                     ) : (
-                      (inspectLinkagesQ.data?.linkages ?? []).map((lk, i) => (
-                        <div key={`${lk.statementTransactionId ?? i}-${i}`} className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <strong className="erp-mono erp-fg-primary">{lk.statementReference || lk.originalReference || '—'}</strong> • {lk.bankName ?? ''} {lk.bankAccount ?? ''} • {formatBusinessDate(lk.transactionDate)}
-                            {lk.financeVoucherNo ? <> • <StatusBadge status={lk.financeVoucherNo} tone="indigo" /></> : null}
-                            {lk.paymentReference ? <> • <span className="erp-mono">{lk.paymentReference}</span></> : null}
+                      (inspectLinkagesQ.data?.linkages ?? []).map((lk, i) => {
+                        const stmtRef = lk.statementReference || lk.originalReference || '';
+                        const hasStmtTx = lk.statementTransactionId !== null && lk.statementTransactionId !== undefined;
+                        return (
+                          <div key={`${lk.statementTransactionId ?? i}-${i}`} className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {stmtRef ? (
+                                <ErpButton
+                                  size="sm"
+                                  roleVariant="ghost"
+                                  onClick={() => {
+                                    if (hasStmtTx) {
+                                      openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: stmtRef, recordId: lk.statementTransactionId, source: 'Sale Linkages' });
+                                    } else {
+                                      pushToast({ tone: 'info', title: 'Manual / Direct Entry', body: `${stmtRef} is not tied to an imported bank statement line.` });
+                                    }
+                                  }}
+                                >
+                                  <span className="erp-mono erp-fg-primary font-bold">{stmtRef}</span>
+                                </ErpButton>
+                              ) : <span>—</span>}
+                              <span>{lk.bankName ?? ''} {lk.bankAccount ?? ''} • {formatBusinessDate(lk.transactionDate)}</span>
+                              {lk.financeVoucherNo ? (
+                                <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: lk.financeVoucherNo?.startsWith('JV') ? 'JOURNAL' : 'BANK_ENTRY', reference: lk.financeVoucherNo, source: 'Sale Linkages' })}>
+                                  <StatusBadge status={lk.financeVoucherNo} tone="indigo" />
+                                </ErpButton>
+                              ) : null}
+                              {lk.paymentReference ? <span className="erp-mono">{lk.paymentReference}</span> : null}
+                            </div>
+                            <strong className="erp-mono erp-fg-success">{formatInr(lk.allocatedAmount ?? 0)}</strong>
                           </div>
-                          <strong className="erp-mono erp-fg-success">{formatInr(lk.allocatedAmount ?? 0)}</strong>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>
               ),
             },
           ]}
-          dockActions={[
-            ...(canApprove && docStatusOf(detail) === 'PENDING APPROVAL'
-              ? [
-                  { id: 'approve', label: 'Approve', icon: 'approve' as const, roleVariant: 'approve' as const, onClick: () => actionMut.mutate({ url: `/api/operations/sales/approve?invoiceNo=${encodeURIComponent(detail.invoiceNo)}`, method: 'POST' }) },
-                  { id: 'reject', label: 'Reject', icon: 'reject' as const, roleVariant: 'reject' as const, onClick: () => setRejectSale(detail) },
-                ]
-              : []),
-            ...(canEdit && !isInactiveSale(detail) && !isFinanciallyLockedSale(detail)
-              ? [{ id: 'edit', label: 'Edit Sale', icon: 'edit' as const, roleVariant: 'edit' as const, onClick: () => { setInspected(null); onOpenEditor(detail); } }]
-              : []),
-            ...(canDuplicate ? [{ id: 'dup', label: 'Duplicate', icon: 'duplicate' as const, roleVariant: 'secondary' as const, onClick: () => { setInspected(null); void handleDuplicateToEditor(detail); } }] : []),
-            ...(!isInactiveSale(detail) && !isApprovalLockedSale(detail) && saleDueAmount(detail) > 0.009
-              ? [{ id: 'pay', label: 'Record Payment', icon: 'payment' as const, roleVariant: 'save' as const, onClick: () => setPaymentSale(detail) }]
-              : []),
-            ...(canReturn && isReturnEligibleSale(detail, settlementByInvoice.get(detail.invoiceNo))
-              ? [{ id: 'ret', label: 'Sales Return', icon: 'return' as const, roleVariant: 'warning' as const, onClick: () => setReturnSale(detail) }]
-              : []),
-            { id: 'pdf', label: 'Tax Invoice PDF', icon: 'pdf', roleVariant: 'export', onClick: () => setPreviewDocNo(detail.invoiceNo) },
-            { id: 'excel', label: 'Excel', icon: 'excel', roleVariant: 'export', onClick: () => void handleDownload(detail, 'XLSX') },
-            ...(canEmail && !isInactiveSale(detail) && !isApprovalLockedSale(detail)
-              ? [{ id: 'email', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, onClick: () => setEmailSale(detail) }]
-              : []),
-            { id: 'bc', label: 'Barcode', icon: 'barcode', roleVariant: 'secondary', onClick: () => setBarcodeSale(detail) },
-            { id: 'audit', label: 'Audit Trail', icon: 'audit', roleVariant: 'secondary', onClick: () => setAuditSale(detail) },
-            { id: 'flow', label: 'Posting Flow', icon: 'ledger', roleVariant: 'primary', onClick: () => setPostingSale(detail) },
-            { id: 'eway', label: 'E-Way Bill', icon: 'challan', roleVariant: 'secondary', onClick: () => setEwaySale(detail) },
-          ]}
+          dockActions={(() => {
+            const inactive = isInactiveSale(detail);
+            const appLocked = isApprovalLockedSale(detail);
+            const finLocked = isFinanciallyLockedSale(detail);
+            const dueAmt = saleDueAmount(detail);
+            const retSettle = settlementByInvoice.get(detail.invoiceNo);
+            const hasRet = Boolean(retSettle && Number(retSettle.approvedReturnAmount ?? 0) > 0);
+            const retEligible = isReturnEligibleSale(detail, retSettle);
+            return [
+              ...(docStatusOf(detail) === 'PENDING APPROVAL' ? [
+                { id: 'approve', label: 'Approve Sale', icon: 'approve' as const, roleVariant: 'approve' as const, disabled: !canApprove, onClick: () => actionMut.mutate({ url: `/api/operations/sales/approve?invoiceNo=${encodeURIComponent(detail.invoiceNo)}`, method: 'POST' }) },
+                { id: 'reject', label: 'Reject Sale', icon: 'reject' as const, roleVariant: 'reject' as const, disabled: !canApprove, onClick: () => setRejectSale(detail) },
+              ] : []),
+              { id: 'edit', label: 'Edit Sale', icon: 'edit', roleVariant: 'edit', disabled: !canEdit || inactive || finLocked, title: finLocked ? 'Financially locked invoice' : inactive ? 'Inactive invoice' : undefined, onClick: () => { setInspected(null); onOpenEditor(detail); } },
+              { id: 'dup', label: 'Duplicate Sale', icon: 'duplicate', roleVariant: 'secondary', disabled: !canDuplicate || inactive, onClick: () => { setInspected(null); void handleDuplicateToEditor(detail); } },
+              { id: 'pay', label: 'Record Payment', icon: 'payment', roleVariant: 'save', disabled: inactive || appLocked || dueAmt <= 0.009, title: dueAmt <= 0.009 ? 'Fully paid' : appLocked ? 'Awaiting approval' : undefined, onClick: () => setPaymentSale(detail) },
+              ...(hasRet ? [{ id: 'viewRet', label: 'View Return', icon: 'view' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'SALES_RETURN', reference: detail.invoiceNo, source: 'Sale Inspector' }) }] : []),
+              { id: 'ret', label: hasRet ? 'Return Balance' : 'Create Sales Return', icon: 'return', roleVariant: 'warning', disabled: !canReturn || !retEligible, title: !retEligible ? 'Not eligible for return (must be approved & fully paid with returnable balance)' : undefined, onClick: () => setReturnSale(detail) },
+              { id: 'pdf', label: 'Tax Invoice PDF', icon: 'pdf', roleVariant: 'export', onClick: () => setPreviewDocNo(detail.invoiceNo) },
+              { id: 'excel', label: 'Excel', icon: 'excel', roleVariant: 'export', onClick: () => void handleDownload(detail, 'XLSX') },
+              { id: 'email', label: 'Email', icon: 'email', roleVariant: 'comms', disabled: !canEmail || inactive || appLocked, title: appLocked ? 'Awaiting approval' : undefined, onClick: () => setEmailSale(detail) },
+              { id: 'bc', label: 'Barcode', icon: 'barcode', roleVariant: 'secondary', onClick: () => setBarcodeSale(detail) },
+              { id: 'audit', label: 'Audit Trail', icon: 'audit', roleVariant: 'secondary', onClick: () => setAuditSale(detail) },
+              { id: 'flow', label: 'View Posting Flow', icon: 'ledger', roleVariant: 'primary', onClick: () => setPostingSale(detail) },
+              { id: 'eway', label: 'E-Way Bill Center', icon: 'challan', roleVariant: 'secondary', onClick: () => setEwaySale(detail) },
+              { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspected(null) },
+            ];
+          })()}
           onCopyNumber={() => {
             void navigator.clipboard?.writeText(detail.invoiceNo);
             pushToast({ tone: 'info', title: 'Copied', body: detail.invoiceNo });

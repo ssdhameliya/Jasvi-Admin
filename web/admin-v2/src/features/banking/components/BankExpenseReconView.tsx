@@ -871,6 +871,10 @@ export function BankExpenseView({
 
       <LinkedRecordsModal
         txId={linkageEntry?.statementTransactionId ?? null}
+        financeId={linkageEntry?.id ?? null}
+        docType={linkageEntry?.linkedTargetType}
+        docId={linkageEntry?.linkedTargetId ?? null}
+        docNo={linkageEntry?.linkedDocumentNo}
         bankRef={linkageEntry?.statementReference || linkageEntry?.voucherNo || undefined}
         bankAmount={linkageEntry?.amount}
         postingDate={linkageEntry?.voucherDate}

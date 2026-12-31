@@ -66,6 +66,7 @@
 
 .erp-modal-header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -125,10 +126,12 @@
   padding: 1.25rem;
   overflow-y: auto;
   flex: 1 1 auto;
+  min-height: 0;
 }
 
 .erp-modal-footer {
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
@@ -424,9 +427,25 @@
 }
 
 .erp-main {
+  position: relative;
   grid-column: 2;
   overflow-y: auto;
   padding: 1rem 1.25rem;
+}
+
+.erp-main-bg-img {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.erp-main-content {
+  position: relative;
+  z-index: 1;
 }
 
 .erp-footer {

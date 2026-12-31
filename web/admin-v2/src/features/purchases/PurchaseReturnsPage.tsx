@@ -458,14 +458,47 @@ export function PurchaseReturnsPage() {
               id: 'info',
               label: 'Details & Notes',
               icon: 'edit',
-              content: <div className="erp-card p-3 text-xs space-y-1"><div>Date: {formatBusinessDate(det?.date)}</div><div>Notes: {det?.notes || '—'}</div><div>Created: {det?.createdAt || '—'}</div></div>,
+              content: (
+                <div className="space-y-2 text-xs">
+                  <div className="erp-card p-3 flex flex-wrap items-center gap-2">
+                    <span>Original Purchase:</span>
+                    {det?.invoice ? (
+                      <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'PURCHASE', reference: det.invoice, source: 'Purchase Return Inspector' })}>{det.invoice}</ErpButton>
+                    ) : <strong>—</strong>}
+                  </div>
+                  <div className="erp-card p-3 space-y-1">
+                    <div>Date: {formatBusinessDate(det?.date)}</div>
+                    <div>Notes: {det?.notes || '—'}</div>
+                    <div>Created: {det?.createdAt || '—'}</div>
+                  </div>
+                </div>
+              ),
             },
           ]}
-          dockActions={[
-            { id: 'pdf', label: 'Official PDF', icon: 'pdf', roleVariant: 'export', onClick: () => setPreviewNo(inspectedNo) },
-            { id: 'posting', label: 'View Posting Flow', icon: 'ledger', roleVariant: 'secondary', onClick: () => setPostingNo(inspectedNo) },
-            { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspectedNo(null) },
-          ]}
+          dockActions={(() => {
+            const rowMatch = (query.data?.rows ?? []).find((x) => x.no === inspectedNo);
+            const st = (det?.status ?? '').toUpperCase();
+            const isPending = st.includes('PENDING');
+            const isCancelled = st.includes('CANCEL') || st.includes('REJECT');
+            const isApproved = st === 'APPROVED' || st.includes('SETTLED') || st.includes('PARTIAL');
+            const canSendEmail = isAdmin || hasPermission('PURCHASE.EMAIL') || hasPermission('COMMUNICATION.CREATE');
+            const canSendWa = isAdmin || hasPermission('PURCHASE.WHATSAPP') || canSendEmail;
+            return [
+              { id: 'edit', label: 'Edit Reason', icon: 'edit' as const, roleVariant: 'edit' as const, disabled: !canEdit || isCancelled, onClick: () => setReasonTarget({ no: inspectedNo, mode: 'EDIT', value: det?.lines?.[0]?.reason ?? '', rowVersion: det?.rowVersion }) },
+              { id: 'orig', label: det?.invoice ? `Original Purchase (${det.invoice})` : 'Original Purchase', icon: 'purchase' as const, roleVariant: 'secondary' as const, disabled: !det?.invoice, onClick: () => openDeepLink({ moduleKey: 'PURCHASE', reference: det?.invoice, source: 'Purchase Return Inspector' }) },
+              { id: 'refund', label: 'Record Refund', icon: 'payment' as const, roleVariant: 'save' as const, disabled: !canEdit || !isApproved || !rowMatch, onClick: () => { if (rowMatch) setRefundTarget(rowMatch); } },
+              { id: 'pdf', label: 'Official PDF', icon: 'pdf' as const, roleVariant: 'export' as const, onClick: () => setPreviewNo(inspectedNo) },
+              { id: 'email', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, disabled: !canSendEmail || !rowMatch, onClick: () => { if (rowMatch) void openEmailFlow(rowMatch); } },
+              { id: 'wa', label: 'WhatsApp', icon: 'whatsapp' as const, roleVariant: 'save' as const, disabled: !canSendWa || !rowMatch, onClick: () => { if (rowMatch) void openWaFlow(rowMatch); } },
+              { id: 'posting', label: 'View Posting Flow', icon: 'ledger' as const, roleVariant: 'primary' as const, onClick: () => setPostingNo(inspectedNo) },
+              { id: 'eway', label: 'E-Way Bill Center', icon: 'challan' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'COMPLIANCE', reference: inspectedNo, source: 'Purchase Return Inspector' }) },
+              ...(isPending ? [
+                { id: 'app', label: 'Approve Return', icon: 'approve' as const, roleVariant: 'approve' as const, disabled: !canApprove, onClick: () => actionMut.mutate({ url: `/api/returns/approve-by-no?no=${encodeURIComponent(inspectedNo)}`, method: 'POST' }) },
+                { id: 'rej', label: 'Reject Return', icon: 'reject' as const, roleVariant: 'reject' as const, disabled: !canApprove, onClick: () => setReasonTarget({ no: inspectedNo, mode: 'REJECT', value: '', rowVersion: det?.rowVersion }) },
+              ] : []),
+              { id: 'close', label: 'Close', icon: 'cancel' as const, roleVariant: 'ghost' as const, onClick: () => setInspectedNo(null) },
+            ];
+          })()}
           onClose={() => setInspectedNo(null)}
         />
       ) : null}

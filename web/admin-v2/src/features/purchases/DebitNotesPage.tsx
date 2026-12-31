@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
@@ -68,7 +68,7 @@ export function DebitNotesPage() {
   const qc = useQueryClient();
   const { session, isAdmin, hasPermission } = useAuth();
   const { state: settings } = useSettings();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
   const canCreate = isAdmin || hasPermission('DEBIT_NOTE.CREATE') || hasPermission('PURCHASE.EDIT');
   const canEdit = isAdmin || hasPermission('DEBIT_NOTE.EDIT') || hasPermission('PURCHASE.EDIT');
   const canDelete = isAdmin || hasPermission('DEBIT_NOTE.DELETE');
@@ -80,6 +80,11 @@ export function DebitNotesPage() {
     queryKey: ['debit-notes'],
     queryFn: async ({ signal }) => (await apiRequest<DebitNoteDto[]>('/api/debit-notes', { signal })).data ?? [],
   });
+
+  useEffect(() => {
+    const dl = consumeForView('debit-notes');
+    if (dl?.reference) setSearch(dl.reference);
+  }, [pending, consumeForView]);
 
   const detailQ = useQuery({
     queryKey: ['debit-note', inspectedRow?.id],
@@ -331,9 +336,12 @@ export function DebitNotesPage() {
             { id: 'tax', label: 'ITC Breakdown', icon: 'tax', content: <div className="erp-card p-3 text-xs space-y-1"><div>CGST Reversal: {formatInr(det.cgstAmount ?? 0)}</div><div>SGST Reversal: {formatInr(det.sgstAmount ?? 0)}</div><div>IGST Reversal: {formatInr(det.igstAmount ?? 0)}</div></div> },
           ]}
           dockActions={[
-            { id: 'posting', label: 'View Posting Flow', icon: 'ledger', roleVariant: 'secondary', onClick: () => { if (det.debitNoteNo) setPostingNo(det.debitNoteNo); } },
+            { id: 'posting', label: 'View Posting Flow', icon: 'ledger', roleVariant: 'primary', onClick: () => { if (det.debitNoteNo) setPostingNo(det.debitNoteNo); } },
             { id: 'barcode', label: 'Barcode Label', icon: 'barcode', roleVariant: 'secondary', onClick: () => setBarcodeNote(det) },
+            { id: 'em', label: 'Email', icon: 'email', roleVariant: 'comms', onClick: () => setEmailNote(det) },
+            { id: 'wa', label: 'WhatsApp', icon: 'whatsapp', roleVariant: 'save', onClick: () => setWaNote(det) },
             { id: 'audit', label: 'Audit Trail', icon: 'audit', roleVariant: 'secondary', onClick: () => setAuditNote(det) },
+            { id: 'eway', label: 'E-Way Bill Center', icon: 'challan', roleVariant: 'secondary', onClick: () => openDeepLink({ moduleKey: 'COMPLIANCE', reference: det.debitNoteNo ?? '', source: 'Debit Note Inspector' }) },
             { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspectedRow(null) },
           ]}
           onClose={() => setInspectedRow(null)}
@@ -397,10 +405,31 @@ export function DebitNotesPage() {
       {previewNo ? <OfficialDocPreviewModal open type="DEBIT_NOTE" docNumber={previewNo} onClose={() => setPreviewNo(null)} /> : null}
       {postingNo ? <PostingFlowModal open docType="DEBIT_NOTE" docNo={postingNo} onClose={() => setPostingNo(null)} /> : null}
       {emailNote?.debitNoteNo ? (
-        <EmailDispatchModal open entityType="DEBIT_NOTE" renderType="DEBIT_NOTE" entityId={emailNote.id ?? 0} referenceNo={emailNote.debitNoteNo} defaultSubject={`Debit Note ${emailNote.debitNoteNo} — ${settings.companyName}`} defaultBody={`Dear ${emailNote.supplierName || 'Supplier'},\n\nPlease find attached Debit Note ${emailNote.debitNoteNo} for ${formatInr(emailNote.totalAmount ?? 0)}.\n\nRegards,\n${settings.companyName}`} onClose={() => setEmailNote(null)} />
+        <EmailDispatchModal
+          open
+          entityType="DEBIT_NOTE"
+          renderType="DEBIT_NOTE"
+          entityId={emailNote.id ?? 0}
+          referenceNo={emailNote.debitNoteNo}
+          defaultRecipient={(suppliersQ.data ?? []).find((s) => s.id === emailNote.supplierId)?.email ?? ''}
+          defaultSubject={`Debit Note ${emailNote.debitNoteNo} — ${settings.companyName}`}
+          defaultBody={`Dear ${emailNote.supplierName || 'Supplier'},\n\nPlease find attached Debit Note ${emailNote.debitNoteNo} for ${formatInr(emailNote.totalAmount ?? 0)}.\n\nRegards,\n${settings.companyName}`}
+          onSent={() => void qc.invalidateQueries({ queryKey: ['debit-notes'] })}
+          onClose={() => setEmailNote(null)}
+        />
       ) : null}
       {waNote?.debitNoteNo ? (
-        <WhatsappDispatchModal open documentType="DEBIT_NOTE" documentNumber={waNote.debitNoteNo} documentId={waNote.id ?? 0} defaultMessage={`Debit Note ${waNote.debitNoteNo} from ${settings.companyName} for ${formatInr(waNote.totalAmount ?? 0)}.`} rowVersion={waNote.rowVersion ?? 0} onClose={() => setWaNote(null)} />
+        <WhatsappDispatchModal
+          open
+          documentType="DEBIT_NOTE"
+          documentNumber={waNote.debitNoteNo}
+          documentId={waNote.id ?? 0}
+          defaultPhone={(suppliersQ.data ?? []).find((s) => s.id === waNote.supplierId)?.phone ?? ''}
+          defaultMessage={`Debit Note ${waNote.debitNoteNo} from ${settings.companyName} for ${formatInr(waNote.totalAmount ?? 0)}.`}
+          rowVersion={waNote.rowVersion ?? 0}
+          onSent={() => void qc.invalidateQueries({ queryKey: ['debit-notes'] })}
+          onClose={() => setWaNote(null)}
+        />
       ) : null}
     </>
   );

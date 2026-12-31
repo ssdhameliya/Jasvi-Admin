@@ -502,8 +502,31 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(app).not.toContain("hasPermission('USER_ACCESS.VIEW')");
 
     const sd = readSrc('features/sales/components/SalesDialogs.tsx');
-    expect(sd).toContain('entityType="PAYMENT"');
+    expect(sd).toContain('<PaymentTransmissionModal');
     expect(sd).toContain('BANK_RECONCILIATION');
+    expect(sd).toContain('signatureImageBase64');
+    expect(sd).toContain('includeSignature: includeSig');
+
+    const ptm = readSrc('features/sales/components/PaymentTransmissionModal.tsx');
+    expect(ptm).toContain("entityType: 'PAYMENT'");
+    expect(ptm).toContain('PAYMENT_RECEIPT');
+    expect(ptm).toContain('email-status?status=FAILED');
+    expect(ptm).toContain('whatsapp-status?status=FAILED');
+
+    const modals = readSrc('components/erp/dialogs/ErpModals.tsx');
+    expect(modals).toContain('disabled?: boolean');
+    expect(modals).toContain('initialTabId?: string');
+
+    const aging = readSrc('features/finance/components/AgingSettlementsView.tsx');
+    expect(aging).toContain('/api/master/parties?type=');
+    expect(aging).not.toContain('/api/master/customers');
+    expect(aging).not.toContain('/api/master/suppliers');
+
+    expect(resolveDeepLinkTarget({ moduleKey: 'PURCHASE_RECON', reference: 'PCON-1' })?.view).toBe('purchase-recon');
+    expect(resolveDeepLinkTarget({ moduleKey: 'COMPLIANCE', reference: 'PU/01' })?.view).toBe('eway-bill');
+    expect(resolveDeepLinkTarget({ moduleKey: 'JOURNAL_ENTRY', reference: 'JRN-1' })?.view).toBe('finance');
+    expect(resolveDeepLinkTarget({ moduleKey: 'BRS' })?.view).toBe('bank-brs');
+    expect(resolveDeepLinkTarget({ moduleKey: 'FINANCIAL_STATEMENTS' })?.view).toBe('financial-statements');
 
     const hub = readSrc('features/superadmin/ClientRegistryHubs.tsx');
     expect(hub).toContain("'SALES_PDF'");
