@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { apiRequest } from '../api/httpClient';
+import { saveCachedBrandSnapshotFromSettings } from '../auth/authBranding';
 import { configureBusinessClock, type ClockConfig } from '../clock/businessClock';
 
 export const CORE_MODULE_FLAGS = [
@@ -101,6 +102,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         ...(pattern ? { datePattern: pattern } : {}),
         ...(time24h !== undefined ? { time24h } : {}),
       });
+      saveCachedBrandSnapshotFromSettings(values);
       setState((prev) => ({
         values: { ...prev.values, ...values },
         hydrated: true,
