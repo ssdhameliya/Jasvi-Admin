@@ -573,4 +573,36 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(se).toContain("header: 'Taxable (₹)'");
     expect(se).not.toContain('DocumentEntryTemplate');
   });
+
+  it('Banking & Recon Waves A-C parity locks: Rules AUTO_APPLY, PENDING_APPROVAL, lookups, DEPOSIT, bankLocked & ReconSupplierRecordsDialog', () => {
+    const ba = readSrc('features/banking/components/BankActionModals.tsx');
+    expect(ba).toContain('AUTO_APPLY');
+    expect(ba).toContain('Contra Transfer');
+    expect(ba).toContain('Customer Advance');
+    expect(ba).toContain('PENDING_APPROVAL');
+    expect(ba).toContain('splitAllocations');
+
+    const bs = readSrc('features/banking/components/BankStatementView.tsx');
+    expect(bs).toContain('BANK_EXPENSE.');
+    expect(bs).toContain('module.bankRules.enabled');
+    expect(bs).toContain('payment.bankMatchRoundingTolerance');
+    expect(bs).toContain('useLookupValues');
+    expect(bs).toContain('PENDING_APPROVAL');
+    expect(bs).toContain('MULTI_SPLIT');
+
+    const bi = readSrc('features/banking/components/BankImportWizardModal.tsx');
+    expect(bi).not.toContain('accept=".xlsx,.xls,.csv,.pdf"');
+
+    const ber = readSrc('features/banking/components/BankExpenseReconView.tsx');
+    expect(ber).toContain("includes('DEPOSIT')");
+    expect(ber).toContain('ReconSupplierRecordsDialog');
+    expect(ber).toContain('otherAdjustment');
+    expect(ber).toContain('bankLocked');
+    expect(ber).toContain('useLookupValues');
+    expect(ber).toContain('validateGstin');
+    expect(ber).not.toContain('window.confirm');
+
+    const dl = readSrc('core/navigation/deepLinkRouter.tsx');
+    expect(dl).toContain("rawMod === 'BANK' && upperRef === 'BANK_ENTRY'");
+  });
 });

@@ -27,7 +27,15 @@ import type {
   BankTransactionDto,
 } from '../../../core/api/bankingTypes';
 import { formatBusinessDate, formatInr } from '../../../core/clock/businessClock';
+import { useLookupValues } from '../../../core/lookups/useLookups';
 import { useDeepLink } from '../../../core/navigation/deepLinkRouter';
+import { useSettings } from '../../../core/settings/settingsStore';
+
+function isPendingApprovalResponse(data: unknown): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const status = String((data as { status?: string; code?: string }).status ?? (data as { code?: string }).code ?? '').toUpperCase();
+  return status === 'PENDING_APPROVAL';
+}
 
 export function SourceEvidenceModal({
   open,
@@ -110,25 +118,62 @@ export function AutoMatchSuggestionsModal({
     mutationFn: async () => {
       const picks = rows.filter((s) => selectedIds.includes(s.tx.id));
       let applied = 0;
+      let staged = 0;
       for (const s of picks) {
+        const kind = (s.kind ?? '').toUpperCase();
         if (s.ruleId) {
-          await apiRequest(`/api/bank-statements/transactions/${s.tx.id}/rules/${s.ruleId}/apply?user=${encodeURIComponent(actor)}`, { method: 'POST' });
-          applied++;
+          const r = await apiRequest(`/api/bank-statements/transactions/${s.tx.id}/rules/${s.ruleId}/apply?user=${encodeURIComponent(actor)}`, { method: 'POST' });
+          if (r.staged || isPendingApprovalResponse(r.data)) staged++; else applied++;
+        } else if (kind === 'BOUNCE') {
+          const r = await apiRequest(`/api/bank-statements/transactions/${s.tx.id}/ignore`, {
+            method: 'POST',
+            body: { note: s.reasonSummary || 'Auto-detected bounce / reversal', user: actor },
+          });
+          if (r.staged || isPendingApprovalResponse(r.data)) staged++; else applied++;
+        } else if (kind === 'CONTRA') {
+          const r = await apiRequest(`/api/bank-statements/transactions/${s.tx.id}/bank-entry`, {
+            method: 'POST',
+            body: {
+              category: 'Contra Transfer',
+              contraAccountName: s.contraAccountName || '',
+              paymentMode: s.ruleTargetPaymentMode || 'NEFT',
+              notes: s.reasonSummary || s.tx.description || '',
+              user: actor,
+            },
+          });
+          if (r.staged || isPendingApprovalResponse(r.data)) staged++; else applied++;
+        } else if (s.candidate?.splitAllocations && s.candidate.splitAllocations.length > 0) {
+          const r = await apiRequest(`/api/bank-statements/transactions/${s.tx.id}/match`, {
+            method: 'POST',
+            body: {
+              user: actor,
+              allocations: s.candidate.splitAllocations.map((a) => ({
+                targetType: a.targetType,
+                targetId: a.targetId,
+                amount: Number(a.amount || 0),
+              })),
+            },
+          });
+          if (r.staged || isPendingApprovalResponse(r.data)) staged++; else applied++;
         } else if (s.candidate?.id) {
-          await apiRequest(`/api/bank-statements/transactions/${s.tx.id}/match`, {
+          const r = await apiRequest(`/api/bank-statements/transactions/${s.tx.id}/match`, {
             method: 'POST',
             body: {
               user: actor,
               allocations: [{ targetType: s.candidate.type, targetId: s.candidate.id, amount: Number(s.tx.credit || s.tx.debit || s.candidate.outstanding || 0) }],
             },
           });
-          applied++;
+          if (r.staged || isPendingApprovalResponse(r.data)) staged++; else applied++;
         }
       }
-      return applied;
+      return { applied, staged };
     },
-    onSuccess: (count) => {
-      pushToast({ tone: 'success', title: 'Auto-Match Applied', body: `${count} suggestion(s) reconciled.` });
+    onSuccess: ({ applied, staged }) => {
+      pushToast({
+        tone: staged > 0 ? 'warning' : 'success',
+        title: staged > 0 ? 'Auto-Match Processed (Approval Pending)' : 'Auto-Match Applied',
+        body: `${applied} reconciled${staged > 0 ? ` • ${staged} sent for Maker/Checker approval` : ''}.`,
+      });
       setSelectedIds([]);
       onApplied();
       void previewQ.refetch();
@@ -205,9 +250,14 @@ export function SmartRulesManagerModal({
 }) {
   const { pushToast } = useToast();
   const qc = useQueryClient();
+  const expCatsQ = useLookupValues('EXPENSE_CATEGORY');
+  const payModesQ = useLookupValues('PAYMENT_MODE');
+  const bankAcctsQ = useLookupValues('BANK_ACCOUNT');
+
   const [editing, setEditing] = useState<BankRuleDto | null>(null);
   const [previewResult, setPreviewResult] = useState<BankRulePreviewResult | null>(null);
   const [showDiscover, setShowDiscover] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<BankRuleDto | null>(null);
 
   const blankRule: BankRuleDto = {
     ruleName: '',
@@ -233,6 +283,15 @@ export function SmartRulesManagerModal({
     },
   });
 
+  const partiesQ = useQuery({
+    queryKey: ['bank', 'rule-parties'],
+    enabled: open && form.actionType === 'MATCH_PARTY_FIFO',
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest<BankRulePartyOptionDto[]>('/api/bank-statements/rules/parties', { signal });
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
   const discoverQ = useQuery({
     queryKey: ['bank', 'rules', 'suggestions'],
     enabled: open && showDiscover,
@@ -243,11 +302,14 @@ export function SmartRulesManagerModal({
   });
 
   const saveMut = useMutation({
-    mutationFn: async (r: BankRuleDto) =>
-      apiRequest(r.id ? `/api/bank-statements/rules/${r.id}` : '/api/bank-statements/rules', {
+    mutationFn: async (r: BankRuleDto) => {
+      const normalizedMode = r.executionMode === 'AUTO' ? 'AUTO_APPLY' : r.executionMode || 'SUGGEST';
+      const normalizedField = r.matchField === 'REFERENCE' ? 'REFERENCE' : 'NARRATION';
+      return apiRequest(r.id ? `/api/bank-statements/rules/${r.id}` : '/api/bank-statements/rules', {
         method: r.id ? 'PUT' : 'POST',
-        body: r,
-      }),
+        body: { ...r, executionMode: normalizedMode, matchField: normalizedField },
+      });
+    },
     onSuccess: () => {
       pushToast({ tone: 'success', title: form.id ? 'Rule Updated' : 'Rule Created' });
       setEditing(null);
@@ -256,11 +318,18 @@ export function SmartRulesManagerModal({
     onError: (err) => pushToast({ tone: 'danger', title: 'Rule Save Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
+  const toggleActiveMut = useMutation({
+    mutationFn: async (r: BankRuleDto) =>
+      apiRequest(`/api/bank-statements/rules/${r.id}`, { method: 'PUT', body: { ...r, active: !r.active } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['bank', 'rules'] }),
+    onError: (err) => pushToast({ tone: 'danger', title: 'Toggle Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
   const previewMut = useMutation({
-    mutationFn: async () =>
+    mutationFn: async (candidate?: BankRuleDto | null) =>
       (await apiRequest<BankRulePreviewResult>(`/api/bank-statements/imports/${selectedImportId}/rules/preview`, {
         method: 'POST',
-        body: editing?.matchPattern ? editing : null,
+        body: candidate?.matchPattern ? { ...candidate, executionMode: candidate.executionMode === 'AUTO' ? 'AUTO_APPLY' : candidate.executionMode } : null,
       })).data ?? null,
     onSuccess: (res) => {
       setPreviewResult(res);
@@ -287,11 +356,16 @@ export function SmartRulesManagerModal({
     mutationFn: async (id: number) => apiRequest(`/api/bank-statements/rules/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       pushToast({ tone: 'info', title: 'Rule Deleted' });
+      setDeleteTarget(null);
       void qc.invalidateQueries({ queryKey: ['bank', 'rules'] });
     },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const rules = rulesQ.data ?? [];
+  const expCats = expCatsQ.data ?? [];
+  const payModes = payModesQ.data ?? [];
+  const bankAccts = bankAcctsQ.data ?? [];
 
   return (
     <ModalFrame open={open} size="xl" title="Smart Narration Auto-Rules Manager" icon="settings" onClose={onClose}>
@@ -308,7 +382,7 @@ export function SmartRulesManagerModal({
           </ErpButton>
           {selectedImportId ? (
             <>
-              <ErpButton size="sm" roleVariant="secondary" icon="view" onClick={() => previewMut.mutate()}>Preview on Statement</ErpButton>
+              <ErpButton size="sm" roleVariant="secondary" icon="view" onClick={() => previewMut.mutate(editing?.matchPattern ? editing : null)}>Preview on Statement</ErpButton>
               <ErpButton size="sm" roleVariant="primary" icon="refresh" onClick={() => runRuleMut.mutate(undefined)}>Run All Active Rules</ErpButton>
             </>
           ) : null}
@@ -319,10 +393,9 @@ export function SmartRulesManagerModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
             <FormField label="Rule Name" required htmlFor="sr-n"><ErpInput id="sr-n" value={form.ruleName} onChange={(e) => setForm({ ruleName: e.target.value })} /></FormField>
             <FormField label="Match Field" htmlFor="sr-f">
-              <ErpSelect id="sr-f" value={form.matchField ?? 'NARRATION'} onChange={(e) => setForm({ matchField: e.target.value })}>
+              <ErpSelect id="sr-f" value={form.matchField === 'REFERENCE' ? 'REFERENCE' : 'NARRATION'} onChange={(e) => setForm({ matchField: e.target.value })}>
                 <option value="NARRATION">NARRATION</option>
                 <option value="REFERENCE">REFERENCE</option>
-                <option value="BOTH">BOTH</option>
               </ErpSelect>
             </FormField>
             <FormField label="Operator" htmlFor="sr-o">
@@ -347,22 +420,64 @@ export function SmartRulesManagerModal({
               </ErpSelect>
             </FormField>
             <FormField label="Execution Mode" htmlFor="sr-m">
-              <ErpSelect id="sr-m" value={form.executionMode ?? 'SUGGEST'} onChange={(e) => setForm({ executionMode: e.target.value })}>
+              <ErpSelect id="sr-m" value={form.executionMode === 'AUTO' ? 'AUTO_APPLY' : (form.executionMode ?? 'SUGGEST')} onChange={(e) => setForm({ executionMode: e.target.value })}>
                 <option value="SUGGEST">SUGGEST</option>
-                <option value="AUTO">AUTO</option>
+                <option value="AUTO_APPLY">AUTO_APPLY</option>
               </ErpSelect>
             </FormField>
             <FormField label="Priority" htmlFor="sr-pr"><ErpInput id="sr-pr" type="number" value={String(form.priority ?? 100)} onChange={(e) => setForm({ priority: Number(e.target.value) || 100 })} /></FormField>
-            <FormField label="Target Category" htmlFor="sr-tc"><ErpInput id="sr-tc" value={form.targetCategory ?? ''} onChange={(e) => setForm({ targetCategory: e.target.value })} /></FormField>
-            <FormField label="Target Account" htmlFor="sr-ta"><ErpInput id="sr-ta" value={form.targetAccountName ?? ''} onChange={(e) => setForm({ targetAccountName: e.target.value })} /></FormField>
-            <FormField label="Payment Mode" htmlFor="sr-pm"><ErpInput id="sr-pm" value={form.targetPaymentMode ?? ''} onChange={(e) => setForm({ targetPaymentMode: e.target.value })} /></FormField>
+            <FormField label="Min Amount (₹)" htmlFor="sr-min"><ErpInput id="sr-min" type="number" step="0.01" value={form.minAmount ?? ''} onChange={(e) => setForm({ minAmount: e.target.value ? Number(e.target.value) : null })} /></FormField>
+            <FormField label="Max Amount (₹)" htmlFor="sr-max"><ErpInput id="sr-max" type="number" step="0.01" value={form.maxAmount ?? ''} onChange={(e) => setForm({ maxAmount: e.target.value ? Number(e.target.value) : null })} /></FormField>
+            <FormField label="Bank Account Filter" htmlFor="sr-ba">
+              {bankAccts.length > 0 ? (
+                <ErpSelect id="sr-ba" value={form.bankAccountFilter ?? ''} onChange={(e) => setForm({ bankAccountFilter: e.target.value })}>
+                  <option value="">All Bank Accounts</option>
+                  {bankAccts.map((b) => <option key={b} value={b}>{b}</option>)}
+                </ErpSelect>
+              ) : (
+                <ErpInput id="sr-ba" placeholder="Any bank account" value={form.bankAccountFilter ?? ''} onChange={(e) => setForm({ bankAccountFilter: e.target.value })} />
+              )}
+            </FormField>
             <FormField label="Channel Filter" htmlFor="sr-cf"><ErpInput id="sr-cf" placeholder="UPI / NEFT / IMPS..." value={form.channelFilter ?? ''} onChange={(e) => setForm({ channelFilter: e.target.value })} /></FormField>
+            <FormField label="Target Category" htmlFor="sr-tc">
+              {expCats.length > 0 && form.actionType === 'EXPENSE' ? (
+                <ErpSelect id="sr-tc" value={form.targetCategory ?? ''} onChange={(e) => setForm({ targetCategory: e.target.value })}>
+                  <option value="">Select Category...</option>
+                  {expCats.map((c) => <option key={c} value={c}>{c}</option>)}
+                </ErpSelect>
+              ) : (
+                <ErpInput id="sr-tc" value={form.targetCategory ?? ''} onChange={(e) => setForm({ targetCategory: e.target.value })} />
+              )}
+            </FormField>
+            <FormField label="Target Account" htmlFor="sr-ta"><ErpInput id="sr-ta" value={form.targetAccountName ?? ''} onChange={(e) => setForm({ targetAccountName: e.target.value })} /></FormField>
+            <FormField label="Payment Mode" htmlFor="sr-pm">
+              {payModes.length > 0 ? (
+                <ErpSelect id="sr-pm" value={form.targetPaymentMode ?? ''} onChange={(e) => setForm({ targetPaymentMode: e.target.value })}>
+                  <option value="">Select Mode...</option>
+                  {payModes.map((m) => <option key={m} value={m}>{m}</option>)}
+                </ErpSelect>
+              ) : (
+                <ErpInput id="sr-pm" value={form.targetPaymentMode ?? ''} onChange={(e) => setForm({ targetPaymentMode: e.target.value })} />
+              )}
+            </FormField>
+            {form.actionType === 'MATCH_PARTY_FIFO' ? (
+              <FormField label="Target Party" htmlFor="sr-pt">
+                <ErpSelect id="sr-pt" value={form.targetPartyId ? String(form.targetPartyId) : ''} onChange={(e) => setForm({ targetPartyId: e.target.value ? Number(e.target.value) : null })}>
+                  <option value="">Select Party...</option>
+                  {(partiesQ.data ?? []).map((p) => <option key={p.id} value={String(p.id)}>{p.name} ({p.partyType})</option>)}
+                </ErpSelect>
+              </FormField>
+            ) : null}
+            {form.actionType === 'CONTRA' ? (
+              <FormField label="Contra Account" htmlFor="sr-ct"><ErpInput id="sr-ct" value={form.targetContraAccount ?? ''} onChange={(e) => setForm({ targetContraAccount: e.target.value })} /></FormField>
+            ) : null}
           </div>
+          <FormField label="Target Notes" htmlFor="sr-nt"><ErpInput id="sr-nt" value={form.targetNotes ?? ''} onChange={(e) => setForm({ targetNotes: e.target.value })} /></FormField>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <ErpToggleSwitch checked={form.active !== false} onChange={(v) => setForm({ active: v })} label="Rule Active" tone="success" />
             <div className="flex gap-2">
               {editing ? <ErpButton type="button" size="sm" roleVariant="ghost" onClick={() => setEditing(null)}>Cancel Edit</ErpButton> : null}
-              <ErpButton type="submit" size="sm" roleVariant="save" icon="save">{form.id ? 'Update Rule' : 'Add Rule'}</ErpButton>
+              <ErpButton type="submit" size="sm" roleVariant="save" icon="save" disabled={saveMut.isPending}>{form.id ? 'Update Rule' : 'Add Rule'}</ErpButton>
             </div>
           </div>
         </form>
@@ -436,14 +551,26 @@ export function SmartRulesManagerModal({
               cell: ({ row }) => (
                 <ActionMenu items={[
                   { id: 'ed', label: 'Edit Rule', icon: 'edit', tone: 'orange', onSelect: () => setEditing(row.original) },
-                  ...(selectedImportId && row.original.id ? [{ id: 'run', label: 'Run This Rule Now', icon: 'refresh' as const, tone: 'info' as const, onSelect: () => runRuleMut.mutate(row.original.id as number) }] : []),
-                  ...(row.original.id ? [{ id: 'del', label: 'Delete Rule', icon: 'delete' as const, tone: 'danger' as const, dividerBefore: true, onSelect: () => deleteMut.mutate(row.original.id as number) }] : []),
+                  ...(row.original.id ? [{ id: 'tog', label: row.original.active ? 'Deactivate Rule' : 'Activate Rule', icon: 'settings' as const, tone: 'indigo' as const, onSelect: () => toggleActiveMut.mutate(row.original) }] : []),
+                  ...(selectedImportId && row.original.id ? [{ id: 'prev', label: 'Preview on Statement', icon: 'view' as const, tone: 'info' as const, onSelect: () => previewMut.mutate(row.original) }] : []),
+                  ...(selectedImportId && row.original.id ? [{ id: 'run', label: 'Run This Rule Now', icon: 'refresh' as const, tone: 'success' as const, onSelect: () => runRuleMut.mutate(row.original.id as number) }] : []),
+                  ...(row.original.id ? [{ id: 'del', label: 'Delete Rule', icon: 'delete' as const, tone: 'danger' as const, dividerBefore: true, onSelect: () => setDeleteTarget(row.original) }] : []),
                 ]} />
               ),
               meta: { align: 'center' },
             },
           ]}
         />
+
+        <ModalFrame open={Boolean(deleteTarget)} title="Delete Smart Rule?" icon="warning" size="sm" onClose={() => setDeleteTarget(null)}>
+          <div className="space-y-3 text-xs">
+            <p className="m-0">Delete rule <strong>{deleteTarget?.ruleName}</strong>? This cannot be undone.</p>
+            <div className="flex justify-end gap-2">
+              <ErpButton roleVariant="ghost" onClick={() => setDeleteTarget(null)}>Cancel</ErpButton>
+              <ErpButton roleVariant="delete" disabled={deleteMut.isPending} onClick={() => { if (deleteTarget?.id) deleteMut.mutate(deleteTarget.id); }}>Confirm Delete</ErpButton>
+            </div>
+          </div>
+        </ModalFrame>
       </div>
     </ModalFrame>
   );
@@ -463,12 +590,23 @@ export function QuickBankEntryModal({
   onSaved: () => void;
 }) {
   const { pushToast } = useToast();
-  const [accountName, setAccountName] = useState('');
-  const [paymentMode, setPaymentMode] = useState('NEFT');
-  const [category, setCategory] = useState('');
+  const { getSetting, isFlagEnabled } = useSettings();
+  const payModesQ = useLookupValues('PAYMENT_MODE');
+  const bankAcctsQ = useLookupValues('BANK_ACCOUNT');
+
+  const defaultBank = bankAcctsQ.data?.[0] || getSetting('payment.bankName', '') || 'Cash / General';
+  const defaultMode = payModesQ.data?.[0] || 'NEFT';
+  const promptRuleEnabled = isFlagEnabled('module.bankRules.enabled', true) && isFlagEnabled('module.bankRules.promptSaveOnAction', true);
+
+  const [accountName, setAccountName] = useState(defaultBank);
+  const [paymentMode, setPaymentMode] = useState(defaultMode);
+  const [entryPurpose, setEntryPurpose] = useState('General Bank Deposit/Withdrawal');
   const [contraAccountName, setContraAccountName] = useState('');
   const [partyId, setPartyId] = useState('');
   const [notes, setNotes] = useState('');
+  const [rememberRule, setRememberRule] = useState(false);
+
+  const isCredit = Number(tx?.credit ?? 0) > 0;
 
   const partiesQ = useQuery({
     queryKey: ['bank', 'rule-parties'],
@@ -479,24 +617,42 @@ export function QuickBankEntryModal({
     },
   });
 
+  const filteredParties = useMemo(() => {
+    const all = partiesQ.data ?? [];
+    const want = isCredit ? 'CUSTOMER' : 'SUPPLIER';
+    const sub = all.filter((p) => (p.partyType ?? '').toUpperCase().includes(want));
+    return sub.length > 0 ? sub : all;
+  }, [partiesQ.data, isCredit]);
+
   const mut = useMutation({
     mutationFn: async () => {
       if (!tx) throw new Error('No transaction selected');
+      const resolvedCategory =
+        kind === 'CONTRA'
+          ? 'Contra Transfer'
+          : kind === 'ADVANCE'
+            ? (isCredit ? 'Customer Advance' : 'Supplier Advance')
+            : entryPurpose;
       return apiRequest(`/api/bank-statements/transactions/${tx.id}/bank-entry`, {
         method: 'POST',
         body: {
-          accountName,
-          paymentMode,
+          accountName: accountName || defaultBank,
+          paymentMode: paymentMode || defaultMode,
           notes: notes || tx.description || '',
           user: actor,
-          category: kind === 'CONTRA' ? 'Internal Transfer' : kind === 'ADVANCE' ? 'Advance' : category || undefined,
+          category: resolvedCategory,
           partyId: kind === 'ADVANCE' && partyId ? Number(partyId) : undefined,
           contraAccountName: kind === 'CONTRA' ? contraAccountName : undefined,
+          saveRule: promptRuleEnabled ? rememberRule : false,
         },
       });
     },
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: `${kind === 'CONTRA' ? 'Contra Transfer' : kind === 'ADVANCE' ? 'Advance' : 'Bank Entry'} Posted` });
+    onSuccess: (res) => {
+      const staged = Boolean(res.staged || isPendingApprovalResponse(res.data));
+      pushToast({
+        tone: staged ? 'warning' : 'success',
+        title: staged ? 'Sent for Maker/Checker Approval' : `${kind === 'CONTRA' ? 'Contra Transfer' : kind === 'ADVANCE' ? (isCredit ? 'Customer Advance' : 'Supplier Advance') : 'Bank Entry'} Posted`,
+      });
       onSaved();
       onClose();
     },
@@ -504,26 +660,54 @@ export function QuickBankEntryModal({
   });
 
   if (!tx || !kind) return null;
-  const title = kind === 'CONTRA' ? 'Internal Transfer (Contra)' : kind === 'ADVANCE' ? 'Record Customer / Supplier Advance' : 'Quick Bank Entry';
+  const title = kind === 'CONTRA' ? 'Internal Transfer (Contra)' : kind === 'ADVANCE' ? (isCredit ? 'Record Customer Advance' : 'Record Supplier Advance') : 'Quick Bank Entry';
+  const payModes = payModesQ.data && payModesQ.data.length > 0 ? payModesQ.data : ['NEFT', 'RTGS', 'IMPS', 'UPI', 'CHQ', 'CASH'];
+  const bankAccts = bankAcctsQ.data ?? [];
 
   return (
     <ModalFrame open size="md" title={title} subtitle={`#${tx.sourceRowNumber ?? tx.id} • ${formatInr(Number(tx.credit || tx.debit || 0))}`} icon="bank" onClose={onClose}>
       <form className="space-y-3 text-xs" onSubmit={(e: FormEvent) => { e.preventDefault(); mut.mutate(); }}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <FormField label="Account Name" htmlFor="qb-ac"><ErpInput id="qb-ac" value={accountName} onChange={(e) => setAccountName(e.target.value)} /></FormField>
-          <FormField label="Payment Mode" htmlFor="qb-md"><ErpInput id="qb-md" value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} /></FormField>
-          {kind === 'BANK' ? <FormField label="Category" htmlFor="qb-cat"><ErpInput id="qb-cat" value={category} onChange={(e) => setCategory(e.target.value)} /></FormField> : null}
+          <FormField label="Account Name" htmlFor="qb-ac">
+            {bankAccts.length > 0 ? (
+              <ErpSelect id="qb-ac" value={accountName} onChange={(e) => setAccountName(e.target.value)}>
+                {bankAccts.map((b) => <option key={b} value={b}>{b}</option>)}
+              </ErpSelect>
+            ) : (
+              <ErpInput id="qb-ac" value={accountName} onChange={(e) => setAccountName(e.target.value)} />
+            )}
+          </FormField>
+          <FormField label="Payment Mode" htmlFor="qb-md">
+            <ErpSelect id="qb-md" value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}>
+              {Array.from(new Set([...payModes, paymentMode].filter(Boolean))).map((m) => <option key={m} value={m}>{m}</option>)}
+            </ErpSelect>
+          </FormField>
+          {kind === 'BANK' ? (
+            <div className="sm:col-span-2">
+              <FormField label="Entry Purpose" htmlFor="qb-purp">
+                <ErpSelect id="qb-purp" value={entryPurpose} onChange={(e) => setEntryPurpose(e.target.value)}>
+                  <option value="General Bank Deposit/Withdrawal">General Bank Deposit/Withdrawal</option>
+                  <option value="Contra Transfer">Internal Transfer (Contra)</option>
+                  <option value="Owner Capital / Drawings">Owner Capital / Drawings</option>
+                  <option value="Loan EMI / Bank Finance">Loan EMI / Bank Finance</option>
+                </ErpSelect>
+              </FormField>
+            </div>
+          ) : null}
           {kind === 'CONTRA' ? <FormField label="Contra Bank Account" required htmlFor="qb-ct"><ErpInput id="qb-ct" value={contraAccountName} onChange={(e) => setContraAccountName(e.target.value)} /></FormField> : null}
           {kind === 'ADVANCE' ? (
-            <FormField label="Customer / Supplier" required htmlFor="qb-pt">
+            <FormField label={isCredit ? 'Customer' : 'Supplier'} required htmlFor="qb-pt">
               <ErpSelect id="qb-pt" value={partyId} onChange={(e) => setPartyId(e.target.value)}>
-                <option value="">Select Party...</option>
-                {(partiesQ.data ?? []).map((p) => <option key={p.id} value={String(p.id)}>{p.name} ({p.partyType})</option>)}
+                <option value="">Select {isCredit ? 'Customer' : 'Supplier'}...</option>
+                {filteredParties.map((p) => <option key={p.id} value={String(p.id)}>{p.name} ({p.partyType})</option>)}
               </ErpSelect>
             </FormField>
           ) : null}
         </div>
         <FormField label="Notes" htmlFor="qb-nt"><ErpTextarea id="qb-nt" value={notes} placeholder={tx.description} onChange={(e) => setNotes(e.target.value)} /></FormField>
+        {promptRuleEnabled ? (
+          <ErpToggleSwitch checked={rememberRule} onChange={setRememberRule} label="Remember rule for future statements" tone="primary" />
+        ) : null}
         <div className="flex justify-end gap-2">
           <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
           <ErpButton type="submit" roleVariant="save" disabled={mut.isPending}>Post Entry</ErpButton>
@@ -547,29 +731,39 @@ export function LinkedRecordsModal({
     queryFn: async ({ signal }) => (await apiRequest<BankDocumentLinkageDto>(`/api/bank-statements/linkage?transactionId=${txId}`, { signal })).data ?? null,
   });
 
+  const rows = linkageQ.data?.linkages ?? [];
+  const totalAllocated = rows.reduce((s, r) => s + Number(r.allocatedAmount ?? 0), 0);
+
   return (
     <ModalFrame open={Boolean(txId)} size="lg" title={`Linked ERP Records — Tx #${txId ?? ''}`} icon="link" onClose={onClose}>
-      <ErpDataTable
-        data={(linkageQ.data?.linkages ?? []).map((l, i) => ({ ...l, id: i }))}
-        isLoading={linkageQ.isLoading}
-        columns={[
-          { accessorKey: 'targetType', header: 'Type' },
-          {
-            accessorKey: 'documentNo',
-            header: 'Document',
-            cell: ({ row }) => row.original.documentNo ? (
-              <ErpButton size="sm" roleVariant="ghost" onClick={() => { openDeepLink({ reference: row.original.documentNo, source: 'Bank Statement' }); onClose(); }}>
-                <span className="erp-mono erp-fg-primary font-bold">{row.original.documentNo}</span>
-              </ErpButton>
-            ) : '—',
-          },
-          { accessorKey: 'financeVoucherNo', header: 'Finance Voucher' },
-          { accessorKey: 'paymentReference', header: 'Payment Ref' },
-          { accessorKey: 'allocatedAmount', header: 'Allocated', cell: ({ row }) => formatInr(row.original.allocatedAmount ?? 0), meta: { align: 'right' } },
-          { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'LINKED'} />, meta: { align: 'center' } },
-        ]}
-        emptyMessage="No linked ERP records returned."
-      />
+      <div className="space-y-3 text-xs">
+        <KpiCardRow items={[
+          { id: 'ln-cnt', label: 'Linked Records', value: String(rows.length), icon: 'link', tone: 'primary' },
+          { id: 'ln-tot', label: 'Allocated Total', value: formatInr(totalAllocated), icon: 'amount', tone: 'success' },
+          { id: 'ln-ref', label: 'Query Ref', value: linkageQ.data?.queryRef || `#${txId ?? ''}`, icon: 'bank', tone: 'indigo' },
+        ]} />
+        <ErpDataTable
+          data={rows.map((l, i) => ({ ...l, id: i }))}
+          isLoading={linkageQ.isLoading}
+          columns={[
+            { accessorKey: 'targetType', header: 'Type' },
+            {
+              accessorKey: 'documentNo',
+              header: 'Document',
+              cell: ({ row }) => row.original.documentNo ? (
+                <ErpButton size="sm" roleVariant="ghost" onClick={() => { openDeepLink({ reference: row.original.documentNo, source: 'Bank Statement' }); onClose(); }}>
+                  <span className="erp-mono erp-fg-primary font-bold">{row.original.documentNo}</span>
+                </ErpButton>
+              ) : '—',
+            },
+            { accessorKey: 'financeVoucherNo', header: 'Finance Voucher' },
+            { accessorKey: 'paymentReference', header: 'Payment Ref' },
+            { accessorKey: 'allocatedAmount', header: 'Allocated', cell: ({ row }) => formatInr(row.original.allocatedAmount ?? 0), meta: { align: 'right' } },
+            { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'LINKED'} />, meta: { align: 'center' } },
+          ]}
+          emptyMessage="No linked ERP records returned."
+        />
+      </div>
     </ModalFrame>
   );
 }
@@ -593,6 +787,16 @@ export function GlMappingModal({
     },
   });
 
+  const glAccountsQ = useQuery({
+    queryKey: ['financial', 'accounts', 'bank'],
+    enabled: open,
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest<{ accountCode?: string; accountName?: string }[]>('/api/financial/accounts', { signal });
+      const all = Array.isArray(res.data) ? res.data : [];
+      return all.filter((a) => String(a.accountCode ?? '').startsWith('102'));
+    },
+  });
+
   const saveMut = useMutation({
     mutationFn: async (g: BankGlMappingDto) =>
       apiRequest('/api/bank-statements/gl-mappings', {
@@ -607,6 +811,8 @@ export function GlMappingModal({
     onError: (err) => pushToast({ tone: 'danger', title: 'GL Mapping Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
+  const bankGlOptions = glAccountsQ.data ?? [];
+
   return (
     <ModalFrame open={open} size="lg" title="Bank GL Sub-Account Mapping (102x)" icon="ledger" onClose={() => { setEditGlMap(null); onClose(); }}>
       <div className="space-y-3 text-xs">
@@ -616,9 +822,20 @@ export function GlMappingModal({
         {editGlMap ? (
           <form className="erp-card p-3 grid grid-cols-1 sm:grid-cols-3 gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); saveMut.mutate(editGlMap); }}>
             <FormField label="Account Key" htmlFor="gm-k"><ErpInput id="gm-k" readOnly value={editGlMap.bankAccountKey} /></FormField>
-            <FormField label="GL Account Code (102x)" required htmlFor="gm-c"><ErpInput id="gm-c" value={editGlMap.glAccountCode ?? ''} onChange={(e) => setEditGlMap({ ...editGlMap, glAccountCode: e.target.value })} /></FormField>
+            <FormField label="GL Account Code (102x)" required htmlFor="gm-c">
+              {bankGlOptions.length > 0 ? (
+                <ErpSelect id="gm-c" value={editGlMap.glAccountCode ?? ''} onChange={(e) => setEditGlMap({ ...editGlMap, glAccountCode: e.target.value })}>
+                  <option value="">Select 102x Bank Ledger...</option>
+                  {bankGlOptions.map((a) => (
+                    <option key={a.accountCode} value={a.accountCode ?? ''}>{a.accountCode} — {a.accountName}</option>
+                  ))}
+                </ErpSelect>
+              ) : (
+                <ErpInput id="gm-c" value={editGlMap.glAccountCode ?? ''} onChange={(e) => setEditGlMap({ ...editGlMap, glAccountCode: e.target.value })} />
+              )}
+            </FormField>
             <div className="flex items-end gap-2">
-              <ErpButton type="submit" size="sm" roleVariant="save">Save</ErpButton>
+              <ErpButton type="submit" size="sm" roleVariant="save" disabled={saveMut.isPending}>Save</ErpButton>
               <ErpButton type="button" size="sm" roleVariant="ghost" onClick={() => setEditGlMap(null)}>Cancel</ErpButton>
             </div>
           </form>
