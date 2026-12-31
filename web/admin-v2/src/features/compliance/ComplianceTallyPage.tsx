@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ErpButton, ErpInput, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { apiRequest, downloadAuthenticatedFile } from '../../core/api/httpClient';
 import type { Gstr2bMetricsDto, Gstr2bRecordDto, Gstr3bSummaryDto } from '../../core/api/bankingTypes';
 import { formatBusinessDate, formatBusinessDateTime, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
+import { triggerCsvDownload } from '../../core/export/exportCsv';
 
 type CompTab = 'GSTR2B' | 'GSTR3B' | 'GSTR1' | 'EWAY' | 'TALLY';
 type Gstr1Sub = 'B2B' | 'B2CS' | 'CDNR' | 'HSN' | 'DOCS';
@@ -102,6 +104,19 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
               Post Monthly ITC Offset to GL
             </ErpButton>
           ) : null}
+          <ExportMenu
+            onExportExcel={() => {
+              if (tab === 'GSTR2B') {
+                triggerCsvDownload(`gstr2b-${period}.csv`, ['GSTIN', 'Supplier', 'Invoice', 'Date', 'Taxable', 'Status'], (gstr2bQ.data ?? []).map((r) => [r.supplierGstin, r.supplierTradeName ?? '', r.invoiceNumber, r.invoiceDate ?? '', r.taxableValue ?? 0, r.matchStatus ?? '']));
+              } else if (tab === 'EWAY') {
+                triggerCsvDownload('eway-bills.csv', ['ID', 'E-Way No', 'Party', 'Status'], (ewayQ.data ?? []).map((r) => [String(r.id ?? ''), String(r.ewayBillNo ?? ''), String(r.toPartyName ?? ''), String(r.status ?? '')]));
+              } else if (tab === 'TALLY') {
+                triggerCsvDownload('tally-batches.csv', ['Batch Ref', 'Status', 'Count'], (tallyQ.data ?? []).map((r) => [String(r.batchReference ?? ''), String(r.status ?? ''), String(r.recordCount ?? '')]));
+              } else {
+                void downloadAuthenticatedFile(`/api/gst/gstr1/${encodeURIComponent(period)}/json`, `gstr1-${period}.json`);
+              }
+            }}
+          />
         </div>
       </div>
 

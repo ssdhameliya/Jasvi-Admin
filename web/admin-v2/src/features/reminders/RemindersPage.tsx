@@ -12,12 +12,14 @@ import {
   StatusBadge,
 } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import { addDaysToIso, formatBusinessDate, todayBusinessIso } from '../../core/clock/businessClock';
+import { triggerCsvDownload } from '../../core/export/exportCsv';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 
 interface ReminderDto {
@@ -207,6 +209,7 @@ export function RemindersPage() {
             <ErpButton size="sm" roleVariant="create" icon="create" onClick={() => setEditItem({ title: '', dueDate: today, priority: 'NORMAL', status: 'OPEN' })}>
               New Reminder
             </ErpButton>
+            <ExportMenu onExportExcel={() => triggerCsvDownload('reminders.csv', ['Title', 'Due Date', 'Priority', 'Status', 'Ref', 'Notes'], filtered.map((r) => [r.title, r.dueDate ?? '', r.priority ?? '', r.status ?? '', r.referenceNo ?? '', r.notes ?? '']))} />
             <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void remindersQ.refetch()}>Refresh</ErpButton>
           </div>
         }

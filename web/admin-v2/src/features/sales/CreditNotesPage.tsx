@@ -4,6 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
 import { ErpButton, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
@@ -14,6 +15,7 @@ import type { CreditNoteDto, MasterPartyDto, SaleDto } from '../../core/api/sale
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
+import { triggerCsvDownload } from '../../core/export/exportCsv';
 import { useLookupValues } from '../../core/lookups/useLookups';
 import { SalesReturnsPage } from './SalesReturnsPage';
 import { DispatchBarcodeModal, EmailDispatchModal, OfficialDocPreviewModal, WhatsappDispatchModal } from './components/SalesDialogs';
@@ -388,6 +390,7 @@ export function CreditNotesPage() {
                 New Credit Note
               </ErpButton>
             ) : null}
+            <ExportMenu onExportExcel={() => triggerCsvDownload('credit-notes.csv', ['Credit Note #', 'Date', 'Customer', 'Invoice Ref', 'Reason', 'Total'], filtered.map((c) => [c.creditNoteNo, c.noteDate ?? '', c.partyName ?? '', c.originalInvoiceNo ?? '', c.reasonCode ?? '', c.totalAmount ?? 0]))} />
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }

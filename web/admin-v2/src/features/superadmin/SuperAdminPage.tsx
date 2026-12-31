@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
@@ -14,10 +14,12 @@ import {
   StatusBadge,
 } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
-import { apiRequest, downloadAuthenticatedFile } from '../../core/api/httpClient';
+import { apiRequest, downloadAuthenticatedFile, fetchAuthenticatedBlob } from '../../core/api/httpClient';
+import { triggerCsvDownload } from '../../core/export/exportCsv';
 import {
   formatMachineId,
   formatWorkDuration,
@@ -132,6 +134,7 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
   const [planFeatures, setPlanFeatures] = useState<string[]>([]);
   const [commOpen, setCommOpen] = useState(false);
   const [commForm, setCommForm] = useState<CommercialSettingsDto & { signingPrivateKey?: string; pqcSigningPrivateKey?: string }>({});
+  const [qrBlobUrl, setQrBlobUrl] = useState('');
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
@@ -230,6 +233,29 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
     refetchInterval: view === 'REMOTE' ? 3_000 : false,
     queryFn: async ({ signal }) => (await apiRequest<RemoteAccessStatusDto>('/api/remote-access/status', { signal })).data,
   });
+
+  const liveTunnelUrl = remoteQ.data?.liveUrl || remoteQ.data?.url || '';
+  useEffect(() => {
+    if (view !== 'REMOTE' || !liveTunnelUrl) {
+      setQrBlobUrl('');
+      return;
+    }
+    let active = true;
+    let createdUrl = '';
+    void fetchAuthenticatedBlob('/api/remote-access/qr-image', 'tunnel-qr.png')
+      .then((res) => {
+        createdUrl = res.blobUrl;
+        if (active) setQrBlobUrl(res.blobUrl);
+        else URL.revokeObjectURL(res.blobUrl);
+      })
+      .catch(() => {
+        if (active) setQrBlobUrl('');
+      });
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [view, liveTunnelUrl]);
 
   const telQ = useQuery({
     queryKey: ['system', 'telemetry'],
@@ -682,6 +708,17 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
               </div>
               <div className="flex flex-wrap gap-2">
                 <ErpButton size="sm" roleVariant="secondary" icon="key" onClick={() => openDeepLink({ moduleKey: 'USER_ACCESS', reference: 'MATRIX', source: 'Client Registry' })}>Permissions</ErpButton>
+                <ExportMenu
+                  onExportExcel={() => {
+                    if (tab === 'CLIENTS') {
+                      triggerCsvDownload('client-registry.csv', ['Company', 'Code', 'Machine ID', 'Tier', 'Status', 'Valid Until', 'Users', 'Annual Fee'], filteredClients.map((c) => [c.company_name, c.company_code, c.machine_id, c.tier, c.status, c.valid_until, c.max_users, c.annual_fee]));
+                    } else if (tab === 'LEADS') {
+                      triggerCsvDownload('licensing-leads.csv', ['Company', 'Machine ID', 'Contact', 'Phone', 'Email', 'Tier', 'UTR', 'Status'], filteredLeads.map((l) => [l.company_name, l.machine_id, l.contact_person, l.phone, l.email, l.requested_tier, l.utr_reference, l.status]));
+                    } else {
+                      triggerCsvDownload('subscription-plans.csv', ['Tier Code', 'Plan Name', 'Max Users', 'Annual Fee', 'Validity Days', 'Active'], plans.map((p) => [p.tier_code, p.plan_name, p.max_users, p.annual_fee, p.validity_days, p.is_active ? 'YES' : 'NO']));
+                    }
+                  }}
+                />
                 <ErpButton size="sm" roleVariant="secondary" icon="warning" onClick={() => setSimpleConfirm({ title: 'Run Expiry Watchdog', message: 'Scan all registered clients and dispatch expiry notifications now?', confirmLabel: 'Run Watchdog', onConfirm: () => postMut.mutate({ url: '/api/license/registry/watchdog/run' }) })}>Run Expiry Watchdog</ErpButton>
                 <ErpButton size="sm" roleVariant="secondary" icon="security" onClick={() => setSimpleConfirm({ title: 'Test Rogue Alert', message: 'Trigger a test rogue workstation alert to Super Admin channels?', confirmLabel: 'Send Test', onConfirm: () => postMut.mutate({ url: '/api/license/super/test-rogue-alert' }) })}>Test Rogue Alert</ErpButton>
                 <ErpButton size="sm" roleVariant="create" icon="create" onClick={tab === 'PLANS' ? () => openEditPlan({ tier_code: '', plan_name: '', max_users: 5, annual_fee: 15000, validity_days: 365, is_active: true }, false) : openNewClient}>
@@ -750,7 +787,7 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <StatusBadge status={r?.active ? 'ONLINE' : (r?.status ?? 'OFFLINE')} tone={r?.active ? 'success' : 'warning'} />
-                <span className="text-xs erp-fg-neutral">Port: <strong className="erp-mono">{r?.port ?? '—'}</strong> • Uptime: <strong className="erp-mono">{r?.uptimeSeconds ?? 0}s</strong></span>
+                <span className="text-xs erp-fg-neutral">Port: <strong className="erp-mono">{r?.port ?? '—'}</strong> • Uptime: <strong className="erp-mono">{formatWorkDuration(Number(r?.uptimeSeconds ?? 0))}</strong></span>
               </div>
               <div className="flex gap-2">
                 <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void remoteQ.refetch()}>Refresh</ErpButton>
@@ -771,6 +808,25 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
                 </div>
               ) : null}
             </div>
+            {(r?.liveUrl || r?.url) ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+                <div className="erp-card p-4 flex flex-col items-center gap-2">
+                  <div className="text-xs font-bold">Scan QR to Connect Mobile / Remote Branch</div>
+                  {qrBlobUrl ? (
+                    <img src={qrBlobUrl} alt="Remote Tunnel QR Code" className="w-52 h-52" />
+                  ) : (
+                    <div className="text-xs erp-fg-neutral">Loading QR image...</div>
+                  )}
+                </div>
+                <div className="erp-card p-4 text-xs space-y-2">
+                  <div className="font-bold">Connection Instructions</div>
+                  <div>1. Open the Jasvi Mobile App or any remote browser.</div>
+                  <div>2. Scan the QR code or paste the Live Tunnel URL above.</div>
+                  <div>3. Sign in with an active ERP user account (MFA enforced if enabled).</div>
+                  <div className="erp-fg-neutral">Tunnel uptime: <strong className="erp-mono">{formatWorkDuration(Number(r?.uptimeSeconds ?? 0))}</strong> • Port: <strong className="erp-mono">{r?.port ?? '—'}</strong></div>
+                </div>
+              </div>
+            ) : null}
           </section>
         )
       ) : (
