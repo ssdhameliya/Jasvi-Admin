@@ -15,6 +15,7 @@ import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
 import { EMAIL_FORMAT_MODE_KEY } from '../../../core/comms/templateEngine';
 import { TemplatesStudioModal } from '../components/TemplatesStudioModal';
+import { AssetCard } from './AssetCard';
 import { getVal, isBool, type SettingsPanelProps } from './types';
 
 interface EmailSettingsDto {
@@ -198,6 +199,17 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
               />
             </FormField>
           </div>
+        </div>
+        <div className="max-w-md">
+          <AssetCard
+            title="Email Signature Banner / Image"
+            purpose="Optional image embedded below outgoing email signature • PNG/JPG"
+            resourceKey="email.signature.image"
+            configuredPath={values['email.signature.image']}
+            emptyText="No signature image selected"
+            onUploaded={(key) => saveImmediate('email.signature.image', key)}
+            onRemoved={() => saveImmediate('email.signature.image', '')}
+          />
         </div>
       </div>
 

@@ -543,4 +543,34 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     const gov = readSrc('features/governance/GovernancePage.tsx');
     expect(gov).toContain("String(row.original.message ?? '').slice(0, 80)");
   });
+
+  it('Settings BUSINESS_ASSET resource keys and 1:1 Sale.fxml layout contract locks', () => {
+    const asset = readSrc('features/settings/panels/AssetCard.tsx');
+    expect(asset).toContain("resourceType = 'BUSINESS_ASSET'");
+    expect(asset).toContain('server-resource:${resourceKey}');
+
+    const cmp = readSrc('features/settings/panels/CompanyPanel.tsx');
+    expect(cmp).toContain('resourceKey="application.brandImagePath"');
+    expect(cmp).toContain('resourceKey="application.markImagePath"');
+    expect(cmp).toContain('resourceKey="application.backgroundImagePath"');
+
+    const inv = readSrc('features/settings/panels/InvoicePanel.tsx');
+    expect(inv).toContain('resourceKey="company.logoPath"');
+    expect(inv).toContain('resourceKey="company.signaturePath"');
+
+    const pay = readSrc('features/settings/panels/PaymentPanel.tsx');
+    expect(pay).toContain('resourceKey="payment.qrImagePath"');
+
+    const em = readSrc('features/settings/panels/EmailPanel.tsx');
+    expect(em).toContain('resourceKey="email.signature.image"');
+
+    const se = readSrc('features/sales/SaleEditorPage.tsx');
+    expect(se).toContain('Customer &amp; Invoice Details');
+    expect(se).toContain('Manage Additional Charges');
+    expect(se).toContain('Tax &amp; Transport Details');
+    expect(se).toContain('Notes &amp; Attachment');
+    expect(se).toContain("header: 'Category'");
+    expect(se).toContain("header: 'Taxable (₹)'");
+    expect(se).not.toContain('DocumentEntryTemplate');
+  });
 });

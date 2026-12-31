@@ -117,7 +117,7 @@ export function InvoicePanel({ values, draft, setField, saveImmediate }: Setting
           <AssetCard
             title="Invoice Logo"
             purpose="Invoices, quotations, returns and generated PDFs • PNG preferred"
-            resourceKey="company.logo"
+            resourceKey="company.logoPath"
             configuredPath={values['company.logoPath']}
             emptyText="No logo selected"
             onUploaded={(name) => saveImmediate('company.logoPath', name)}
@@ -126,7 +126,7 @@ export function InvoicePanel({ values, draft, setField, saveImmediate }: Setting
           <AssetCard
             title="Authorized Signature"
             purpose="Authorized sign-off on supported business documents • Transparent PNG preferred"
-            resourceKey="company.signature"
+            resourceKey="company.signaturePath"
             configuredPath={values['company.signaturePath']}
             emptyText="No signature selected"
             onUploaded={(name) => saveImmediate('company.signaturePath', name)}

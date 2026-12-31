@@ -76,7 +76,7 @@ export function PaymentPanel({ values, draft, setField, saveImmediate }: Setting
         <AssetCard
           title="UPI Payment QR Image"
           purpose="Printed beside bank details on invoices, quotations, and receipts with UPI payload."
-          resourceKey="payment.qr"
+          resourceKey="payment.qrImagePath"
           configuredPath={values['payment.qrImagePath']}
           emptyText="No QR image selected"
           onUploaded={(name) => saveImmediate('payment.qrImagePath', name)}
