@@ -29,6 +29,13 @@ export interface ValidationSummary {
 export interface ValidationResult {
   rows: ValidationRow[];
   summary: ValidationSummary;
+  blockedInvoices: string[];
+}
+
+export interface ValidationReferenceSets {
+  existingKeys?: ReadonlySet<string>;
+  validPartyCodes?: ReadonlySet<string>;
+  validItemCodes?: ReadonlySet<string>;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -60,14 +67,14 @@ export function validateImportRows(params: {
   mapping: Record<string, string>;
   mode: ImportMode;
   existingKeys?: ReadonlySet<string>;
+  validPartyCodes?: ReadonlySet<string>;
+  validItemCodes?: ReadonlySet<string>;
 }): ValidationResult {
-  const { moduleKey, rows, mapping, mode, existingKeys } = params;
+  const { moduleKey, rows, mapping, mode, existingKeys, validPartyCodes, validItemCodes } = params;
   const mod = getImportModule(moduleKey);
   const results: ValidationRow[] = [];
   const seenFileKeys = new Set<string>();
-  let passed = 0;
-  let failed = 0;
-  let skipped = 0;
+  const isDocumentModule = moduleKey === 'sales' || moduleKey === 'purchases';
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
@@ -99,6 +106,8 @@ export function validateImportRows(params: {
           errors.push(`${humanizeField(field)} must be between 0 and 100`);
         } else if (field === 'quantity' && num <= 0) {
           errors.push('Quantity must be greater than zero');
+        } else if (field === 'invoice_value' && num <= 0) {
+          errors.push('Invoice Value must be greater than zero');
         } else if (
           ['purchase_price', 'selling_price', 'opening_stock', 'minimum_stock', 'rate', 'debit', 'credit'].includes(field) &&
           num < 0
@@ -109,6 +118,17 @@ export function validateImportRows(params: {
         errors.push(`Invalid email address: "${val}"`);
       } else if (dtype === 'Phone' && !PHONE_RE.test(val)) {
         errors.push(`Invalid phone number: "${val}"`);
+      }
+    }
+
+    if (isDocumentModule) {
+      const partyCode = getMappedValue(row, mapping, 'party_code').toUpperCase();
+      if (partyCode && validPartyCodes && validPartyCodes.size > 0 && !validPartyCodes.has(partyCode)) {
+        errors.push(`${moduleKey === 'sales' ? 'Customer' : 'Supplier'} "${partyCode}" not found in Master`);
+      }
+      const itemCode = getMappedValue(row, mapping, 'item_code').toUpperCase();
+      if (itemCode && validItemCodes && validItemCodes.size > 0 && !validItemCodes.has(itemCode)) {
+        errors.push(`Item "${itemCode}" not found in Item Master`);
       }
     }
 
@@ -129,22 +149,18 @@ export function validateImportRows(params: {
     }
 
     if (errors.length > 0) {
-      failed++;
       results.push({ id: rowNumber, rowNumber, reference, status: 'FAILED', action: 'NONE', message: errors.join(' • ') });
       continue;
     }
 
     const keyUpper = reference.toUpperCase();
-    const isDocumentModule = moduleKey === 'sales' || moduleKey === 'purchases';
     const isDuplicateInFile = !isDocumentModule && moduleKey !== 'bank_statement' && seenFileKeys.has(keyUpper);
     seenFileKeys.add(keyUpper);
 
     if (isDuplicateInFile) {
       if (mode === 'SKIP_EXISTING') {
-        skipped++;
         results.push({ id: rowNumber, rowNumber, reference, status: 'SKIPPED', action: 'SKIP', message: 'Duplicate key inside upload file' });
       } else {
-        passed++;
         results.push({ id: rowNumber, rowNumber, reference, status: 'PASSED', action: 'UPDATE', message: 'Duplicate key in file (will apply sequentially)' });
       }
       continue;
@@ -153,13 +169,10 @@ export function validateImportRows(params: {
     const exists = existingKeys?.has(keyUpper) ?? false;
     if (exists) {
       if (isDocumentModule) {
-        skipped++;
         results.push({ id: rowNumber, rowNumber, reference, status: 'SKIPPED', action: 'SKIP', message: 'Existing posted document protected' });
       } else if (mode === 'SKIP_EXISTING') {
-        skipped++;
         results.push({ id: rowNumber, rowNumber, reference, status: 'SKIPPED', action: 'SKIP', message: 'Existing record preserved (Skip mode)' });
       } else {
-        passed++;
         results.push({
           id: rowNumber,
           rowNumber,
@@ -170,13 +183,46 @@ export function validateImportRows(params: {
         });
       }
     } else {
-      passed++;
       results.push({ id: rowNumber, rowNumber, reference, status: 'PASSED', action: 'CREATE', message: 'Ready to create' });
     }
   }
 
+  // Whole-invoice atomicity for Sales & Purchases: if ANY line fails, block ALL lines of that invoice!
+  const blockedInvoiceSet = new Set<string>();
+  if (isDocumentModule) {
+    for (const r of results) {
+      if (r.status === 'FAILED' && !r.reference.startsWith('ROW-')) {
+        blockedInvoiceSet.add(r.reference.toUpperCase());
+      }
+    }
+    if (blockedInvoiceSet.size > 0) {
+      for (let idx = 0; idx < results.length; idx++) {
+        const r = results[idx];
+        if (!r || r.status === 'FAILED') continue;
+        if (blockedInvoiceSet.has(r.reference.toUpperCase())) {
+          results[idx] = {
+            ...r,
+            status: 'FAILED',
+            action: 'NONE',
+            message: `Blocked because another line on invoice ${r.reference} failed validation (prevents partial invoice).`,
+          };
+        }
+      }
+    }
+  }
+
+  let passed = 0;
+  let failed = 0;
+  let skipped = 0;
+  for (const r of results) {
+    if (r.status === 'PASSED') passed++;
+    else if (r.status === 'FAILED') failed++;
+    else skipped++;
+  }
+
   return {
     rows: results,
-    summary: { checked: rows.length, passed, failed, skipped },
+    summary: { checked: results.length, passed, failed, skipped },
+    blockedInvoices: Array.from(blockedInvoiceSet),
   };
 }

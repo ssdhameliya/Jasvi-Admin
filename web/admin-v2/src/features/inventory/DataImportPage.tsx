@@ -19,15 +19,18 @@ import { useToast } from '../../components/erp/ToastProvider';
 import { MasterCrudTemplate } from '../../components/templates/PageTemplates';
 import { fetchAuthenticatedBlob } from '../../core/api/httpClient';
 import { recordDownloadTransfer } from '../../core/export/exportRegister';
+import { useSettings } from '../../core/settings/settingsStore';
 import {
   executeImportBatch,
   fetchBankAccountOptions,
-  fetchExistingKeys,
+  fetchPreflightContext,
   type BankAccountOption,
+  type ExecutionDetailRow,
   type ExecutionProgress,
   type ExecutionResult,
 } from './import/importExecutor';
 import {
+  detectBestSheetAndHeader,
   detectHeaderRowIndex,
   extractSheetData,
   readImportWorkbook,
@@ -66,12 +69,13 @@ interface PreviewGridRow {
   [col: string]: string | number;
 }
 
-type StatusFilter = 'ALL' | 'PASSED' | 'FAILED' | 'SKIPPED';
+type StatusFilter = 'ALL' | 'PASSED' | 'FAILED' | 'SKIPPED' | 'STAGED';
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
 export function DataImportPage() {
   const { pushToast } = useToast();
+  const { state: settingsState } = useSettings();
 
   // Wizard state
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -94,12 +98,14 @@ export function DataImportPage() {
   const [mapping, setMapping] = useState<Record<string, string>>({});
 
   // Step 4: Review, validate, execute
-  const [importMode, setImportMode] = useState<ImportMode>('SKIP_EXISTING');
+  const [importMode, setImportMode] = useState<ImportMode>('UPDATE_NON_BLANK');
   const [dryRun, setDryRun] = useState(false);
   const [existingKeys, setExistingKeys] = useState<Set<string>>(new Set());
+  const [validPartyCodes, setValidPartyCodes] = useState<Set<string>>(new Set());
+  const [validItemCodes, setValidItemCodes] = useState<Set<string>>(new Set());
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const [validating, setValidating] = useState(false);
-  const [reviewTab, setReviewTab] = useState<'preview' | 'validation'>('preview');
+  const [reviewTab, setReviewTab] = useState<'preview' | 'validation' | 'results'>('preview');
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [page, setPage] = useState(1);
@@ -183,7 +189,7 @@ export function DataImportPage() {
       const autoHeaderRow =
         forcedHeaderRow !== undefined
           ? forcedHeaderRow
-          : detectHeaderRowIndex(tempParsed.rawRows, activeModule.key === 'bank_statement');
+          : detectHeaderRowIndex(tempParsed.rawRows, activeModule.fields);
       const parsed = extractSheetData(wb.workbook, sheetName, autoHeaderRow);
       setSelectedSheet(sheetName);
       setHeaderRowIndex(parsed.headerRowIndex);
@@ -221,9 +227,14 @@ export function DataImportPage() {
     try {
       const parsedWb = await readImportWorkbook(file);
       setWorkbookData(parsedWb);
-      const firstSheet = parsedWb.sheetNames[0];
-      if (firstSheet) {
-        applySheetParsing(parsedWb, firstSheet);
+      if (activeModule) {
+        const best = detectBestSheetAndHeader(parsedWb.workbook, parsedWb.sheetNames, activeModule.fields);
+        applySheetParsing(parsedWb, best.sheetName || parsedWb.sheetNames[0] || '', best.headerRowIndex);
+      } else {
+        const firstSheet = parsedWb.sheetNames[0];
+        if (firstSheet) {
+          applySheetParsing(parsedWb, firstSheet);
+        }
       }
       pushToast({ tone: 'success', title: 'File Ready', body: `${file.name} (${parsedWb.sheetNames.length} sheet${parsedWb.sheetNames.length === 1 ? '' : 's'})` });
     } catch (parseErr) {
@@ -255,14 +266,26 @@ export function DataImportPage() {
       if (!activeModule || !sheetData) return;
       setValidating(true);
       try {
-        const keys = keysOverride ?? (await fetchExistingKeys(activeModule.key));
-        setExistingKeys(keys);
+        let keys = keysOverride ?? existingKeys;
+        let parties = validPartyCodes;
+        let items = validItemCodes;
+        if (!keysOverride) {
+          const ctx = await fetchPreflightContext(activeModule.key);
+          keys = ctx.existingKeys;
+          parties = ctx.validPartyCodes;
+          items = ctx.validItemCodes;
+          setExistingKeys(keys);
+          setValidPartyCodes(parties);
+          setValidItemCodes(items);
+        }
         const result = validateImportRows({
           moduleKey: activeModule.key,
           rows: sheetData.rows,
           mapping,
           mode: importMode,
           existingKeys: keys,
+          validPartyCodes: parties,
+          validItemCodes: items,
         });
         setValidation(result);
         setPage(1);
@@ -271,7 +294,7 @@ export function DataImportPage() {
         setValidating(false);
       }
     },
-    [activeModule, sheetData, mapping, importMode]
+    [activeModule, sheetData, mapping, importMode, existingKeys, validPartyCodes, validItemCodes]
   );
 
   const handleContinueToReview = () => {
@@ -306,15 +329,24 @@ export function DataImportPage() {
         mode: importMode,
         dryRun,
         sourceFileName: workbookData.fileName,
+        sourceFingerprint: workbookData.sha256,
+        workbookData,
+        sourceSheet: selectedSheet,
+        companyName: settingsState.companyName,
         importNote,
         bankAccount: bankOption,
         onProgress: (p) => setProgress(p),
       });
       setExecResult(result);
+      setReviewTab('results');
+      setPage(1);
+      if (result.failed > 0) setStatusFilter('FAILED');
+      else if (result.staged > 0) setStatusFilter('STAGED');
+      else setStatusFilter('ALL');
       pushToast({
-        tone: result.failed > 0 ? 'warning' : 'success',
-        title: dryRun ? 'Dry-Run Completed' : 'Import Completed',
-        body: `Imported: ${result.imported} • Updated: ${result.updated} • Skipped: ${result.skipped} • Failed: ${result.failed}`,
+        tone: result.failed > 0 ? 'danger' : result.staged > 0 ? 'warning' : 'success',
+        title: dryRun ? 'Dry-Run Completed' : result.failed > 0 ? 'Import Finished with Errors' : result.staged > 0 ? 'Sent for Maker/Checker Approval' : 'Import Completed',
+        body: `Created: ${result.imported} • Updated: ${result.updated} • Staged: ${result.staged} • Skipped: ${result.skipped} • Failed: ${result.failed}`,
       });
     } catch (err) {
       pushToast({
@@ -483,11 +515,72 @@ export function DataImportPage() {
     []
   );
 
-  const activeRows = reviewTab === 'preview' ? previewRows : filteredValidationRows;
+  const filteredResultRows = useMemo<Array<ExecutionDetailRow & { id: number }>>(() => {
+    const base = execResult?.details ?? [];
+    const q = searchText.trim().toLowerCase();
+    return base
+      .map((r, idx) => ({ ...r, id: idx + 1 }))
+      .filter((r) => {
+        if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+        if (!q) return true;
+        return (
+          r.reference.toLowerCase().includes(q) ||
+          r.sourceRows.toLowerCase().includes(q) ||
+          r.status.toLowerCase().includes(q) ||
+          r.action.toLowerCase().includes(q) ||
+          r.message.toLowerCase().includes(q)
+        );
+      });
+  }, [execResult, searchText, statusFilter]);
+
+  const resultColumns = useMemo<ColumnDef<ExecutionDetailRow & { id: number }>[]>(
+    () => [
+      {
+        accessorKey: 'sourceRows',
+        header: 'Source Row(s)',
+        cell: ({ row }) => <span className="erp-mono font-semibold">{row.original.sourceRows}</span>,
+      },
+      {
+        accessorKey: 'reference',
+        header: 'Reference No',
+        cell: ({ row }) => <span className="erp-mono font-semibold erp-fg-primary">{row.original.reference}</span>,
+      },
+      {
+        accessorKey: 'status',
+        header: 'Status',
+        cell: ({ row }) => (
+          <StatusBadge
+            status={row.original.status}
+            tone={
+              row.original.status === 'PASSED'
+                ? 'success'
+                : row.original.status === 'FAILED'
+                  ? 'danger'
+                  : 'warning'
+            }
+          />
+        ),
+      },
+      {
+        accessorKey: 'action',
+        header: 'Action',
+        cell: ({ row }) => <StatusBadge status={row.original.action} tone="info" />,
+      },
+      {
+        accessorKey: 'message',
+        header: 'Server Response / Details',
+        cell: ({ row }) => <span className="text-xs">{row.original.message}</span>,
+      },
+    ],
+    []
+  );
+
+  const activeRows = reviewTab === 'preview' ? previewRows : reviewTab === 'results' ? filteredResultRows : filteredValidationRows;
   const totalPages = Math.max(1, Math.ceil(activeRows.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pagedPreview = previewRows.slice((safePage - 1) * pageSize, safePage * pageSize);
   const pagedValidation = filteredValidationRows.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const pagedResults = filteredResultRows.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const kpiItems = useMemo<KpiCardItem[]>(() => {
     const s = validation?.summary ?? { checked: 0, passed: 0, failed: 0, skipped: 0 };
@@ -666,7 +759,7 @@ export function DataImportPage() {
                         {bankOptions.length === 0 ? <option value="">Primary Bank Account</option> : null}
                         {bankOptions.map((b) => (
                           <option key={b.code} value={b.code}>
-                            {b.name} ({b.code})
+                            {b.bankName} — {b.accountNumber}
                           </option>
                         ))}
                       </ErpSelect>
@@ -786,13 +879,19 @@ export function DataImportPage() {
               <KpiCardRow items={kpiItems} />
 
               {execResult ? (
-                <div className="imp-completed-panel">
-                  <div className="imp-completed-icon">✓</div>
-                  <div className="text-base font-extrabold erp-fg-success">
-                    {execResult.dryRun ? 'Dry-Run Validation Completed' : 'Import Completed Successfully'}
+                <div className={execResult.dryRun ? 'erp-card p-5 erp-tone-info text-center space-y-2' : execResult.failed > 0 ? 'erp-card p-5 erp-tone-danger text-center space-y-2' : execResult.staged > 0 && execResult.imported === 0 && execResult.updated === 0 ? 'erp-card p-5 erp-tone-warning text-center space-y-2' : 'imp-completed-panel'}>
+                  <div className="imp-completed-icon">{execResult.dryRun ? 'i' : execResult.failed > 0 ? '!' : '✓'}</div>
+                  <div className={`text-base font-extrabold ${execResult.dryRun ? 'erp-fg-info' : execResult.failed > 0 ? 'erp-fg-danger' : execResult.staged > 0 && execResult.imported === 0 && execResult.updated === 0 ? 'erp-fg-warning' : 'erp-fg-success'}`}>
+                    {execResult.dryRun
+                      ? 'Dry-Run Validation Completed (Nothing Saved)'
+                      : execResult.failed > 0
+                        ? `Import Finished — ${execResult.failed} Failed`
+                        : execResult.staged > 0 && execResult.imported === 0 && execResult.updated === 0
+                          ? 'Sent for Maker/Checker Approval (Live Data Unchanged)'
+                          : 'Import Completed Successfully'}
                   </div>
                   <div className="text-xs font-semibold">
-                    Total: {execResult.total} • Created/Imported: {execResult.imported} • Updated: {execResult.updated} • Skipped: {execResult.skipped} • Failed: {execResult.failed}
+                    Total: {execResult.total} • Created/Imported: {execResult.imported} • Updated: {execResult.updated} • Staged (Maker/Checker): {execResult.staged} • Skipped: {execResult.skipped} • Failed: {execResult.failed}
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                     <ErpButton
@@ -847,6 +946,8 @@ export function DataImportPage() {
                               mapping,
                               mode: nextMode,
                               existingKeys,
+                              validPartyCodes,
+                              validItemCodes,
                             })
                           );
                         }
@@ -914,6 +1015,19 @@ export function DataImportPage() {
                     >
                       Validation Results ({filteredValidationRows.length})
                     </ErpPillTab>
+                    {execResult ? (
+                      <ErpPillTab
+                        active={reviewTab === 'results'}
+                        tone={execResult.failed > 0 ? 'danger' : execResult.staged > 0 ? 'warning' : 'success'}
+                        icon="save"
+                        onClick={() => {
+                          setReviewTab('results');
+                          setPage(1);
+                        }}
+                      >
+                        Execution Results ({filteredResultRows.length})
+                      </ErpPillTab>
+                    ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="w-64">
@@ -927,10 +1041,10 @@ export function DataImportPage() {
                         aria-label="Search preview or validation rows"
                       />
                     </div>
-                    {reviewTab === 'validation' ? (
+                    {reviewTab !== 'preview' ? (
                       <ErpSelect
                         value={statusFilter}
-                        aria-label="Filter by validation status"
+                        aria-label="Filter by status"
                         onChange={(e) => {
                           setStatusFilter(e.target.value as StatusFilter);
                           setPage(1);
@@ -938,6 +1052,7 @@ export function DataImportPage() {
                       >
                         <option value="ALL">All Statuses</option>
                         <option value="PASSED">Passed</option>
+                        {reviewTab === 'results' ? <option value="STAGED">Staged (Maker/Checker)</option> : null}
                         <option value="FAILED">Failed</option>
                         <option value="SKIPPED">Skipped</option>
                       </ErpSelect>
@@ -960,6 +1075,22 @@ export function DataImportPage() {
                     }}
                     hideCsvButton
                     emptyMessage="No mapped preview rows match your search."
+                  />
+                ) : reviewTab === 'results' ? (
+                  <ErpDataTable<ExecutionDetailRow & { id: number }>
+                    data={pagedResults}
+                    columns={resultColumns}
+                    page={safePage}
+                    pageSize={pageSize}
+                    pageSizeOptions={PAGE_SIZE_OPTIONS}
+                    totalRows={filteredResultRows.length}
+                    onPageChange={setPage}
+                    onPageSizeChange={(next) => {
+                      setPageSize(next);
+                      setPage(1);
+                    }}
+                    hideCsvButton
+                    emptyMessage="No execution results match your filter."
                   />
                 ) : (
                   <ErpDataTable<ValidationRow>

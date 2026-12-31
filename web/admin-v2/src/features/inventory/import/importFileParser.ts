@@ -1,23 +1,32 @@
 import * as XLSX from 'xlsx';
-import { normalizeHeader } from './importRegistry';
+import { areKnownAliases, normalizeHeader } from './importRegistry';
 
 export const MAX_IMPORT_BYTES = 20 * 1024 * 1024; // 20 MB Desktop parity
 export const SUPPORTED_IMPORT_EXTENSIONS = ['.xlsx', '.xls', '.csv'] as const;
+const MAX_HEADER_SCAN_ROWS = 75;
 
 export interface ParsedWorkbook {
   fileName: string;
   extension: string;
   fileSizeBytes: number;
+  sha256: string;
   sheetNames: string[];
   workbook: XLSX.WorkBook;
 }
 
 export interface ParsedSheetData {
   sheetName: string;
-  headerRowIndex: number; // 0-based
+  headerRowIndex: number; // 0-based within rawRows
   rawRows: string[][];
   headers: string[];
   rows: Record<string, string>[];
+}
+
+export interface DetectedLayout {
+  sheetName: string;
+  headerRowIndex: number;
+  matches: number;
+  score: number;
 }
 
 export function getFileExtension(fileName: string): string {
@@ -42,6 +51,26 @@ export function validateImportFile(file: File): string | null {
   return null;
 }
 
+export async function computeSha256Hex(buffer: ArrayBuffer): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', buffer);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fallback deterministic size/sample hash only if subtle crypto is unavailable in an insecure context
+  }
+  const view = new Uint8Array(buffer);
+  let h = 2166136261;
+  for (let i = 0; i < view.length; i++) {
+    h ^= view[i] ?? 0;
+    h = Math.imul(h, 16777619);
+  }
+  return `fnv-${view.length}-${(h >>> 0).toString(16)}`;
+}
+
 function cellToString(val: unknown): string {
   if (val === null || val === undefined) return '';
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
@@ -56,15 +85,21 @@ function cellToString(val: unknown): string {
 export async function readImportWorkbook(file: File): Promise<ParsedWorkbook> {
   const ext = getFileExtension(file.name);
   const buffer = await file.arrayBuffer();
+  const sha256 = await computeSha256Hex(buffer);
   const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
-  const sheetNames = workbook.SheetNames.filter((s) => Boolean(workbook.Sheets[s]));
+  const sheetNames = workbook.SheetNames.filter((s, idx) => {
+    if (!workbook.Sheets[s]) return false;
+    const meta = workbook.Workbook?.Sheets?.[idx];
+    return !meta?.Hidden;
+  });
   if (sheetNames.length === 0) {
-    throw new Error('No readable worksheets were found in this file.');
+    throw new Error('No readable visible worksheets were found in this file.');
   }
   return {
     fileName: file.name,
     extension: ext,
     fileSizeBytes: file.size,
+    sha256,
     sheetNames,
     workbook,
   };
@@ -79,29 +114,92 @@ export function getRawSheetRows(workbook: XLSX.WorkBook, sheetName: string): str
     .filter((row) => row.some((c) => c.length > 0));
 }
 
-/** Auto-detects the most likely header row index for bank statements or multi-line reports. */
-export function detectHeaderRowIndex(rawRows: readonly string[][], isBankStatement: boolean): number {
-  const maxScan = Math.min(rawRows.length, 25);
-  if (!isBankStatement) return 0;
-  const keywords = new Set([
-    'date', 'txndate', 'transactiondate', 'valuedate', 'description', 'narration',
-    'particulars', 'debit', 'credit', 'withdrawal', 'deposit', 'amount', 'balance', 'reference', 'chqrefno',
-  ]);
-  let bestIdx = 0;
-  let bestScore = -1;
-  for (let i = 0; i < maxScan; i++) {
-    const row = rawRows[i] ?? [];
-    let score = 0;
-    for (const cell of row) {
-      const norm = normalizeHeader(cell);
-      if (keywords.has(norm)) score += 2;
+function countFieldMatches(rowCells: readonly string[], expectedFields: readonly string[]): number {
+  const normExpected = expectedFields.map(normalizeHeader).filter(Boolean);
+  let matches = 0;
+  for (const rawCell of rowCells) {
+    const nh = normalizeHeader(rawCell);
+    if (!nh) continue;
+    if (normExpected.some((nf) => nf === nh || areKnownAliases(nf, nh))) {
+      matches++;
     }
+  }
+  return matches;
+}
+
+function scoreHeaderCandidate(rawRows: readonly string[][], rowIndex: number, expectedFields: readonly string[]): { matches: number; score: number } {
+  const row = rawRows[rowIndex] ?? [];
+  const matches = countFieldMatches(row, expectedFields);
+  const distinct = new Set(row.map(normalizeHeader).filter(Boolean)).size;
+  const followingRows = Math.min(Math.max(0, rawRows.length - rowIndex - 1), 20);
+  let score = matches * 100 + distinct * 4 + followingRows - rowIndex;
+  if (matches === 0 && expectedFields.length > 0) score -= 80;
+  return { matches, score };
+}
+
+/** Mirror of Desktop SpreadsheetLayoutDetector.detect(): scans all visible sheets & first 75 rows. */
+export function detectBestSheetAndHeader(
+  workbook: XLSX.WorkBook,
+  sheetNames: readonly string[],
+  expectedFields: readonly string[]
+): DetectedLayout {
+  let best: DetectedLayout = { sheetName: sheetNames[0] ?? '', headerRowIndex: 0, matches: 0, score: Number.NEGATIVE_INFINITY };
+  for (const sheetName of sheetNames) {
+    const rawRows = getRawSheetRows(workbook, sheetName);
+    const maxScan = Math.min(rawRows.length, MAX_HEADER_SCAN_ROWS);
+    for (let i = 0; i < maxScan; i++) {
+      const { matches, score } = scoreHeaderCandidate(rawRows, i, expectedFields);
+      if (score > best.score) {
+        best = { sheetName, headerRowIndex: i, matches, score };
+      }
+    }
+  }
+  return best;
+}
+
+/** Mirror of Desktop SpreadsheetLayoutDetector.detectAll(): finds every sheet matching Purchase Recon headers. */
+export function detectAllMatchingSheets(
+  workbook: XLSX.WorkBook,
+  sheetNames: readonly string[],
+  expectedFields: readonly string[]
+): DetectedLayout[] {
+  const minMatches = expectedFields.length === 0 ? 1 : expectedFields.length >= 4 ? 4 : expectedFields.length;
+  const layouts: DetectedLayout[] = [];
+  for (const sheetName of sheetNames) {
+    const rawRows = getRawSheetRows(workbook, sheetName);
+    const maxScan = Math.min(rawRows.length, MAX_HEADER_SCAN_ROWS);
+    let best: DetectedLayout | null = null;
+    for (let i = 0; i < maxScan; i++) {
+      const { matches, score } = scoreHeaderCandidate(rawRows, i, expectedFields);
+      if (!best || score > best.score) {
+        best = { sheetName, headerRowIndex: i, matches, score };
+      }
+    }
+    if (best && (expectedFields.length === 0 || best.matches >= minMatches)) {
+      layouts.push(best);
+    }
+  }
+  return layouts;
+}
+
+/** Backwards-compatible single-sheet header row detection. */
+export function detectHeaderRowIndex(rawRows: readonly string[][], expectedFields: readonly string[] | boolean): number {
+  const fields = Array.isArray(expectedFields)
+    ? expectedFields
+    : expectedFields
+      ? ['transaction_date', 'value_date', 'description', 'reference', 'debit', 'credit', 'amount', 'direction', 'balance']
+      : [];
+  const maxScan = Math.min(rawRows.length, MAX_HEADER_SCAN_ROWS);
+  let bestIdx = 0;
+  let bestScore = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < maxScan; i++) {
+    const { score } = scoreHeaderCandidate(rawRows, i, fields);
     if (score > bestScore) {
       bestScore = score;
       bestIdx = i;
     }
   }
-  return bestScore >= 4 ? bestIdx : 0;
+  return bestIdx;
 }
 
 export function extractSheetData(
@@ -141,7 +239,9 @@ export function extractSheetData(
 export function parseImportNumber(raw: string): number | null {
   const cleaned = raw.replace(/[,₹$€£\s]/g, '').trim();
   if (!cleaned) return null;
-  const num = Number(cleaned);
+  const negative = cleaned.startsWith('(') && cleaned.endsWith(')');
+  const normalized = negative ? `-${cleaned.slice(1, -1)}` : cleaned;
+  const num = Number(normalized);
   return Number.isFinite(num) ? num : null;
 }
 
