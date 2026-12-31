@@ -10,6 +10,8 @@ import {
 import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
+import type { LicenseStatusDto } from '../../../core/auth/authApi';
+import { LicenseActivationModal } from '../../auth/AuthDialogs';
 import { getVal, isBool, type SettingsPanelProps } from './types';
 
 interface ReleaseMeta {
@@ -26,11 +28,19 @@ export function UpdatesPanel({ values, draft, setField }: SettingsPanelProps) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [licenseOpen, setLicenseOpen] = useState(false);
+  const [activateOpen, setActivateOpen] = useState(false);
 
   const healthQuery = useQuery({
     queryKey: ['runtime', 'health'],
     queryFn: async ({ signal }) =>
       (await apiRequest<{ version?: string; build?: string; status?: string; environment?: string }>('/api/runtime/health', { signal })).data ?? {},
+  });
+
+  const licenseQuery = useQuery({
+    queryKey: ['license', 'status'],
+    enabled: licenseOpen || activateOpen,
+    queryFn: async ({ signal }) =>
+      (await apiRequest<LicenseStatusDto>('/api/license/status', { signal })).data ?? null,
   });
 
   const latestQuery = useQuery({
@@ -161,14 +171,66 @@ export function UpdatesPanel({ values, draft, setField }: SettingsPanelProps) {
         </div>
       </ModalFrame>
 
-      <ModalFrame open={licenseOpen} title="Subscription & Licensing" icon="key" size="sm" onClose={() => setLicenseOpen(false)}>
-        <div className="space-y-2 text-xs">
-          <div><span className="font-semibold">Server Version:</span> <span className="erp-mono">{currentVersion}</span></div>
-          <div><span className="font-semibold">Environment:</span> <span className="erp-mono">{healthQuery.data?.environment || 'LIVE'}</span></div>
-          <div><span className="font-semibold">Status:</span> <span className="erp-mono">{healthQuery.data?.status || 'UP'}</span></div>
-          <p className="erp-field-hint m-0">Workstation seat renewal and offline installer activation are managed from the Desktop workstation Licensing dialog.</p>
+      <ModalFrame open={licenseOpen} title="Subscription & Licensing" icon="key" size="md" onClose={() => setLicenseOpen(false)}>
+        <div className="space-y-3 text-xs">
+          {licenseQuery.isLoading ? (
+            <div className="erp-field-hint">Fetching live license status from /api/license/status...</div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="erp-settings-subcard">
+                <div className="erp-field-hint">License Status</div>
+                <div className="text-sm font-bold erp-mono">{licenseQuery.data?.status ?? 'UNKNOWN'}</div>
+              </div>
+              <div className="erp-settings-subcard">
+                <div className="erp-field-hint">Plan / Tier</div>
+                <div className="text-sm font-bold erp-mono">{licenseQuery.data?.tier ?? '—'}</div>
+              </div>
+              <div className="erp-settings-subcard">
+                <div className="erp-field-hint">Company</div>
+                <div className="text-sm font-bold">{licenseQuery.data?.companyName ?? '—'}{licenseQuery.data?.companyCode ? ` (${licenseQuery.data.companyCode})` : ''}</div>
+              </div>
+              <div className="erp-settings-subcard">
+                <div className="erp-field-hint">Licensed Users</div>
+                <div className="text-sm font-bold erp-mono">{licenseQuery.data?.maxUsers ?? '—'}</div>
+              </div>
+              <div className="erp-settings-subcard">
+                <div className="erp-field-hint">Valid Until</div>
+                <div className="text-sm font-bold erp-mono">{licenseQuery.data?.validUntil ?? '—'}</div>
+              </div>
+              <div className="erp-settings-subcard">
+                <div className="erp-field-hint">Days Remaining</div>
+                <div className="text-sm font-bold erp-mono">{licenseQuery.data?.daysRemaining ?? '—'}</div>
+              </div>
+              <div className="erp-settings-subcard">
+                <div className="erp-field-hint">Write Access</div>
+                <div className="text-sm font-bold erp-mono">{licenseQuery.data?.isWriteAllowed === false ? 'READ-ONLY' : 'ENABLED'}</div>
+              </div>
+              <div className="erp-settings-subcard">
+                <div className="erp-field-hint">Machine ID</div>
+                <div className="text-xs font-bold erp-mono break-all">{licenseQuery.data?.currentMachineId ?? licenseQuery.data?.machineId ?? '—'}</div>
+              </div>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="erp-field-hint">Server v{currentVersion} • Env: {healthQuery.data?.environment || 'LIVE'}</span>
+            <div className="flex gap-2">
+              <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void qc.invalidateQueries({ queryKey: ['license', 'status'] })}>
+                Refresh
+              </ErpButton>
+              <ErpButton roleVariant="primary" size="sm" icon="key" onClick={() => { setLicenseOpen(false); setActivateOpen(true); }}>
+                Activate / Renew License
+              </ErpButton>
+            </div>
+          </div>
         </div>
       </ModalFrame>
+
+      <LicenseActivationModal
+        open={activateOpen}
+        license={licenseQuery.data ?? null}
+        onRefreshed={() => void qc.invalidateQueries({ queryKey: ['license', 'status'] })}
+        onClose={() => setActivateOpen(false)}
+      />
     </div>
   );
 }

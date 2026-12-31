@@ -42,7 +42,10 @@ export type DeepLinkView =
   | 'backup-restore'
   | 'diagnostics'
   | 'downloads'
+  | 'reminders'
   | 'superadmin'
+  | 'remote-access'
+  | 'server-telemetry'
   | 'settings'
   | 'masters'
   | 'access'
@@ -149,6 +152,15 @@ export function resolveDeepLinkTarget(input: {
   } else if (rawMod.includes('APPROV') || rawMod.includes('MAKER')) {
     view = 'maker-checker';
     canonical = 'APPROVAL';
+  } else if (rawMod.includes('REMIND') || fxml.includes('reminder')) {
+    view = 'reminders';
+    canonical = 'REMINDER';
+  } else if (rawMod.includes('REMOTE')) {
+    view = 'remote-access';
+    canonical = 'REMOTE_ACCESS';
+  } else if (rawMod.includes('TELEMETRY')) {
+    view = 'server-telemetry';
+    canonical = 'TELEMETRY';
   } else if (rawMod.includes('DOWNLOAD') || fxml.includes('downloads')) {
     view = 'downloads';
     canonical = 'DOWNLOAD';
@@ -198,7 +210,7 @@ export function parseHashRoute(): { view: DeepLinkView | null; ref: string; id: 
     'aging-analysis', 'settlements', 'banking', 'bank-entry', 'expense-entry', 'bank-statement',
     'bank-brs', 'purchase-recon', 'recon-supplier', 'compliance', 'gst-compliance', 'eway-bill',
     'tally-batches', 'collab', 'maker-checker', 'governance', 'audit-trail', 'automation',
-    'backup-restore', 'diagnostics', 'downloads', 'superadmin', 'settings', 'masters', 'access',
+    'backup-restore', 'diagnostics', 'downloads', 'reminders', 'superadmin', 'remote-access', 'server-telemetry', 'settings', 'masters', 'access',
     'profile', 'ui-kit',
   ]);
   const v = viewPart && validViews.has(viewPart) ? (viewPart as DeepLinkView) : null;

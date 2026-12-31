@@ -436,17 +436,42 @@ export function LicenseActivationModal({
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const parseActivationPayload = (raw: string): Record<string, unknown> => {
+    const trimmed = raw.trim();
+    if (!trimmed) throw new Error('Paste a signed .jlic / .json license payload to activate.');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error('Backend requires a full signed JSON license payload (.jlic / .json) containing licenseKey and signature.');
+    }
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('Invalid license JSON object.');
+    }
+    const obj = parsed as Record<string, unknown>;
+    if (!obj.licenseKey && !obj.license_payload_enc) {
+      throw new Error('License JSON is missing licenseKey.');
+    }
+    if (!obj.signature) {
+      throw new Error('License JSON is missing cryptographic signature.');
+    }
+    return obj;
+  };
+
   const handleActivate = async (e: FormEvent) => {
     e.preventDefault();
-    if (!licenseKey.trim()) {
-      setErr('Enter a valid license key to activate.');
-      return;
-    }
     setErr(null);
     setMsg(null);
+    let payload: Record<string, unknown>;
+    try {
+      payload = parseActivationPayload(licenseKey);
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Invalid license payload.');
+      return;
+    }
     setBusy(true);
     try {
-      await activateLicenseKey({ licenseKey: licenseKey.trim() });
+      await activateLicenseKey(payload);
       setMsg('License activated successfully.');
       setLicenseKey('');
       onRefreshed();
@@ -488,32 +513,52 @@ export function LicenseActivationModal({
             <StatusBadge status={license?.status ?? 'UNKNOWN'} tone={license?.status === 'ACTIVE' ? 'success' : 'warning'} />
           </div>
           <div>
-            <span className="erp-fg-neutral">Plan: </span>
-            <strong>{license?.plan ?? '—'}</strong>
+            <span className="erp-fg-neutral">Plan / Tier: </span>
+            <strong>{license?.tier ?? '—'}</strong>
           </div>
           <div>
             <span className="erp-fg-neutral">Company: </span>
-            <strong>{license?.companyName ?? '—'}</strong>
+            <strong>{license?.companyName ?? '—'}{license?.companyCode ? ` [${license.companyCode}]` : ''}</strong>
           </div>
           <div>
-            <span className="erp-fg-neutral">Seats: </span>
-            <strong>{license?.activeSeats ?? 0} / {license?.maxSeats ?? '—'}</strong>
+            <span className="erp-fg-neutral">Max Users / Seats: </span>
+            <strong>{license?.maxUsers ?? '—'}</strong>
+          </div>
+          <div>
+            <span className="erp-fg-neutral">Valid Until: </span>
+            <strong className="erp-mono">{license?.validUntil ?? '—'}</strong>
+          </div>
+          <div>
+            <span className="erp-fg-neutral">Days Remaining: </span>
+            <strong>{license?.daysRemaining !== undefined ? license.daysRemaining : '—'}</strong>
           </div>
           <div className="col-span-2">
             <span className="erp-fg-neutral">Machine ID: </span>
-            <span className="erp-mono">{license?.machineId ?? '—'}</span>
+            <span className="erp-mono">{license?.machineId ?? license?.currentMachineId ?? '—'}</span>
           </div>
         </div>
         {err ? <div className="erp-card p-2.5 erp-tone-danger font-semibold">{err}</div> : null}
         {msg ? <div className="erp-card p-2.5 erp-tone-success font-semibold">{msg}</div> : null}
         <form className="space-y-2.5" onSubmit={handleActivate}>
-          <FormField label="Apply License Key" icon="key" htmlFor="lic-key">
+          <FormField label="Upload Signed License File (.jlic / .json)" icon="import" htmlFor="lic-file">
+            <ErpInput
+              id="lic-file"
+              type="file"
+              accept=".jlic,.lic,.json"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                file.text().then((txt) => setLicenseKey(txt)).catch(() => setErr('Could not read file.'));
+              }}
+            />
+          </FormField>
+          <FormField label="Signed License JSON Payload (must include licenseKey & signature)" icon="key" htmlFor="lic-key">
             <ErpTextarea
               id="lic-key"
-              rows={3}
+              rows={4}
               value={licenseKey}
               onChange={(e) => setLicenseKey(e.target.value)}
-              placeholder="Paste your signed Jasvi ERP license key…"
+              placeholder='{"licenseKey":"...","signature":"..."}'
             />
           </FormField>
           <div className="flex flex-wrap justify-between gap-2">

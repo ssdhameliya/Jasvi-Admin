@@ -28,9 +28,12 @@ interface UserRow {
 
 interface RoleRow {
   id: number | string;
-  name: string;
+  code?: string;
+  name?: string;
+  displayName?: string;
   description?: string;
   active?: boolean;
+  userCount?: number;
 }
 
 interface PermissionEntryDto {
@@ -39,6 +42,7 @@ interface PermissionEntryDto {
   module?: string;
   action?: string;
   description?: string;
+  allowed?: boolean;
   granted?: boolean;
 }
 
@@ -53,7 +57,11 @@ interface RegistrationRow {
   fullName?: string;
   email?: string;
   phone?: string;
+  requestedRole?: string;
   role?: string;
+  companyName?: string;
+  companyCode?: string;
+  machineId?: string;
   status?: string;
   rowVersion?: number;
 }
@@ -87,17 +95,17 @@ export function UserAccessPage() {
   });
 
   const permissionsQuery = useQuery({
-    queryKey: ['admin', 'permissions', selectedRole],
+    queryKey: ['admin', 'permissions', 'set', selectedRole],
     enabled: tab === 'MATRIX' && Boolean(selectedRole),
     queryFn: async ({ signal }) => {
       const res = await apiRequest<PermissionSetDto>(
-        `/api/admin/permissions?role=${encodeURIComponent(selectedRole)}`,
+        `/api/admin/permissions/set?role=${encodeURIComponent(selectedRole)}`,
         { signal }
       );
       const draft: Record<string, boolean> = {};
       for (const p of res.data?.permissions ?? []) {
         const key = p.permissionKey ?? (p.module && p.action ? `${p.module}.${p.action}` : '');
-        if (key) draft[key] = Boolean(p.granted);
+        if (key) draft[key] = Boolean(p.allowed ?? p.granted);
       }
       setMatrixDraft(draft);
       return res.data;
@@ -189,7 +197,7 @@ export function UserAccessPage() {
     mutationFn: async () => {
       const entries = (permissionsQuery.data?.permissions ?? []).map((p) => {
         const key = p.permissionKey ?? (p.module && p.action ? `${p.module}.${p.action}` : '');
-        return { permissionKey: key, granted: Boolean(matrixDraft[key]) };
+        return { permissionKey: key, allowed: Boolean(matrixDraft[key]), granted: Boolean(matrixDraft[key]) };
       });
       return apiRequest('/api/admin/permissions', {
         method: 'PUT',
@@ -286,7 +294,7 @@ export function UserAccessPage() {
   const errorMsg = usersQuery.error instanceof Error ? usersQuery.error.message : null;
   const availableRoles = Array.from(
     new Set([
-      ...(rolesQuery.data ?? []).map((r) => r.name),
+      ...(rolesQuery.data ?? []).map((r) => r.code || r.displayName || r.name || '').filter(Boolean),
       ...ROLE_TEMPLATES,
     ])
   );
@@ -338,7 +346,7 @@ export function UserAccessPage() {
               <div key={String(r.id)} className="erp-card p-4 flex items-start justify-between gap-2">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <strong className="text-sm">{r.name}</strong>
+                    <strong className="text-sm">{r.displayName || r.name || r.code}</strong>
                     <StatusBadge status={r.active === false ? 'INACTIVE' : 'ACTIVE'} />
                   </div>
                   <div className="text-xs erp-fg-neutral">{r.description ?? 'No description'}</div>
@@ -406,11 +414,11 @@ export function UserAccessPage() {
                 <div key={String(reg.id)} className="erp-card p-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-sm font-bold">{reg.fullName ?? reg.username}</div>
-                    <div className="text-xs erp-fg-neutral">{reg.email} • {reg.phone ?? '—'} • {reg.role}</div>
+                    <div className="text-xs erp-fg-neutral">{reg.email} • {reg.phone ?? '—'} • {reg.requestedRole ?? reg.role ?? 'USER'}</div>
                   </div>
                   <div className="flex items-center gap-2">
                     <StatusBadge status={reg.status ?? 'PENDING'} />
-                    <ErpButton roleVariant="approve" size="sm" icon="approve" onClick={() => { setRegRole(reg.role ?? 'USER'); setRegDecision({ row: reg, mode: 'approve' }); }}>
+                    <ErpButton roleVariant="approve" size="sm" icon="approve" onClick={() => { setRegRole(reg.requestedRole ?? reg.role ?? 'USER'); setRegDecision({ row: reg, mode: 'approve' }); }}>
                       Approve
                     </ErpButton>
                     <ErpButton roleVariant="reject" size="sm" icon="reject" onClick={() => setRegDecision({ row: reg, mode: 'reject' })}>

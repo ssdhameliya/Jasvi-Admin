@@ -1,11 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Bell, ChevronDown, ChevronRight, HelpCircle, Menu, Moon, Search, Sun, X } from 'lucide-react';
+import {
+  Bell,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCheck,
+  Clock,
+  HelpCircle,
+  Mail,
+  Menu,
+  Moon,
+  Plus,
+  Search,
+  Sun,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { useTheme } from '../../core/ui/ThemeProvider';
 import { useSettings } from '../../core/settings/settingsStore';
 import { useWorkspaceTabs } from '../../core/navigation/workspaceTabs';
 import { formatBusinessDateTime } from '../../core/clock/businessClock';
 import { getIconEntry, type IconKey } from '../../core/ui/iconRegistry';
 import { ErpButton } from '../erp/ErpControls';
+import { ActionMenu, type ActionMenuItem } from '../erp/ActionMenu';
 
 const SIDEBAR_PREF_KEY = 'jasvi.admin.sidebarVisible.v2';
 const HOVER_EDGE_TRIGGER_X = 14;
@@ -19,6 +35,13 @@ export interface NavItem {
   badge?: number;
 }
 
+export interface TopbarUserProps {
+  displayName: string;
+  username: string;
+  avatarData?: string | null;
+  menuItems: readonly ActionMenuItem[];
+}
+
 export function AppShell({
   navItems,
   activeNavId,
@@ -26,7 +49,16 @@ export function AppShell({
   onOpenShortcuts,
   onOpenSearch,
   onOpenNotifications,
+  onOpenReminders,
+  onOpenEmailCenter,
+  onOpenDiagnostics,
+  onOpenMakerChecker,
+  onNewSale,
   notificationCount = 0,
+  reminderCount = 0,
+  emailCount = 0,
+  makerCheckerCount = 0,
+  userMenu,
   children,
 }: {
   navItems: readonly NavItem[];
@@ -35,7 +67,16 @@ export function AppShell({
   onOpenShortcuts?: () => void;
   onOpenSearch?: () => void;
   onOpenNotifications?: () => void;
+  onOpenReminders?: () => void;
+  onOpenEmailCenter?: () => void;
+  onOpenDiagnostics?: () => void;
+  onOpenMakerChecker?: () => void;
+  onNewSale?: () => void;
   notificationCount?: number;
+  reminderCount?: number;
+  emailCount?: number;
+  makerCheckerCount?: number;
+  userMenu?: TopbarUserProps;
   children: ReactNode;
 }) {
   const { theme, toggleTheme } = useTheme();
@@ -140,7 +181,6 @@ export function AppShell({
     };
   }, [sidebarVisible, hoverPeek, cancelHoverHide, scheduleHoverHide, toggleSidebar]);
 
-  // Reset scroll to top whenever the active view changes so page headers are never clipped
   useEffect(() => {
     if (mainRef.current) {
       mainRef.current.scrollTop = 0;
@@ -157,8 +197,6 @@ export function AppShell({
 
   const collapsed = !sidebarVisible;
 
-  // Build ordered blocks preserving exact Desktop Dashboard.fxml sequence:
-  // direct top-level items & collapsible accordion parent groups.
   const blocks: ({ kind: 'item'; item: NavItem } | { kind: 'group'; group: string; items: NavItem[] })[] = [];
   const seenGroups = new Map<string, NavItem[]>();
   for (const item of navItems) {
@@ -318,25 +356,57 @@ export function AppShell({
               <Menu size={16} />
             </ErpButton>
           </div>
-          <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>{settings.companyName}</span>
+          <span style={{ fontWeight: 700, fontSize: '0.9rem', whiteSpace: 'nowrap' }}>{settings.companyName}</span>
           <span className={`erp-env-pill ${settings.environment === 'PROD' ? 'erp-env-prod' : 'erp-env-uat'}`}>
             {settings.environment}
           </span>
+          <span className="erp-mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+            <Clock size={12} aria-hidden="true" />
+            {formatBusinessDateTime(now)}
+          </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
           {onOpenSearch ? (
             <ErpButton roleVariant="secondary" size="sm" onClick={onOpenSearch}>
               <Search size={13} /> Search (Ctrl+K)
             </ErpButton>
           ) : null}
+          {onNewSale ? (
+            <ErpButton roleVariant="create" size="sm" onClick={onNewSale}>
+              <Plus size={13} /> New Sale
+            </ErpButton>
+          ) : null}
+          {onOpenReminders ? (
+            <ErpButton roleVariant="ghost" size="sm" aria-label="Reminder Center" title="Reminder Center" onClick={onOpenReminders}>
+              <Clock size={15} />
+              {reminderCount > 0 ? <span className="erp-badge erp-tone-warning">{reminderCount}</span> : null}
+            </ErpButton>
+          ) : null}
           {onOpenNotifications ? (
-            <ErpButton roleVariant="ghost" size="sm" aria-label="Notifications" onClick={onOpenNotifications}>
+            <ErpButton roleVariant="ghost" size="sm" aria-label="Notifications" title="Notifications" onClick={onOpenNotifications}>
               <Bell size={15} />
               {notificationCount > 0 ? <span className="erp-badge erp-tone-warning">{notificationCount}</span> : null}
             </ErpButton>
           ) : null}
+          {onOpenEmailCenter ? (
+            <ErpButton roleVariant="ghost" size="sm" aria-label="Email Center" title="Email & Communication Center" onClick={onOpenEmailCenter}>
+              <Mail size={15} />
+              {emailCount > 0 ? <span className="erp-badge erp-tone-purple">{emailCount}</span> : null}
+            </ErpButton>
+          ) : null}
+          {onOpenDiagnostics ? (
+            <ErpButton roleVariant="ghost" size="sm" aria-label="System Diagnostics" title="System Diagnostics" onClick={onOpenDiagnostics}>
+              <Wrench size={15} />
+            </ErpButton>
+          ) : null}
+          {onOpenMakerChecker ? (
+            <ErpButton roleVariant="ghost" size="sm" aria-label="Maker/Checker Approval Inbox" title="Maker / Checker Approval Inbox" onClick={onOpenMakerChecker}>
+              <ClipboardCheck size={15} />
+              {makerCheckerCount > 0 ? <span className="erp-badge erp-tone-danger">{makerCheckerCount}</span> : null}
+            </ErpButton>
+          ) : null}
           {onOpenShortcuts ? (
-            <ErpButton roleVariant="ghost" size="sm" aria-label="Shortcuts help" onClick={onOpenShortcuts}>
+            <ErpButton roleVariant="ghost" size="sm" aria-label="Shortcuts help" title="Keyboard Shortcuts (F1)" onClick={onOpenShortcuts}>
               <HelpCircle size={15} />
             </ErpButton>
           ) : null}
@@ -344,6 +414,12 @@ export function AppShell({
             {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
             <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
           </ErpButton>
+          {userMenu ? (
+            <ActionMenu
+              label={userMenu.displayName || userMenu.username}
+              items={userMenu.menuItems}
+            />
+          ) : null}
         </div>
       </header>
 
