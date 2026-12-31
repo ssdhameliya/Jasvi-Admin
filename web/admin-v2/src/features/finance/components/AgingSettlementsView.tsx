@@ -23,6 +23,7 @@ export function AgingAnalysisView() {
   const [asOfDate, setAsOfDate] = useState(() => todayBusinessIso());
   const [search, setSearch] = useState('');
   const [riskFilter, setRiskFilter] = useState('');
+  const [detailParty, setDetailParty] = useState<DesktopAgingRow | null>(null);
   const { pushToast } = useToast();
 
   const agingQ = useQuery({
@@ -101,7 +102,26 @@ export function AgingAnalysisView() {
         </ErpSelect>
       </div>
 
-      <ErpDataTable data={rows.map((r) => ({ ...r, id: r.partyId }))} columns={cols} hideCsvButton onExportCsv={exportCsv} />
+      <ErpDataTable data={rows.map((r) => ({ ...r, id: r.partyId }))} columns={cols} isLoading={rep === undefined} onRowClick={(r) => setDetailParty(r)} hideCsvButton onExportCsv={exportCsv} />
+
+      <ModalFrame open={Boolean(detailParty)} title={detailParty?.partyName ?? 'Aging Details'} icon="clock" size="md" onClose={() => setDetailParty(null)}>
+        {detailParty ? (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Total Outstanding</div><div className="erp-mono font-bold erp-fg-primary">{formatInr(detailParty.totalOutstanding ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">0–30 Days</div><div className="erp-mono erp-fg-success font-bold">{formatInr(detailParty.bucket0To30 ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">31–60 Days</div><div className="erp-mono erp-fg-warning font-bold">{formatInr(detailParty.bucket31To60 ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">61–90 Days</div><div className="erp-mono erp-fg-orange font-bold">{formatInr(detailParty.bucket61To90 ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">90+ Days</div><div className="erp-mono erp-fg-danger font-bold">{formatInr(detailParty.bucket90Plus ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Risk Level</div><div className="mt-1"><StatusBadge status={detailParty.riskLevel ?? 'NORMAL'} /></div></div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <ErpButton size="sm" roleVariant="primary" icon="email" onClick={() => { remindMut.mutate(detailParty.partyId); setDetailParty(null); }}>Send Payment Reminder</ErpButton>
+              <ErpButton size="sm" roleVariant="ghost" onClick={() => setDetailParty(null)}>Close</ErpButton>
+            </div>
+          </div>
+        ) : null}
+      </ModalFrame>
     </div>
   );
 }
@@ -173,7 +193,7 @@ export function SettlementsView() {
         { id: 'adv', label: 'Remaining Advance', value: formatInr(totalAdv), icon: 'wallet', tone: 'orange' },
       ]} />
 
-      <ErpDataTable data={rows.map((r) => ({ ...r, id: r.paymentId }))} columns={cols} />
+      <ErpDataTable data={rows.map((r) => ({ ...r, id: r.paymentId }))} columns={cols} isLoading={histQ.isLoading} onRowClick={(r) => setDetailPayment(r)} />
 
       <ModalFrame open={Boolean(detailPayment)} size="lg" title={`Bill Allocations — ${detailPayment?.paymentReference ?? ''}`} subtitle={detailPayment?.partyName} icon="payment" onClose={() => setDetailPayment(null)}>
         <ErpDataTable

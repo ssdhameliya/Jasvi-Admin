@@ -403,13 +403,15 @@ export function MasterDataPage() {
             <ErpDataTable
               data={pagedLookups}
               columns={columns}
+              isLoading={lookupsQuery.isLoading}
+              onRowClick={(r) => { setModalMode('VIEW'); setModalItem(r); }}
               page={page}
               pageSize={pageSize}
               totalRows={filteredLookups.length}
               onPageChange={setPage}
               hideCsvButton
               onExportCsv={exportCsv}
-              emptyMessage={lookupsQuery.isLoading ? 'Loading master records...' : 'No lookup values found.'}
+              emptyMessage="No lookup values found."
             />
 
             <div className="erp-card p-4 space-y-3">

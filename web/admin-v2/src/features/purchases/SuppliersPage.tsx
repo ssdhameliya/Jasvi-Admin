@@ -259,7 +259,7 @@ export function SuppliersPage() {
             { id: '360', label: 'Supplier 360°', icon: 'view', onSelect: () => { setTab360('OVERVIEW'); setSup360(row.original); } },
             { id: 'newp', label: 'New Purchase', icon: 'purchase', onSelect: () => openDeepLink({ moduleKey: 'PURCHASE', reference: '', source: 'Suppliers Master' }) },
             { id: 'edit', label: 'Edit Supplier', icon: 'edit', onSelect: () => setEditModal(row.original) },
-            { id: 'del', label: 'Delete', icon: 'delete', dividerBefore: true, onSelect: () => deleteMut.mutate(row.original) },
+            { id: 'del', label: 'Delete', icon: 'delete', dividerBefore: true, onSelect: () => { if (window.confirm(`Delete supplier "${row.original.name}"?`)) deleteMut.mutate(row.original); } },
           ]} />
         ),
         meta: { align: 'center' },
@@ -305,14 +305,14 @@ export function SuppliersPage() {
               <ErpButton size="sm" roleVariant="primary" icon="view" disabled={!selectedRow} onClick={() => { if (selectedRow) { setTab360('OVERVIEW'); setSup360(selectedRow); } }}>360° View</ErpButton>
               <ErpButton size="sm" roleVariant="save" icon="purchase" onClick={() => openDeepLink({ moduleKey: 'PURCHASE', reference: '', source: 'Suppliers Master' })}>New Purchase</ErpButton>
               <ErpButton size="sm" roleVariant="secondary" icon="edit" disabled={!selectedRow} onClick={() => { if (selectedRow) setEditModal(selectedRow); }}>Edit</ErpButton>
-              <ErpButton size="sm" roleVariant="delete" icon="delete" disabled={!selectedRow} onClick={() => { if (selectedRow) deleteMut.mutate(selectedRow); }}>Delete</ErpButton>
+              <ErpButton size="sm" roleVariant="delete" icon="delete" disabled={!selectedRow} onClick={() => { if (selectedRow && window.confirm(`Delete supplier "${selectedRow.name}"?`)) deleteMut.mutate(selectedRow); }}>Delete</ErpButton>
               <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
               <ErpButton size="sm" roleVariant="secondary" icon="import" onClick={() => openDeepLink({ moduleKey: 'IMPORT', reference: 'suppliers', source: 'Suppliers Master' })}>Import Excel</ErpButton>
               <ExportMenu onExportExcel={exportCsv} />
             </div>
           </div>
         }
-        content={<ErpDataTable data={filtered} columns={columns} onRowClick={(r) => setSelectedRow(r)} hideCsvButton onExportCsv={exportCsv} emptyMessage={query.isLoading ? 'Loading suppliers...' : 'No suppliers found.'} />}
+        content={<ErpDataTable data={filtered} columns={columns} isLoading={query.isLoading} onRowClick={(r) => { setSelectedRow(r); setTab360('OVERVIEW'); setSup360(r); }} hideCsvButton onExportCsv={exportCsv} emptyMessage="No suppliers found." />}
       />
 
       <ModalFrame open={Boolean(editModal)} title={editModal?.id !== undefined ? 'Edit Supplier' : 'New Supplier'} icon="supplier" onClose={() => setEditModal(null)}>

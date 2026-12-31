@@ -103,20 +103,52 @@ export function MakerCheckerPage() {
             </ErpSelect>
           </div>
         }
-        table={<ErpDataTable data={listQuery.data ?? []} columns={columns} emptyMessage={listQuery.isLoading ? 'Loading approvals...' : 'No Maker/Checker requests.'} />}
+        table={<ErpDataTable data={listQuery.data ?? []} columns={columns} isLoading={listQuery.isLoading} onRowClick={(r) => setDiffRow(r)} emptyMessage="No Maker/Checker requests." />}
       />
 
       <ModalFrame open={Boolean(diffRow)} size="xl" title={`Old vs New Diff — Request #${diffRow?.id ?? ''}`} subtitle={`${diffRow?.module ?? ''} • ${diffRow?.documentRef ?? ''}`} icon="view" onClose={() => setDiffRow(null)}>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-          <div className="erp-card p-3 space-y-2">
-            <StatusBadge status="BEFORE (OLD)" tone="danger" />
-            <pre className="erp-mono whitespace-pre-wrap break-all m-0">{diffRow?.beforeSnapshotJson || '(No prior snapshot — new record)'}</pre>
-          </div>
-          <div className="erp-card p-3 space-y-2">
-            <StatusBadge status="AFTER (PROPOSED)" tone="success" />
-            <pre className="erp-mono whitespace-pre-wrap break-all m-0">{diffRow?.payloadJson || '(No payload)'}</pre>
-          </div>
-        </div>
+        {diffRow ? (() => {
+          let beforeObj: Record<string, unknown> = {};
+          let afterObj: Record<string, unknown> = {};
+          try { if (diffRow.beforeSnapshotJson) beforeObj = JSON.parse(diffRow.beforeSnapshotJson) as Record<string, unknown>; } catch { /* ignore */ }
+          try { if (diffRow.payloadJson) afterObj = JSON.parse(diffRow.payloadJson) as Record<string, unknown>; } catch { /* ignore */ }
+          const allKeys = Array.from(new Set([...Object.keys(beforeObj), ...Object.keys(afterObj)]));
+          return (
+            <div className="space-y-3 text-xs">
+              {allKeys.length > 0 ? (
+                <ErpDataTable
+                  data={allKeys.map((k, idx) => ({
+                    id: idx,
+                    field: k,
+                    oldVal: beforeObj[k] === undefined ? '—' : String(beforeObj[k]),
+                    newVal: afterObj[k] === undefined ? '—' : String(afterObj[k]),
+                    changed: (beforeObj[k] === undefined ? '—' : String(beforeObj[k])) !== (afterObj[k] === undefined ? '—' : String(afterObj[k])),
+                  }))}
+                  columns={[
+                    { accessorKey: 'field', header: 'Field', cell: ({ row }) => <span className="erp-mono font-semibold">{row.original.field}</span> },
+                    { accessorKey: 'oldVal', header: 'Old Value', cell: ({ row }) => <span className="erp-mono erp-fg-danger">{row.original.oldVal}</span> },
+                    { accessorKey: 'newVal', header: 'Proposed Value', cell: ({ row }) => <span className="erp-mono erp-fg-success">{row.original.newVal}</span> },
+                    { accessorKey: 'changed', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.changed ? 'MODIFIED' : 'SAME'} tone={row.original.changed ? 'warning' : 'neutral'} />, meta: { align: 'center' } },
+                  ]}
+                />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="erp-card p-3 space-y-2"><StatusBadge status="BEFORE (OLD)" tone="danger" /><pre className="erp-mono whitespace-pre-wrap break-all m-0">{diffRow.beforeSnapshotJson || '(No prior snapshot)'}</pre></div>
+                  <div className="erp-card p-3 space-y-2"><StatusBadge status="AFTER (PROPOSED)" tone="success" /><pre className="erp-mono whitespace-pre-wrap break-all m-0">{diffRow.payloadJson || '(No payload)'}</pre></div>
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                {(diffRow.status ?? '').toUpperCase() === 'PENDING' ? (
+                  <>
+                    <ErpButton size="sm" roleVariant="approve" icon="approve" onClick={() => decisionMut.mutate({ id: diffRow.id, action: 'approve' })}>Approve Request</ErpButton>
+                    <ErpButton size="sm" roleVariant="reject" icon="reject" onClick={() => { setRejectRow(diffRow); setDiffRow(null); }}>Reject Request</ErpButton>
+                  </>
+                ) : null}
+                <ErpButton size="sm" roleVariant="ghost" onClick={() => setDiffRow(null)}>Close</ErpButton>
+              </div>
+            </div>
+          );
+        })() : null}
       </ModalFrame>
 
       <ModalFrame open={Boolean(rejectRow)} title={`Reject Request #${rejectRow?.id ?? ''}`} icon="reject" onClose={() => setRejectRow(null)}>

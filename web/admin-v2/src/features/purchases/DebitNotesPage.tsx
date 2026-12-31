@@ -116,6 +116,12 @@ export function DebitNotesPage() {
       const resolvedReason = form.reasonCode || reasonLookupsQ.data?.[0] || FALLBACK_REASONS[0];
       const tax = Number((taxable * (gstRate / 100)).toFixed(2));
       const total = Number((taxable + tax).toFixed(2));
+      const companyGstin = (settings.values['company.gstin'] ?? settings.values['gstin'] ?? '').trim().toUpperCase();
+      const supGstin = form.supplierGstin.trim().toUpperCase();
+      const isInterState = Boolean(companyGstin.length >= 2 && supGstin.length >= 2 && companyGstin.slice(0, 2) !== supGstin.slice(0, 2));
+      const cgst = isInterState ? 0 : Number((tax / 2).toFixed(2));
+      const sgst = isInterState ? 0 : Number((tax - cgst).toFixed(2));
+      const igst = isInterState ? tax : 0;
       return apiRequest<DebitNoteDto>(`/api/debit-notes?user=${encodeURIComponent(session?.username ?? 'User')}`, {
         method: 'POST',
         body: {
@@ -126,9 +132,9 @@ export function DebitNotesPage() {
           supplierGstin: form.supplierGstin,
           reasonCode: resolvedReason,
           taxableAmount: taxable,
-          cgstAmount: Number((tax / 2).toFixed(2)),
-          sgstAmount: Number((tax / 2).toFixed(2)),
-          igstAmount: 0,
+          cgstAmount: cgst,
+          sgstAmount: sgst,
+          igstAmount: igst,
           roundoffAmount: 0,
           totalAmount: total,
           stockReturned: form.stockReturned,
@@ -246,8 +252,8 @@ export function DebitNotesPage() {
             { id: 'excel', label: 'Download Excel', icon: 'excel', onSelect: () => { if (r.debitNoteNo) void downloadOfficialDocument('DEBIT_NOTE', r.debitNoteNo, 'XLSX'); } },
             { id: 'email', label: 'Send Email', icon: 'email', onSelect: () => setEmailNote(r) },
             { id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp', onSelect: () => setWaNote(r) },
-            { id: 'cancel', label: 'Cancel Note', icon: 'cancel', dividerBefore: true, disabled: !canEdit || (r.status ?? '').toUpperCase() === 'CANCELLED', onSelect: () => cancelMut.mutate(r.id) },
-            { id: 'del', label: 'Delete Note', icon: 'delete', disabled: !canDelete, onSelect: () => delMut.mutate(r.id) },
+            { id: 'cancel', label: 'Cancel Note', icon: 'cancel', dividerBefore: true, disabled: !canEdit || (r.status ?? '').toUpperCase() === 'CANCELLED', onSelect: () => { if (window.confirm(`Cancel Debit Note ${r.debitNoteNo ?? r.id}?`)) cancelMut.mutate(r.id); } },
+            { id: 'del', label: 'Delete Note', icon: 'delete', disabled: !canDelete, onSelect: () => { if (window.confirm(`Delete Debit Note ${r.debitNoteNo ?? r.id}?`)) delMut.mutate(r.id); } },
           ];
           return <ActionMenu items={items} />;
         },
@@ -301,7 +307,7 @@ export function DebitNotesPage() {
             </div>
           </div>
         }
-        table={<ErpDataTable data={filtered} columns={columns} emptyMessage={query.isLoading ? 'Loading debit notes...' : 'No Debit Notes found.'} />}
+        table={<ErpDataTable data={filtered} columns={columns} isLoading={query.isLoading} onRowClick={(r) => setInspectedRow(r)} emptyMessage="No Debit Notes found." />}
       />
 
       {det ? (

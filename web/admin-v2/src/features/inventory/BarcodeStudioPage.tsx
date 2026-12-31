@@ -13,6 +13,16 @@ import type { BarcodeScanLogDto, DesktopBarcodeItemDto } from '../../core/api/in
 import { formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
 import { DispatchBarcodeModal } from '../sales/components/SalesDialogs';
 
+function generateEan13(): string {
+  const digits = `890${String(Math.floor(100000000 + Math.random() * 900000000)).slice(0, 9)}`;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += Number(digits[i]) * (i % 2 === 0 ? 1 : 3);
+  }
+  const check = (10 - (sum % 10)) % 10;
+  return `${digits}${check}`;
+}
+
 export function BarcodeStudioPage() {
   const [scanCode, setScanCode] = useState('');
   const [search, setSearch] = useState('');
@@ -20,8 +30,22 @@ export function BarcodeStudioPage() {
   const [previewDoc, setPreviewDoc] = useState<{ code: string; name?: string } | null>(null);
   const [editBarcode, setEditBarcode] = useState<DesktopBarcodeItemDto | null>(null);
   const [barcodeValue, setBarcodeValue] = useState('');
+  const [orderPickerOpen, setOrderPickerOpen] = useState(false);
+  const [orderSearch, setOrderSearch] = useState('');
   const { pushToast } = useToast();
   const qc = useQueryClient();
+
+  const salesPickerQ = useQuery({
+    queryKey: ['barcode', 'order-picker', 'sales'],
+    enabled: orderPickerOpen,
+    queryFn: async ({ signal }) => (await apiRequest<{ id: number; invoiceNo?: string; customerName?: string }[]>('/api/operations/sales', { signal })).data ?? [],
+  });
+
+  const purchPickerQ = useQuery({
+    queryKey: ['barcode', 'order-picker', 'purchases'],
+    enabled: orderPickerOpen,
+    queryFn: async ({ signal }) => (await apiRequest<{ id: number; invoiceNo?: string; supplierName?: string }[]>('/api/operations/purchases', { signal })).data ?? [],
+  });
 
   const itemsQuery = useQuery({
     queryKey: ['barcode', 'items'],
@@ -121,7 +145,7 @@ export function BarcodeStudioPage() {
           <form className="flex flex-wrap items-center gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); if (scanCode.trim()) scanMut.mutate(); }}>
             <ErpInput placeholder="Scan USB Barcode Here to Test..." value={scanCode} onChange={(e) => setScanCode(e.target.value)} />
             <ErpButton type="submit" size="sm" roleVariant="secondary" icon="search">Test Scan</ErpButton>
-            <ErpButton size="sm" roleVariant="secondary" icon="barcode" disabled={!allItems.length} onClick={() => { if (allItems[0]) setPreviewDoc({ code: allItems[0].itemCode, name: allItems[0].itemName }); }}>Order Dispatch Label</ErpButton>
+            <ErpButton size="sm" roleVariant="secondary" icon="barcode" onClick={() => setOrderPickerOpen(true)}>Order Dispatch Label</ErpButton>
             <ErpButton size="sm" roleVariant="primary" icon="print" disabled={!filtered.length} onClick={() => { if (filtered[0]) setPreviewDoc({ code: filtered[0].barcode || filtered[0].itemCode, name: filtered[0].itemName }); }}>Print Thermal Labels</ErpButton>
             <ErpButton size="sm" roleVariant="secondary" icon="print" onClick={() => window.print()}>Print A4 Sheet</ErpButton>
           </form>
@@ -138,7 +162,13 @@ export function BarcodeStudioPage() {
         }
         table={
           <div className="space-y-4">
-            <ErpDataTable data={filtered} columns={itemCols} emptyMessage={itemsQuery.isLoading ? 'Loading items...' : 'No Items Found'} />
+            <ErpDataTable
+              data={filtered}
+              columns={itemCols}
+              isLoading={itemsQuery.isLoading}
+              onRowClick={(row) => setPreviewDoc({ code: row.barcode || row.itemCode, name: row.itemName })}
+              emptyMessage="No Items Found"
+            />
             <div className="erp-card p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <strong className="text-sm">Recent Item &amp; Order Scan Activity</strong>
@@ -152,9 +182,40 @@ export function BarcodeStudioPage() {
 
       <ModalFrame open={Boolean(editBarcode)} title={`Edit Barcode — ${editBarcode?.itemCode ?? ''}`} icon="barcode" onClose={() => setEditBarcode(null)}>
         <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); updateBarcodeMut.mutate(); }}>
-          <FormField label="Barcode / EAN-13" required htmlFor="eb-val"><ErpInput id="eb-val" value={barcodeValue} onChange={(e) => setBarcodeValue(e.target.value)} /></FormField>
+          <FormField label="Barcode / EAN-13" required htmlFor="eb-val">
+            <div className="flex gap-2">
+              <div className="flex-1"><ErpInput id="eb-val" value={barcodeValue} onChange={(e) => setBarcodeValue(e.target.value)} /></div>
+              <ErpButton type="button" size="sm" roleVariant="secondary" icon="refresh" onClick={() => setBarcodeValue(generateEan13())}>Auto EAN-13</ErpButton>
+            </div>
+          </FormField>
           <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setEditBarcode(null)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="save">Save Barcode</ErpButton></div>
         </form>
+      </ModalFrame>
+
+      <ModalFrame open={orderPickerOpen} title="Select Sales / Purchase Order for Dispatch Label" icon="barcode" size="md" onClose={() => setOrderPickerOpen(false)}>
+        <div className="space-y-3 text-xs">
+          <ErpInput placeholder="Search invoice number or party name..." value={orderSearch} onChange={(e) => setOrderSearch(e.target.value)} />
+          <div className="max-h-72 overflow-y-auto space-y-1.5">
+            {[
+              ...(salesPickerQ.data ?? []).map((s) => ({ key: `S-${s.id}`, kind: 'SALE', doc: s.invoiceNo || String(s.id), party: s.customerName || '—' })),
+              ...(purchPickerQ.data ?? []).map((p) => ({ key: `P-${p.id}`, kind: 'PURCHASE', doc: p.invoiceNo || String(p.id), party: p.supplierName || '—' })),
+            ]
+              .filter((r) => !orderSearch.trim() || `${r.doc} ${r.party} ${r.kind}`.toLowerCase().includes(orderSearch.trim().toLowerCase()))
+              .slice(0, 60)
+              .map((r) => (
+                <div key={r.key} className="erp-card p-2 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="erp-mono font-bold erp-fg-primary">{r.doc}</span>
+                    <span className="ml-2 erp-fg-neutral">{r.party}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <StatusBadge status={r.kind} tone={r.kind === 'SALE' ? 'info' : 'orange'} />
+                    <ErpButton size="sm" roleVariant="primary" icon="barcode" onClick={() => { setOrderPickerOpen(false); setPreviewDoc({ code: r.doc, name: r.party }); }}>Select</ErpButton>
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
       </ModalFrame>
 
       {previewDoc ? <DispatchBarcodeModal open docNumber={previewDoc.code} partyName={previewDoc.name} onClose={() => setPreviewDoc(null)} /> : null}

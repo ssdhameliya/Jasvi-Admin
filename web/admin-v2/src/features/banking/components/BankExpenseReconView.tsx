@@ -28,14 +28,17 @@ import type {
 } from '../../../core/api/bankingTypes';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
 import { triggerCsvDownload } from '../../../core/export/exportCsv';
+import { useDeepLink } from '../../../core/navigation/deepLinkRouter';
 
 export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK' | 'EXPENSE' }) {
   const [mode, setMode] = useState<'BANK' | 'EXPENSE'>(initialMode);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [editItem, setEditItem] = useState<Partial<FinanceEntryDto> | null>(null);
+  const [detailItem, setDetailItem] = useState<FinanceEntryDto | null>(null);
   const { pushToast } = useToast();
   const qc = useQueryClient();
+  const { openDeepLink } = useDeepLink();
 
   const metricsQ = useQuery({
     queryKey: ['ops', 'finance', 'metrics'],
@@ -87,12 +90,16 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
     {
       id: 'actions',
       header: 'Actions',
-      cell: ({ row }) => (
-        <ActionMenu items={[
-          { id: 'edit', label: 'Edit', icon: 'edit', onSelect: () => setEditItem(row.original) },
-          { id: 'del', label: 'Delete', icon: 'delete', dividerBefore: true, onSelect: () => delMut.mutate(row.original) },
-        ]} />
-      ),
+      cell: ({ row }) => {
+        const reconciled = Boolean(row.original.statementReference);
+        return (
+          <ActionMenu items={[
+            { id: 'view', label: 'View Details', icon: 'view', onSelect: () => setDetailItem(row.original) },
+            { id: 'edit', label: 'Edit', icon: 'edit', disabled: reconciled, onSelect: () => setEditItem(row.original) },
+            { id: 'del', label: 'Delete', icon: 'delete', dividerBefore: true, disabled: reconciled, onSelect: () => { if (window.confirm(`Delete ${mode === 'BANK' ? 'bank entry' : 'expense'} "${row.original.referenceNo || row.original.id}"?`)) delMut.mutate(row.original); } },
+          ]} />
+        );
+      },
       meta: { align: 'center' },
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -107,9 +114,10 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
         <div className="flex gap-2">
           <ErpButton size="sm" roleVariant={mode === 'BANK' ? 'primary' : 'ghost'} onClick={() => { setMode('BANK'); setPage(1); }}>Bank Entry</ErpButton>
           <ErpButton size="sm" roleVariant={mode === 'EXPENSE' ? 'primary' : 'ghost'} onClick={() => { setMode('EXPENSE'); setPage(1); }}>Expense Entry</ErpButton>
+          <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: 'BANK', reference: '', source: 'Bank Entry' })}>Bank Statement</ErpButton>
         </div>
         <div className="flex gap-2">
-          <ErpButton size="sm" roleVariant="create" icon="create" onClick={() => setEditItem({ voucherType: mode === 'BANK' ? 'DEPOSIT' : 'EXPENSE', voucherDate: todayBusinessIso(), paymentMode: 'BANK', amount: 0 })}>
+          <ErpButton size="sm" roleVariant="create" icon="create" onClick={() => setEditItem({ voucherType: mode === 'BANK' ? 'BANK DEPOSIT' : 'EXPENSE', voucherDate: todayBusinessIso(), paymentMode: 'BANK', amount: 0 })}>
             {mode === 'BANK' ? 'Add Entry' : 'Add Expense'}
           </ErpButton>
           <ExportMenu onExportExcel={exportCsv} />
@@ -130,7 +138,23 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
 
       <ErpInput placeholder="Search description, reference, account..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
 
-      <ErpDataTable data={rows.map((r, i) => ({ ...r, id: r.id ?? i }))} columns={cols} page={page} pageSize={25} totalRows={listQ.data?.totalRows ?? rows.length} onPageChange={setPage} hideCsvButton onExportCsv={exportCsv} />
+      <ErpDataTable data={rows.map((r, i) => ({ ...r, id: r.id ?? i }))} columns={cols} isLoading={listQ.isLoading} onRowClick={(r) => setDetailItem(r)} page={page} pageSize={25} totalRows={listQ.data?.totalRows ?? rows.length} onPageChange={setPage} hideCsvButton onExportCsv={exportCsv} />
+
+      <ModalFrame open={Boolean(detailItem)} title="Entry Details" icon="view" size="sm" onClose={() => setDetailItem(null)}>
+        {detailItem ? (
+          <div className="space-y-2 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Date</div><div className="font-bold">{formatBusinessDate(detailItem.voucherDate)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Amount</div><div className="erp-mono font-bold">{formatInr(detailItem.amount ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Account</div><div className="font-bold">{detailItem.accountName || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Mode</div><div className="font-bold">{detailItem.paymentMode || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Reference</div><div className="erp-mono">{detailItem.referenceNo || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Match / Link</div><div className="erp-mono">{detailItem.statementReference || detailItem.linkedDocumentNo || '—'}</div></div>
+            </div>
+            <div className="erp-card p-2"><div className="erp-fg-neutral">Description</div><div>{detailItem.notes || '—'}</div></div>
+          </div>
+        ) : null}
+      </ModalFrame>
 
       <ModalFrame open={Boolean(editItem)} title={editItem?.id ? 'Edit Entry' : `New ${mode === 'BANK' ? 'Bank Entry' : 'Expense'}`} icon="payment" onClose={() => setEditItem(null)}>
         <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); if (editItem) saveMut.mutate(editItem); }}>
@@ -138,9 +162,9 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
             <FormField label="Date" required htmlFor="fe-dt"><ErpDatePicker value={editItem?.voucherDate ?? ''} onChange={(v) => setEditItem((p) => ({ ...p, voucherDate: v }))} /></FormField>
             {mode === 'BANK' ? (
               <FormField label="Type" htmlFor="fe-ty">
-                <ErpSelect id="fe-ty" value={editItem?.voucherType ?? 'DEPOSIT'} onChange={(e) => setEditItem((p) => ({ ...p, voucherType: e.target.value }))}>
-                  <option value="DEPOSIT">DEPOSIT</option>
-                  <option value="WITHDRAWAL">WITHDRAWAL</option>
+                <ErpSelect id="fe-ty" value={editItem?.voucherType ?? 'BANK DEPOSIT'} onChange={(e) => setEditItem((p) => ({ ...p, voucherType: e.target.value }))}>
+                  <option value="BANK DEPOSIT">BANK DEPOSIT</option>
+                  <option value="BANK WITHDRAWAL">BANK WITHDRAWAL</option>
                 </ErpSelect>
               </FormField>
             ) : (
@@ -163,9 +187,17 @@ export function PurchaseReconView() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
-  const [editRow, setEditRow] = useState<Partial<PurchaseReconDto> | null>(null);
+  const [editRow, setEditRow] = useState<(Partial<Omit<PurchaseReconDto, 'supplierId'>> & { supplierId?: string | number | null; cgst?: number; sgst?: number; igst?: number; otherAdjustment?: number; notes?: string }) | null>(null);
   const { pushToast } = useToast();
   const qc = useQueryClient();
+
+  const reconSuppliersQ = useQuery({
+    queryKey: ['purchase-recon', 'suppliers', 'dropdown'],
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest<PurchaseReconSupplierDto[]>('/api/purchase-recon/suppliers?limit=1000', { signal });
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
 
   const metricsQ = useQuery({
     queryKey: ['purchase-recon', 'metrics'],
@@ -183,14 +215,29 @@ export function PurchaseReconView() {
   });
 
   const saveMut = useMutation({
-    mutationFn: async (r: Partial<PurchaseReconDto>) =>
-      apiRequest(r.id ? `/api/purchase-recon/records/${r.id}` : '/api/purchase-recon/records', { method: r.id ? 'PUT' : 'POST', body: r }),
+    mutationFn: async (r: Partial<Omit<PurchaseReconDto, 'supplierId'>> & { supplierId?: string | number | null; cgst?: number; sgst?: number; igst?: number; otherAdjustment?: number; notes?: string }) =>
+      apiRequest(r.id ? `/api/purchase-recon/records/${r.id}` : '/api/purchase-recon/records', {
+        method: r.id ? 'PUT' : 'POST',
+        body: {
+          ...r,
+          supplierId: r.supplierId ? Number(r.supplierId) : undefined,
+        },
+      }),
     onSuccess: () => {
       pushToast({ tone: 'success', title: 'Purchase Recon Saved' });
       setEditRow(null);
       void qc.invalidateQueries({ queryKey: ['purchase-recon'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Save Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
+  const delMut = useMutation({
+    mutationFn: async (id: number) => apiRequest(`/api/purchase-recon/records/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      pushToast({ tone: 'info', title: 'Purchase Recon Deleted' });
+      void qc.invalidateQueries({ queryKey: ['purchase-recon'] });
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const rows = listQ.data?.rows ?? [];
@@ -209,7 +256,12 @@ export function PurchaseReconView() {
     {
       id: 'actions',
       header: 'Actions',
-      cell: ({ row }) => <ErpButton size="sm" roleVariant="edit" icon="edit" onClick={() => setEditRow(row.original)}>Edit</ErpButton>,
+      cell: ({ row }) => (
+        <ActionMenu items={[
+          { id: 'ed', label: 'View / Edit', icon: 'edit', onSelect: () => setEditRow(row.original) },
+          { id: 'del', label: 'Delete', icon: 'delete', dividerBefore: true, onSelect: () => { if (window.confirm(`Delete Purchase Recon ${row.original.reference ?? row.original.id}?`)) delMut.mutate(row.original.id); } },
+        ]} />
+      ),
       meta: { align: 'center' },
     },
   ], []);
@@ -236,17 +288,35 @@ export function PurchaseReconView() {
         { id: 'ou', label: 'Outstanding', value: formatInr(m?.outstandingValue ?? 0), icon: 'wallet', tone: 'teal' },
       ]} />
 
-      <ErpDataTable data={rows.map((r, i) => ({ ...r, id: r.id ?? i }))} columns={cols} page={page} pageSize={25} totalRows={listQ.data?.totalRows ?? rows.length} onPageChange={setPage} />
+      <ErpDataTable data={rows.map((r, i) => ({ ...r, id: r.id ?? i }))} columns={cols} isLoading={listQ.isLoading} onRowClick={(r) => setEditRow(r)} page={page} pageSize={25} totalRows={listQ.data?.totalRows ?? rows.length} onPageChange={setPage} />
 
       <ModalFrame open={Boolean(editRow)} title={editRow?.id ? `Edit ${editRow.reference ?? ''}` : 'New Purchase Recon'} icon="reconcile" onClose={() => setEditRow(null)}>
         <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); if (editRow) saveMut.mutate(editRow); }}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FormField label="Supplier Name" required htmlFor="pr-sn"><ErpInput id="pr-sn" value={editRow?.supplierName ?? ''} onChange={(e) => setEditRow((p) => ({ ...p, supplierName: e.target.value }))} /></FormField>
+            <FormField label="Recon Supplier" required htmlFor="pr-sn">
+              <ErpSelect
+                id="pr-sn"
+                value={String(editRow?.supplierId ?? '')}
+                onChange={(e) => {
+                  const found = (reconSuppliersQ.data ?? []).find((s) => String(s.id) === e.target.value);
+                  setEditRow((p) => ({ ...p, supplierId: e.target.value, supplierName: found?.legalName ?? '' }));
+                }}
+              >
+                <option value="">Select Recon Supplier...</option>
+                {(reconSuppliersQ.data ?? []).map((s) => (
+                  <option key={s.id} value={String(s.id)}>{s.legalName}{s.gstin ? ` (${s.gstin})` : ''}</option>
+                ))}
+              </ErpSelect>
+            </FormField>
             <FormField label="Supplier Invoice No." required htmlFor="pr-in"><ErpInput id="pr-in" value={editRow?.supplierInvoiceNo ?? ''} onChange={(e) => setEditRow((p) => ({ ...p, supplierInvoiceNo: e.target.value }))} /></FormField>
             <FormField label="Invoice Date" htmlFor="pr-dt"><ErpDatePicker value={editRow?.invoiceDate ?? ''} onChange={(v) => setEditRow((p) => ({ ...p, invoiceDate: v }))} /></FormField>
             <FormField label="Taxable Value" htmlFor="pr-tv"><ErpInput id="pr-tv" type="number" step="0.01" value={String(editRow?.taxableValue ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, taxableValue: Number(e.target.value) || 0 }))} /></FormField>
+            <FormField label="CGST" htmlFor="pr-cg"><ErpInput id="pr-cg" type="number" step="0.01" value={String(editRow?.cgst ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, cgst: Number(e.target.value) || 0 }))} /></FormField>
+            <FormField label="SGST / UTGST" htmlFor="pr-sg"><ErpInput id="pr-sg" type="number" step="0.01" value={String(editRow?.sgst ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, sgst: Number(e.target.value) || 0 }))} /></FormField>
+            <FormField label="IGST" htmlFor="pr-ig"><ErpInput id="pr-ig" type="number" step="0.01" value={String(editRow?.igst ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, igst: Number(e.target.value) || 0 }))} /></FormField>
             <FormField label="Invoice Value" required htmlFor="pr-iv"><ErpInput id="pr-iv" type="number" step="0.01" value={String(editRow?.invoiceValue ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, invoiceValue: Number(e.target.value) || 0 }))} /></FormField>
           </div>
+          <FormField label="Notes" htmlFor="pr-nt"><ErpTextarea id="pr-nt" value={editRow?.notes ?? ''} onChange={(e) => setEditRow((p) => ({ ...p, notes: e.target.value }))} /></FormField>
           <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setEditRow(null)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="save">Save</ErpButton></div>
         </form>
       </ModalFrame>
@@ -263,9 +333,9 @@ export function ReconSupplierView() {
   const supQ = useQuery({
     queryKey: ['purchase-recon', 'suppliers', search],
     queryFn: async ({ signal }) => {
-      const p = new URLSearchParams();
+      const p = new URLSearchParams({ limit: '1000' });
       if (search.trim()) p.set('q', search.trim());
-      const res = await apiRequest<PurchaseReconSupplierDto[]>(`/api/purchase-recon/suppliers${p.toString() ? `?${p.toString()}` : ''}`, { signal });
+      const res = await apiRequest<PurchaseReconSupplierDto[]>(`/api/purchase-recon/suppliers?${p.toString()}`, { signal });
       return Array.isArray(res.data) ? res.data : [];
     },
   });
@@ -298,6 +368,8 @@ export function ReconSupplierView() {
       ]} />
       <ErpDataTable
         data={rows.map((r, i) => ({ ...r, id: r.id ?? i }))}
+        isLoading={supQ.isLoading}
+        onRowClick={(r) => setEditSup(r)}
         columns={[
           { accessorKey: 'reference', header: 'Reference' },
           { accessorKey: 'legalName', header: 'Legal / Trade Name' },

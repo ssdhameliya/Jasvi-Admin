@@ -420,7 +420,7 @@ export function CustomersPage() {
             </div>
           </div>
         }
-        content={<ErpDataTable data={filtered} columns={columns} onRowClick={(row) => setSelectedRow(row)} hideCsvButton onExportCsv={exportCustomersCsv} emptyMessage={query.isLoading ? 'Loading customers...' : 'No customers found.'} />}
+        content={<ErpDataTable data={filtered} columns={columns} isLoading={query.isLoading} onRowClick={(row) => { setSelectedRow(row); openC360(row); }} hideCsvButton onExportCsv={exportCustomersCsv} emptyMessage="No customers found." />}
       />
 
       <ModalFrame open={Boolean(editModal)} size="lg" title={isEditingCustomer ? 'Edit Customer' : 'Add Customer'} icon="customer" onClose={() => setEditModal(null)}>

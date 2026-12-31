@@ -113,11 +113,11 @@ export interface ClientUserActivityRow {
   last_logout_today?: string;
   last_heartbeat?: string;
   total_seconds_today?: number;
-  is_active_now?: boolean;
+  is_active_now?: boolean | number;
   days_active?: number;
   session_count?: number;
-  is_locked?: boolean;
-  is_user_active?: boolean;
+  is_locked?: boolean | number;
+  is_user_active?: boolean | number;
 }
 
 export interface WorkstationRow {
