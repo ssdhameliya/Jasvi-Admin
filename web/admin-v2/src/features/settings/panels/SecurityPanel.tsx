@@ -121,8 +121,12 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
   });
 
   const syncRefsMut = useMutation({
-    mutationFn: async () => apiRequest('/api/master/reference-formats/sync-all', { method: 'POST' }),
-    onSuccess: () => pushToast({ tone: 'success', title: 'Reference Formats Synchronized' }),
+    mutationFn: async () =>
+      apiRequest('/api/master/reference-formats/sync-all', {
+        method: 'POST',
+        body: { pattern: 'DD-MM-YYYY', delimiter: '/', seqWidth: 'XXXX' },
+      }),
+    onSuccess: () => pushToast({ tone: 'success', title: 'Reference Formats Synchronized', body: 'All schemes aligned to DD-MM-YYYY / XXXX' }),
     onError: (err) => pushToast({ tone: 'danger', title: 'Sync Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 

@@ -1,57 +1,52 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { ErpButton, StatusBadge } from '../../components/erp/ErpControls';
+import { ErpButton } from '../../components/erp/ErpControls';
 import { WorkspaceSplitTemplate } from '../../components/templates/PageTemplates';
-import { apiRequest } from '../../core/api/httpClient';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
+import { BankStatementView } from './components/BankStatementView';
+import { BankExpenseView, PurchaseReconView, ReconSupplierView } from './components/BankExpenseReconView';
 
-type BankTab = 'ACCOUNTS' | 'BRS' | 'IMPORTS' | 'RECON_2B';
+type BankWs = 'STATEMENT' | 'BRS' | 'EXPENSE' | 'PURCHASE_RECON' | 'RECON_SUPPLIERS';
 
 export function BankingReconPage() {
-  const [tab, setTab] = useState<BankTab>('ACCOUNTS');
-
-  const accQ = useQuery({ queryKey: ['bank', 'accounts'], enabled: tab === 'ACCOUNTS', queryFn: async ({ signal }) => (await apiRequest<unknown>('/api/bank-statements/accounts/page', { signal })).data });
-  const brsQ = useQuery({ queryKey: ['bank', 'brs'], enabled: tab === 'BRS', queryFn: async ({ signal }) => (await apiRequest<unknown>('/api/bank-statements/accounts/brs', { signal })).data });
-  const impQ = useQuery({ queryKey: ['bank', 'imports'], enabled: tab === 'IMPORTS', queryFn: async ({ signal }) => (await apiRequest<Record<string, unknown>[]>('/api/bank-statements/imports', { signal })).data ?? [] });
-  const recQ = useQuery({ queryKey: ['purchase-recon', 'metrics'], enabled: tab === 'RECON_2B', queryFn: async ({ signal }) => (await apiRequest<unknown>('/api/purchase-recon/metrics', { signal })).data });
+  const [ws, setWs] = useState<BankWs>('STATEMENT');
+  const { openDeepLink } = useDeepLink();
 
   return (
     <WorkspaceSplitTemplate
-      title="Banking, BRS & Purchase Recon (2B)"
-      subtitle="Live reconciliation via /api/bank-statements/* and /api/purchase-recon/*"
+      title="Banking, Expenses, BRS & Purchase Recon"
+      subtitle="1:1 Jasvi-Desktop Bank Statement, BRS, Bank/Expense Entry, Purchase Recon & Recon Suppliers"
       icon="bank"
+      actions={
+        <ErpButton roleVariant="secondary" size="sm" icon="tax" onClick={() => openDeepLink({ moduleKey: 'GST', reference: '', source: 'Banking & Recon' })}>
+          Open GSTR-2B (Compliance)
+        </ErpButton>
+      }
       listPane={
         <div className="flex flex-col gap-1.5">
-          {(
-            [
-              ['ACCOUNTS', 'Bank Accounts & Entries'],
-              ['BRS', 'BRS Reconciliation'],
-              ['IMPORTS', 'Statement Imports (incl. Kotak)'],
-              ['RECON_2B', 'Purchase Recon (GSTR-2B)'],
-            ] as const
-          ).map(([k, label]) => (
-            <ErpButton key={k} roleVariant={tab === k ? 'primary' : 'ghost'} size="sm" className="w-full justify-start" onClick={() => setTab(k)}>
-              {label}
+          {([
+            ['STATEMENT', 'Bank Statement'],
+            ['BRS', 'BRS Reconciliation'],
+            ['EXPENSE', 'Bank & Expense Entry'],
+            ['PURCHASE_RECON', 'Purchase Recon (Bank)'],
+            ['RECON_SUPPLIERS', 'Recon Suppliers'],
+          ] as const).map(([k, lbl]) => (
+            <ErpButton key={k} roleVariant={ws === k ? 'primary' : 'ghost'} size="sm" className="w-full justify-start" onClick={() => setWs(k)}>
+              {lbl}
             </ErpButton>
           ))}
         </div>
       }
       editorPane={
-        tab === 'IMPORTS' ? (
-          <div className="space-y-2">
-            {(impQ.data ?? []).map((row, idx) => (
-              <div key={String(row.id ?? idx)} className="erp-card p-3 flex items-center justify-between text-xs">
-                <div>
-                  <div className="font-bold">{String(row.fileName ?? row.bankName ?? row.id ?? idx)}</div>
-                  <div className="erp-fg-neutral erp-mono">{String(row.importDate ?? row.createdAt ?? '')}</div>
-                </div>
-                <StatusBadge status={String(row.status ?? 'IMPORTED')} tone="teal" />
-              </div>
-            ))}
-          </div>
+        ws === 'STATEMENT' ? (
+          <BankStatementView mode="STATEMENT" />
+        ) : ws === 'BRS' ? (
+          <BankStatementView mode="BRS" />
+        ) : ws === 'EXPENSE' ? (
+          <BankExpenseView />
+        ) : ws === 'PURCHASE_RECON' ? (
+          <PurchaseReconView />
         ) : (
-          <pre className="erp-mono text-xs whitespace-pre-wrap break-all m-0">
-            {JSON.stringify(tab === 'ACCOUNTS' ? accQ.data : tab === 'BRS' ? brsQ.data : recQ.data ?? {}, null, 2)}
-          </pre>
+          <ReconSupplierView />
         )
       }
     />

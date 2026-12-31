@@ -9,39 +9,27 @@ import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
+import type { MakerCheckerRequestRow, MakerCheckerSummaryDto } from '../../core/api/governanceTypes';
 import { formatInr } from '../../core/clock/businessClock';
-
-interface ApprovalRow {
-  id: number;
-  module?: string;
-  actionType?: string;
-  entityRef?: string;
-  makerUsername?: string;
-  status?: string;
-  amount?: number;
-  beforeSnapshotJson?: string;
-  payloadJson?: string;
-  revisionComment?: string;
-}
 
 export function MakerCheckerPage() {
   const [statusFilter, setStatusFilter] = useState('PENDING');
-  const [diffRow, setDiffRow] = useState<ApprovalRow | null>(null);
-  const [rejectRow, setRejectRow] = useState<ApprovalRow | null>(null);
+  const [diffRow, setDiffRow] = useState<MakerCheckerRequestRow | null>(null);
+  const [rejectRow, setRejectRow] = useState<MakerCheckerRequestRow | null>(null);
   const [reason, setReason] = useState('');
   const { pushToast } = useToast();
   const qc = useQueryClient();
 
   const summaryQuery = useQuery({
     queryKey: ['maker-checker', 'summary'],
-    queryFn: async ({ signal }) => (await apiRequest<Record<string, unknown>>('/api/maker-checker/summary', { signal })).data,
+    queryFn: async ({ signal }) => (await apiRequest<MakerCheckerSummaryDto>('/api/maker-checker/summary', { signal })).data,
   });
 
   const listQuery = useQuery({
     queryKey: ['maker-checker', 'requests', statusFilter],
     queryFn: async ({ signal }) => {
       const url = statusFilter ? `/api/maker-checker/requests?status=${encodeURIComponent(statusFilter)}` : '/api/maker-checker/requests';
-      const res = await apiRequest<ApprovalRow[] | { rows?: ApprovalRow[]; items?: ApprovalRow[] }>(url, { signal });
+      const res = await apiRequest<MakerCheckerRequestRow[] | { rows?: MakerCheckerRequestRow[]; items?: MakerCheckerRequestRow[] }>(url, { signal });
       return Array.isArray(res.data) ? res.data : res.data?.rows ?? res.data?.items ?? [];
     },
   });
@@ -59,26 +47,27 @@ export function MakerCheckerPage() {
     onError: (err) => pushToast({ tone: 'danger', title: 'Decision Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const columns = useMemo<ColumnDef<ApprovalRow>[]>(
+  const columns = useMemo<ColumnDef<MakerCheckerRequestRow>[]>(
     () => [
-      { accessorKey: 'id', header: 'Req #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">#{row.original.id}</span>, meta: { widthPercent: 8 } },
-      { accessorKey: 'module', header: 'Module', cell: ({ row }) => <StatusBadge status={row.original.module ?? 'MODULE'} tone="indigo" />, meta: { widthPercent: 16, align: 'center' } },
-      { accessorKey: 'entityRef', header: 'Reference', cell: ({ row }) => <span className="erp-mono">{row.original.entityRef ?? '—'}</span>, meta: { widthPercent: 20 } },
-      { accessorKey: 'makerUsername', header: 'Maker', meta: { widthPercent: 16 } },
-      { accessorKey: 'amount', header: 'Amount', cell: ({ row }) => <span className="erp-mono erp-fg-success">{formatInr(row.original.amount ?? 0)}</span>, meta: { widthPercent: 14, align: 'right' } },
-      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'PENDING'} />, meta: { widthPercent: 14, align: 'center' } },
+      { accessorKey: 'id', header: 'Req #', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">#{row.original.id}</span> },
+      { accessorKey: 'module', header: 'Module', cell: ({ row }) => <StatusBadge status={row.original.module ?? row.original.moduleKey ?? 'MODULE'} tone="indigo" />, meta: { align: 'center' } },
+      { accessorKey: 'documentRef', header: 'Reference', cell: ({ row }) => <span className="erp-mono font-semibold">{row.original.documentRef || '—'}</span> },
+      { accessorKey: 'actionType', header: 'Action', cell: ({ row }) => <StatusBadge status={row.original.actionType ?? 'CHANGE'} tone="info" />, meta: { align: 'center' } },
+      { accessorKey: 'makerUsername', header: 'Maker', cell: ({ row }) => row.original.makerUsername || '—' },
+      { accessorKey: 'amount', header: 'Amount', cell: ({ row }) => <span className="erp-mono erp-fg-success">{formatInr(row.original.amount ?? 0)}</span>, meta: { align: 'right' } },
+      { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'PENDING'} />, meta: { align: 'center' } },
       {
         id: 'actions',
         header: 'Actions',
         cell: ({ row }) => (
           <ActionMenu items={[
             { id: 'diff', label: 'Old vs New Diff', icon: 'view', onSelect: () => setDiffRow(row.original) },
-            { id: 'app', label: 'Approve', icon: 'approve', dividerBefore: true, onSelect: () => decisionMut.mutate({ id: row.original.id, action: 'approve', body: { comment: '' } }) },
+            { id: 'app', label: 'Approve', icon: 'approve', dividerBefore: true, onSelect: () => decisionMut.mutate({ id: row.original.id, action: 'approve' }) },
             { id: 'rej', label: 'Reject', icon: 'reject', onSelect: () => setRejectRow(row.original) },
             { id: 'wd', label: 'Withdraw', icon: 'return', dividerBefore: true, onSelect: () => decisionMut.mutate({ id: row.original.id, action: 'withdraw' }) },
           ]} />
         ),
-        meta: { widthPercent: 12, align: 'center' },
+        meta: { align: 'center' },
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -96,10 +85,10 @@ export function MakerCheckerPage() {
         actions={<ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void qc.invalidateQueries({ queryKey: ['maker-checker'] })}>Refresh</ErpButton>}
         kpis={
           <KpiCardRow items={[
-            { id: 'pend', label: 'Pending Queue', value: String(s?.pendingCount ?? s?.pending ?? 0), icon: 'makerChecker', tone: 'warning' },
-            { id: 'app', label: 'Approved', value: String(s?.approvedCount ?? s?.approved ?? 0), icon: 'approve', tone: 'success' },
-            { id: 'rej', label: 'Rejected', value: String(s?.rejectedCount ?? s?.rejected ?? 0), icon: 'reject', tone: 'danger' },
-            { id: 'sla', label: 'Overdue SLA', value: String(s?.overdueCount ?? s?.overdue ?? 0), icon: 'clock', tone: 'orange' },
+            { id: 'tot', label: 'Total Pending', value: String(s?.totalPending ?? 0), icon: 'makerChecker', tone: 'warning', sublabel: `My submissions: ${s?.mySubmissionsPending ?? 0}` },
+            { id: 'sp', label: 'Sales & Purchases', value: String((s?.salePending ?? 0) + (s?.purchasePending ?? 0)), icon: 'sales', tone: 'primary', sublabel: `Sales: ${s?.salePending ?? 0} • Pur: ${s?.purchasePending ?? 0}` },
+            { id: 'pb', label: 'Payments & Bank', value: String((s?.paymentPending ?? 0) + (s?.bankMatchPending ?? 0)), icon: 'bank', tone: 'teal', sublabel: `Pay: ${s?.paymentPending ?? 0} • Bank: ${s?.bankMatchPending ?? 0}` },
+            { id: 'rev', label: 'Revision Requested', value: String(s?.revisionRequestedCount ?? 0), icon: 'edit', tone: 'orange', sublabel: `Returns: ${s?.returnPending ?? 0} • Other: ${s?.otherPending ?? 0}` },
           ]} />
         }
         filters={
@@ -108,6 +97,7 @@ export function MakerCheckerPage() {
               <option value="PENDING">PENDING</option>
               <option value="APPROVED">APPROVED</option>
               <option value="REJECTED">REJECTED</option>
+              <option value="REVISION_REQUESTED">REVISION_REQUESTED</option>
               <option value="WITHDRAWN">WITHDRAWN</option>
               <option value="">All Statuses</option>
             </ErpSelect>
@@ -116,7 +106,7 @@ export function MakerCheckerPage() {
         table={<ErpDataTable data={listQuery.data ?? []} columns={columns} emptyMessage={listQuery.isLoading ? 'Loading approvals...' : 'No Maker/Checker requests.'} />}
       />
 
-      <ModalFrame open={Boolean(diffRow)} size="xl" title={`Old vs New Diff — Request #${diffRow?.id ?? ''}`} subtitle={`${diffRow?.module ?? ''} • ${diffRow?.entityRef ?? ''}`} icon="view" onClose={() => setDiffRow(null)}>
+      <ModalFrame open={Boolean(diffRow)} size="xl" title={`Old vs New Diff — Request #${diffRow?.id ?? ''}`} subtitle={`${diffRow?.module ?? ''} • ${diffRow?.documentRef ?? ''}`} icon="view" onClose={() => setDiffRow(null)}>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div className="erp-card p-3 space-y-2">
             <StatusBadge status="BEFORE (OLD)" tone="danger" />
@@ -130,7 +120,7 @@ export function MakerCheckerPage() {
       </ModalFrame>
 
       <ModalFrame open={Boolean(rejectRow)} title={`Reject Request #${rejectRow?.id ?? ''}`} icon="reject" onClose={() => setRejectRow(null)}>
-        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (rejectRow) decisionMut.mutate({ id: rejectRow.id, action: 'reject', body: { reason, comment: reason } }); }}>
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (rejectRow) decisionMut.mutate({ id: rejectRow.id, action: 'reject', body: { reason } }); }}>
           <FormField label="Rejection Reason" icon="edit" required htmlFor="mc-rsn"><ErpInput id="mc-rsn" value={reason} onChange={(e) => setReason(e.target.value)} /></FormField>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setRejectRow(null)}>Cancel</ErpButton>
