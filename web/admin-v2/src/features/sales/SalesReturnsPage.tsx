@@ -15,6 +15,8 @@ import type { ReturnDetailsDto, ReturnPageDto, ReturnRefundRowDto, ReturnSummary
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDate, formatInr, resolveDatePreset, todayBusinessIso, type QuickDatePreset } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
+import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { fetchAllFilteredPages, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useLookupValues } from '../../core/lookups/useLookups';
 import { CreateSalesReturnModal, EmailDispatchModal, OfficialDocPreviewModal, WhatsappDispatchModal } from './components/SalesDialogs';
 import { PostingFlowModal } from './components/PostingFlowModal';
@@ -27,12 +29,6 @@ interface MasterLookupItem {
 
 const ALLOWED_PROOF_EXT = /\.(pdf|png|jpe?g)$/i;
 const MAX_PROOF_BYTES = 25 * 1024 * 1024;
-
-function csvCell(v: unknown): string {
-  const s = String(v ?? '');
-  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-  return `"${safe.replace(/"/g, '""')}"`;
-}
 
 export function SalesReturnsPage() {
   const [page, setPage] = useState(1);
@@ -269,20 +265,28 @@ export function SalesReturnsPage() {
     onError: (err) => pushToast({ tone: 'danger', title: 'Refund Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const exportCsv = () => {
-    const rows = query.data?.rows ?? [];
-    const headers = ['Return #', 'Date', 'Invoice #', 'Customer', 'Reason', 'Status', 'Refund Status', 'Total', 'Refunded'];
-    const lines = [headers.map(csvCell).join(',')];
-    for (const r of rows) {
-      lines.push([r.no, formatBusinessDate(r.date), r.invoice, r.party, r.reason, r.status, r.refundStatus, r.total, r.refund].map(csvCell).join(','));
+  const exportCsv = async () => {
+    try {
+      const all = await fetchAllFilteredPages<ReturnSummaryDto>((idx, size) => {
+        const p = new URLSearchParams({ type: 'SALES RETURN', page: String(idx), size: String(size) });
+        if (q.trim()) p.set('q', q.trim());
+        if (statusFilter) p.set('status', statusFilter);
+        if (partyFilter) p.set('party', partyFilter);
+        if (fromDate) p.set('from', fromDate);
+        if (toDate) p.set('to', toDate);
+        return `/api/returns/page?${p.toString()}`;
+      });
+      const fileName = `sales-returns-${todayBusinessIso()}.csv`;
+      triggerCsvDownload(
+        fileName,
+        ['Return #', 'Date', 'Invoice #', 'Customer', 'Reason', 'Status', 'Refund Status', 'Total', 'Refunded'],
+        all.map((r) => [r.no, formatBusinessDate(r.date), r.invoice, r.party, r.reason, r.status, r.refundStatus, r.total, r.refund])
+      );
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'SALES_RETURN', fileName, status: 'COMPLETED' });
+      pushToast({ tone: 'success', title: 'Export All Complete', body: `${all.length} sales return(s) exported.` });
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Export Failed', body: err instanceof Error ? err.message : 'Error' });
     }
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `sales-returns-${todayBusinessIso()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const m = query.data?.metrics;
@@ -398,7 +402,7 @@ export function SalesReturnsPage() {
         actions={
           <div className="flex gap-2">
             {canEdit ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setPickSaleOpen(true)}>Add Sales Return</ErpButton> : null}
-            {canExport ? <ErpButton roleVariant="export" size="sm" icon="export" onClick={exportCsv}>Export CSV</ErpButton> : null}
+            {canExport ? <ErpButton roleVariant="export" size="sm" icon="export" onClick={() => void exportCsv()}>Export All CSV</ErpButton> : null}
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }

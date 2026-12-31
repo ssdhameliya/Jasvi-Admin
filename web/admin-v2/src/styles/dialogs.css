@@ -249,7 +249,17 @@
 }
 
 .erp-shell[data-collapsed='true'] {
-  grid-template-columns: 4.1rem 1fr;
+  grid-template-columns: 0 1fr;
+}
+
+.erp-sidebar-edge-trigger {
+  position: fixed;
+  top: 3.35rem;
+  bottom: 2rem;
+  left: 0;
+  width: 14px;
+  z-index: 55;
+  background: transparent;
 }
 
 .erp-sidebar {
@@ -260,6 +270,52 @@
   flex-direction: column;
   overflow: hidden;
   border-right: 1px solid var(--border-subtle);
+}
+
+.erp-sidebar[data-hidden='true'] {
+  visibility: hidden;
+  pointer-events: none;
+  border-right: none;
+}
+
+.erp-sidebar[data-peek='true'] {
+  position: fixed;
+  top: 3.35rem;
+  bottom: 2rem;
+  left: 0;
+  width: 15.5rem;
+  z-index: 60;
+  visibility: visible;
+  pointer-events: auto;
+  box-shadow: var(--shadow-lg);
+}
+
+.erp-sidebar-nav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.6rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bg-sidebar-hover) transparent;
+}
+
+.erp-sidebar-nav::-webkit-scrollbar {
+  width: 6px;
+}
+
+.erp-sidebar-nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.erp-sidebar-nav::-webkit-scrollbar-thumb {
+  background: var(--bg-sidebar-hover);
+  border-radius: 999px;
+}
+
+.erp-sidebar-nav::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
 }
 
 .erp-sidebar-item {

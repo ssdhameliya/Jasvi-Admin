@@ -11,6 +11,8 @@ import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { MasterCrudTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
 import { formatBusinessDate, formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
+import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useAuth } from '../../core/auth/permissions';
 import { validateGstin } from '../../core/validation/gstin';
 import type { MasterPartyDto } from '../../core/api/salesTypes';
@@ -73,6 +75,7 @@ const EMPTY_RULE = { id: undefined as number | undefined, itemCode: '', minQty: 
 export function CustomersPage() {
   const [search, setSearch] = useState('');
   const [enquiryOnlyFilter, setEnquiryOnlyFilter] = useState(false);
+  const [selectedRow, setSelectedRow] = useState<CustomerRow | null>(null);
   const [editModal, setEditModal] = useState<MasterPartyDto | null>(null);
   const [skipGstin, setSkipGstin] = useState(false);
   const [customer360, setCustomer360] = useState<MasterPartyDto | null>(null);
@@ -375,6 +378,16 @@ export function CustomersPage() {
   const ch = credit360.data;
   const isEditingCustomer = editModal?.id != null && editModal.id > 0;
 
+  const exportCustomersCsv = () => {
+    const fileName = 'customers-master.csv';
+    triggerCsvDownload(
+      fileName,
+      ['Customer Code', 'Customer Name', 'Contact Person', 'Mobile', 'Email', 'GSTIN', 'Address', 'Opening Balance', 'Status'],
+      filtered.map((r) => [r.partyCode, r.name, r.contactPerson, r.phone, r.email, r.gstin, r.address, r.openingBalance ?? 0, r.active ? 'ACTIVE' : 'INACTIVE'])
+    );
+    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'CUSTOMER', fileName, status: 'COMPLETED' });
+  };
+
   return (
     <>
       <MasterCrudTemplate
@@ -383,24 +396,30 @@ export function CustomersPage() {
         icon="customer"
         actions={
           <div className="flex gap-2">
-            {canCreate ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => void openAddCustomer()}>Add Customer</ErpButton> : null}
-            <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
+            {canCreate ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => void openAddCustomer()}>New Customer</ErpButton> : null}
           </div>
         }
         toolbar={
           <div className="space-y-3">
             <KpiCardRow items={masterKpis} />
             <div className="flex flex-wrap gap-2 items-center">
-              <div className="flex-1 min-w-0">
-                <ErpInput placeholder="Search code, name, contact, phone, email, GSTIN..." value={search} onChange={(e) => setSearch(e.target.value)} />
+              <div className="flex-1 min-w-56">
+                <ErpInput placeholder="Search code, customer, phone, email or GSTIN..." value={search} onChange={(e) => setSearch(e.target.value)} />
               </div>
               <ErpButton size="sm" roleVariant={enquiryOnlyFilter ? 'warning' : 'ghost'} onClick={() => setEnquiryOnlyFilter((v) => !v)}>
                 {enquiryOnlyFilter ? 'Enquiry / Missing GSTIN: ON' : 'Enquiry / Missing GSTIN'}
               </ErpButton>
+              <ErpButton size="sm" roleVariant="primary" icon="view" disabled={!selectedRow} onClick={() => { if (selectedRow) openC360(selectedRow); }}>360° View</ErpButton>
+              <ErpButton size="sm" roleVariant="save" icon="sales" onClick={() => openDeepLink({ moduleKey: 'SALE', reference: '', source: 'Customers Master' })}>New Sale</ErpButton>
+              {canEdit ? <ErpButton size="sm" roleVariant="secondary" icon="edit" disabled={!selectedRow} onClick={() => { if (selectedRow) { setSkipGstin(!selectedRow.gstin); setEditModal({ ...EMPTY_PARTY, ...selectedRow, id: selectedRow.realId, partyType: 'CUSTOMER' }); } }}>Edit</ErpButton> : null}
+              {canDelete ? <ErpButton size="sm" roleVariant="delete" icon="delete" disabled={!selectedRow || selectedRow.realId == null} onClick={() => { if (selectedRow && selectedRow.realId != null) setConfirmState({ title: 'Delete Customer', message: `Delete customer "${selectedRow.name}"?`, onConfirm: () => deleteMut.mutate({ ...selectedRow, id: selectedRow.realId }) }); }}>Delete</ErpButton> : null}
+              <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
+              <ErpButton size="sm" roleVariant="secondary" icon="import" onClick={() => openDeepLink({ moduleKey: 'IMPORT', reference: 'customers', source: 'Customers Master' })}>Import Excel</ErpButton>
+              <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportCustomersCsv}>Export Excel</ErpButton>
             </div>
           </div>
         }
-        content={<ErpDataTable data={filtered} columns={columns} onRowClick={openC360} emptyMessage={query.isLoading ? 'Loading customers...' : 'No customers found.'} />}
+        content={<ErpDataTable data={filtered} columns={columns} onRowClick={(row) => setSelectedRow(row)} onExportCsv={exportCustomersCsv} emptyMessage={query.isLoading ? 'Loading customers...' : 'No customers found.'} />}
       />
 
       <ModalFrame open={Boolean(editModal)} size="lg" title={isEditingCustomer ? 'Edit Customer' : 'Add Customer'} icon="customer" onClose={() => setEditModal(null)}>

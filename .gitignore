@@ -28,7 +28,7 @@ desktop.ini
 Backups/
 Logs/
 Reports/
-Downloads/
+/Downloads/
 
 # Packaging output
 *.exe

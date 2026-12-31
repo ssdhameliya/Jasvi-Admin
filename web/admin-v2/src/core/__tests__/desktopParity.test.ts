@@ -246,4 +246,67 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     ]);
     expect(readSrc('features/purchases/PurchaseEditorPage.tsx')).toContain('supplier: supObj');
   });
+
+  it('DownloadsPage matches exact 10 Downloads.fxml headers and Export All fixes are locked', () => {
+    expect(extractHeaders('features/downloads/DownloadsPage.tsx')).toEqual([
+      'Date & Time',
+      'Category',
+      'Format',
+      'File Name / Document',
+      'Module',
+      'Channel & Recipient',
+      'Size',
+      'Status & Retries',
+      'User',
+      'Actions',
+    ]);
+    expect(readSrc('App.tsx')).toContain('Downloads & Transfers');
+    expect(readSrc('features/purchases/PurchasesRegisterPage.tsx')).not.toContain('setPdfDoc(rows[0])');
+    expect(readSrc('features/purchases/PurchasesRegisterPage.tsx')).toContain('Export All PDF');
+    expect(readSrc('features/sales/SalesRegisterPage.tsx')).toContain('Export All PDF');
+  });
+
+  it('AppShell matches Desktop auto-hide sidebar (0px, 14px hover-peek, 250ms delay, slim scrollbar)', () => {
+    const shell = readSrc('components/layout/AppShell.tsx');
+    const css = readSrc('styles/dialogs.css');
+    expect(shell).toContain('jasvi.admin.sidebarVisible');
+    expect(shell).toContain('HOVER_HIDE_DELAY_MS = 250');
+    expect(shell).toContain('erp-sidebar-edge-trigger');
+    expect(css).toContain('grid-template-columns: 0 1fr');
+    expect(css).toContain('width: 14px');
+    expect(css).toContain('scrollbar-width: thin');
+  });
+
+  it('ItemMasterPage, InventoryGodownPage, BarcodeStudioPage, and DataImportPage match Desktop FXMLs and DTOs', () => {
+    const im = extractHeaders('features/inventory/ItemMasterPage.tsx');
+    expect(im.slice(0, 18)).toEqual([
+      'Select', 'Item Code', 'Item Name', 'Category', 'Brand', 'Material',
+      'Size', 'Unit', 'HSN/SAC', 'GST %', 'Discount %', 'Purchase Price',
+      'Selling Price', 'In Stock', 'Min Stock', 'Location', 'Remarks', 'Actions',
+    ]);
+    const imSrc = readSrc('features/inventory/ItemMasterPage.tsx');
+    expect(imSrc).toContain('description');
+    expect(imSrc).toContain('sellingPrice');
+    expect(imSrc).toContain('purchasePrice');
+    expect(imSrc).toContain('bulk-delete');
+    expect(imSrc).not.toContain('saleRate');
+
+    const inv = extractHeaders('features/inventory/InventoryGodownPage.tsx');
+    expect(inv.slice(0, 14)).toEqual([
+      'Item Code', 'Item Name', 'Category', 'HSN/SAC', 'Unit', 'GST %',
+      'On Hand', 'Reserved', 'Available', 'Godown', 'Min Stock', 'Value',
+      'Status', 'Actions',
+    ]);
+
+    const bc = extractHeaders('features/inventory/BarcodeStudioPage.tsx');
+    expect(bc.slice(0, 12)).toEqual([
+      'Item Code', 'Item Description', 'Category', 'Barcode / EAN',
+      'Selling Price (₹)', 'Stock', 'Actions',
+      'Date', 'Scanned Code', 'Match Type', 'Matched Item / Order', 'User',
+    ]);
+
+    const di = readSrc('features/inventory/DataImportPage.tsx');
+    expect(di).not.toContain("window.open(`/api/master/import/template");
+    expect(di).toContain('fetchAuthenticatedBlob');
+  });
 });

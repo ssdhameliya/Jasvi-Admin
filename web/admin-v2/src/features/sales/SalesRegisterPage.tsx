@@ -38,6 +38,7 @@ import {
 } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
 import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useSettings } from '../../core/settings/settingsStore';
 import {
   CreateSalesReturnModal,
@@ -427,9 +428,48 @@ export function SalesRegisterPage({
           saleDueAmount(r),
         ])
       );
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'SALE', fileName: 'sales-register.csv', status: 'COMPLETED' });
       pushToast({ tone: 'success', title: 'Exported Filtered Register', body: `${collected.length} rows exported.` });
     } catch (err) {
       pushToast({ tone: 'danger', title: 'Export Failed', body: err instanceof Error ? err.message : 'Error' });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const exportAllFilteredPdf = async () => {
+    setExporting(true);
+    try {
+      const collected: SaleDto[] = [];
+      let p = 1;
+      let totalPages = 1;
+      while (p <= totalPages && p <= 50) {
+        const res = (await apiRequest<SalePageDto>(`/api/operations/sales/page?${buildFilterParams(p, 200, false).toString()}`)).data;
+        collected.push(...(res?.rows ?? []));
+        totalPages = Math.max(1, res?.totalPages ?? 1);
+        p += 1;
+      }
+      openPrintableRegisterPdf({
+        title: 'Sales Register',
+        companyName: settings.companyName,
+        subtitle: `${collected.length} filtered invoice(s) • ${fromDate || 'All Dates'} to ${toDate || 'Today'}`,
+        headers: ['Invoice No.', 'Date', 'Due Date', 'Customer', 'GSTIN', 'Doc Status', 'Payment Status', 'Total', 'Paid', 'Pending'],
+        rows: collected.map((r) => [
+          r.invoiceNo,
+          formatBusinessDate(r.invoiceDate),
+          formatBusinessDate(r.dueDate),
+          partyNameOf(r.customer),
+          partyGstinOf(r),
+          docStatusOf(r),
+          payStatusOf(r),
+          formatInr(r.totalAmount ?? 0),
+          formatInr(r.paidAmount ?? 0),
+          formatInr(saleDueAmount(r)),
+        ]),
+        moduleName: 'SALE',
+      });
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'PDF Export Failed', body: err instanceof Error ? err.message : 'Error' });
     } finally {
       setExporting(false);
     }
@@ -574,7 +614,8 @@ export function SalesRegisterPage({
           <div className="flex flex-wrap gap-2">
             {canCreate ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => onOpenEditor(undefined)}>New Sale</ErpButton> : null}
             <ErpButton roleVariant="secondary" size="sm" icon="payment" onClick={() => setMultiBillOpen(true)}>Multi-Bill Receipt</ErpButton>
-            {canExport ? <ErpButton roleVariant="export" size="sm" icon="excel" disabled={exporting} onClick={() => void exportAllFilteredCsv()}>{exporting ? 'Exporting...' : 'Export Excel'}</ErpButton> : null}
+            {canExport ? <ErpButton roleVariant="export" size="sm" icon="excel" disabled={exporting} onClick={() => void exportAllFilteredCsv()}>{exporting ? 'Exporting...' : 'Export All Excel'}</ErpButton> : null}
+            {canExport ? <ErpButton roleVariant="export" size="sm" icon="pdf" disabled={exporting} onClick={() => void exportAllFilteredPdf()}>Export All PDF</ErpButton> : null}
             <ErpButton roleVariant="secondary" size="sm" icon="print" onClick={() => window.print()}>Print</ErpButton>
             <ErpButton roleVariant="secondary" size="sm" icon="save" onClick={() => setSaveViewOpen(true)}>Save View</ErpButton>
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void salesQuery.refetch()}>Refresh</ErpButton>
