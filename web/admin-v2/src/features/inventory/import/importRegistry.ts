@@ -1,0 +1,365 @@
+import type { IconKey, SemanticTone } from '../../../core/ui/iconRegistry';
+
+export type ImportModuleKey =
+  | 'items'
+  | 'customers'
+  | 'suppliers'
+  | 'masters'
+  | 'sales'
+  | 'purchases'
+  | 'purchase_recon'
+  | 'bank_statement';
+
+export type ImportMode = 'SKIP_EXISTING' | 'UPDATE_EXISTING' | 'UPDATE_NON_BLANK';
+
+export type ImportFieldDataType = 'Date' | 'Number' | 'Boolean' | 'Email' | 'Phone' | 'Text';
+
+export interface ImportModuleDef {
+  key: ImportModuleKey;
+  label: string;
+  desktopName: string;
+  desc: string;
+  icon: IconKey;
+  tone: SemanticTone;
+  targetView: string;
+  fields: readonly string[];
+  requiredFields: readonly string[];
+  guidance: string;
+  exampleRow: readonly string[];
+}
+
+export const IMPORT_MODE_OPTIONS: ReadonlyArray<{ value: ImportMode; label: string }> = [
+  { value: 'SKIP_EXISTING', label: 'Skip existing records (create new only)' },
+  { value: 'UPDATE_EXISTING', label: 'Update existing records (overwrite mapped)' },
+  { value: 'UPDATE_NON_BLANK', label: 'Update existing (non-blank cells only)' },
+];
+
+const ITEM_FIELDS = [
+  'item_code', 'description', 'category', 'brand', 'material', 'size', 'unit', 'hsn', 'gst',
+  'discount_percent', 'purchase_price', 'selling_price', 'remarks', 'opening_stock', 'minimum_stock', 'location',
+] as const;
+
+const PARTY_FIELDS = [
+  'party_code', 'gstin', 'name', 'contact_person', 'phone', 'email', 'address', 'opening_balance', 'is_active',
+] as const;
+
+const DOCUMENT_FIELDS = [
+  'invoice_no', 'invoice_date', 'party_code', 'item_code', 'quantity', 'rate', 'gst_percent', 'gst_type',
+  'payment_terms', 'paid_amount', 'remarks',
+  'charge_1_type', 'charge_1_amount', 'charge_1_taxable', 'charge_1_gst_percent',
+  'charge_2_type', 'charge_2_amount', 'charge_2_taxable', 'charge_2_gst_percent',
+  'additional_charges', 'attachment_files',
+] as const;
+
+const MASTER_FIELDS = [
+  'category_code', 'category_name', 'category_description', 'value_code', 'value', 'value_description', 'display_order', 'is_active',
+] as const;
+
+const PURCHASE_RECON_FIELDS = [
+  'supplier_name', 'supplier_gstin', 'supplier_invoice_no', 'invoice_date', 'taxable_value', 'cgst', 'sgst', 'igst', 'invoice_value',
+] as const;
+
+const BANK_STATEMENT_FIELDS = [
+  'transaction_date', 'value_date', 'description', 'reference', 'debit', 'credit', 'amount', 'direction', 'balance',
+] as const;
+
+/** Exact mirror of Desktop ImportModuleRegistry.java (8 modules). */
+export const IMPORT_MODULES: readonly ImportModuleDef[] = [
+  {
+    key: 'items',
+    label: 'Item Master',
+    desktopName: 'Item Master',
+    desc: 'Import product items, stock information, pricing and tax details.',
+    icon: 'item',
+    tone: 'indigo',
+    targetView: 'items',
+    fields: ITEM_FIELDS,
+    requiredFields: ['item_code', 'description', 'unit', 'hsn', 'remarks'],
+    guidance: 'item_code identifies the item to create, update or skip. Opening stock is preserved on existing items.',
+    exampleRow: ['ITEM-0001', 'MS Round Pipe', 'Pipe', 'Jasvi', 'Mild Steel', '25 mm', 'Nos', '73063000', '18', '0', '1200', '1500', 'Sample item', '0', '10', 'Main Warehouse'],
+  },
+  {
+    key: 'customers',
+    label: 'Customers / CRM',
+    desktopName: 'Customers/CRM',
+    desc: 'Import customer and CRM information with contact details.',
+    icon: 'customer',
+    tone: 'info',
+    targetView: 'customers',
+    fields: PARTY_FIELDS,
+    requiredFields: ['party_code', 'name'],
+    guidance: 'party_code identifies the customer record. Name is required to prevent incomplete master entries.',
+    exampleRow: ['CUS-0001', '24ANXPD3352N1ZK', 'ABC Enterprises', 'Ravi Patel', '9876543210', 'accounts@abc.example', 'Ahmedabad, Gujarat', '0', 'true'],
+  },
+  {
+    key: 'suppliers',
+    label: 'Suppliers / HRM',
+    desktopName: 'Suppliers/HRM',
+    desc: 'Import supplier and vendor information and contact details.',
+    icon: 'supplier',
+    tone: 'orange',
+    targetView: 'suppliers',
+    fields: PARTY_FIELDS,
+    requiredFields: ['party_code', 'name', 'email'],
+    guidance: 'party_code identifies the supplier record. Name and email are strictly required for suppliers.',
+    exampleRow: ['SUP-0001', '24BBBBB2222B1Z4', 'Steel Supplier Ltd', 'Amit Shah', '9876500001', 'orders@supplier.example', 'Rajkot, Gujarat', '0', 'true'],
+  },
+  {
+    key: 'masters',
+    label: 'Master Categories & Values',
+    desktopName: 'Master Categories and Values',
+    desc: 'Import master categories, units, brands and reference data.',
+    icon: 'folder',
+    tone: 'teal',
+    targetView: 'masters',
+    fields: MASTER_FIELDS,
+    requiredFields: ['category_code', 'category_name', 'value_code', 'value'],
+    guidance: 'category_code + value_code identify a reusable master lookup value.',
+    exampleRow: ['UNIT', 'Unit', 'Units of measure', 'UNT001', 'Nos', 'Number of items', '1', 'true'],
+  },
+  {
+    key: 'sales',
+    label: 'Sales',
+    desktopName: 'Sales',
+    desc: 'Import sales invoices, orders and related transaction data.',
+    icon: 'sales',
+    tone: 'primary',
+    targetView: 'sales',
+    fields: DOCUMENT_FIELDS,
+    requiredFields: ['invoice_no', 'invoice_date', 'party_code', 'item_code', 'quantity', 'rate'],
+    guidance: 'invoice_no groups all item rows into one sales invoice; existing posted invoices are protected.',
+    exampleRow: ['SAL-0001', '2026-07-28', 'CUS-0001', 'ITEM-0001', '2', '1500', '18', 'GST', '15 Days', '0', 'Sample sales invoice', 'Freight', '250', 'true', '18', 'Packing', '100', 'false', '0', '', ''],
+  },
+  {
+    key: 'purchases',
+    label: 'Purchases',
+    desktopName: 'Purchases',
+    desc: 'Import purchase invoices, bills and related transaction data.',
+    icon: 'purchase',
+    tone: 'warning',
+    targetView: 'purchases',
+    fields: DOCUMENT_FIELDS,
+    requiredFields: ['invoice_no', 'invoice_date', 'party_code', 'item_code', 'quantity', 'rate'],
+    guidance: 'invoice_no groups all item rows into one purchase bill; existing posted bills are protected.',
+    exampleRow: ['PUR-0001', '2026-07-28', 'SUP-0001', 'ITEM-0001', '10', '1200', '18', 'GST', '15 Days', '0', 'Sample purchase bill', 'Freight', '250', 'true', '18', 'Packing', '100', 'false', '0', '', ''],
+  },
+  {
+    key: 'purchase_recon',
+    label: 'Purchase Recon',
+    desktopName: 'Purchase Recon',
+    desc: 'Import reconciliation invoices and auto-create missing Recon Suppliers.',
+    icon: 'reconcile',
+    tone: 'success',
+    targetView: 'purchase-recon',
+    fields: PURCHASE_RECON_FIELDS,
+    requiredFields: ['supplier_name', 'supplier_invoice_no', 'invoice_date', 'invoice_value'],
+    guidance: 'Recon Supplier is matched by GSTIN first, then normalized name; duplicate invoice + FY rows are skipped by server.',
+    exampleRow: ['Shree Ram Engineering Works', '24APCPJ0791E1Z9', '25/26/61', '2026-07-28', '10620.00', '955.80', '955.80', '0.00', '12532.00'],
+  },
+  {
+    key: 'bank_statement',
+    label: 'Bank Statement',
+    desktopName: 'Bank Statement',
+    desc: 'Import bank statements (.xlsx, .xls, .csv) for reconciliation and transaction matching.',
+    icon: 'bank',
+    tone: 'purple',
+    targetView: 'bank-statement',
+    fields: BANK_STATEMENT_FIELDS,
+    requiredFields: ['transaction_date', 'description'],
+    guidance: 'Provide either Debit/Credit columns or Amount + Direction (DR/CR). Source fingerprint protects against duplicates.',
+    exampleRow: ['2026-07-28', '2026-07-28', 'NEFT-INWARD-CUSTOMER-SETTLEMENT', 'UTR9928374829', '0.00', '50000.00', '50000.00', 'CR', '150000.00'],
+  },
+];
+
+export function getImportModule(key: string): ImportModuleDef {
+  return IMPORT_MODULES.find((m) => m.key === key) ?? (IMPORT_MODULES[0] as ImportModuleDef);
+}
+
+export function fieldDataType(field: string): ImportFieldDataType {
+  switch (field) {
+    case 'invoice_date':
+    case 'transaction_date':
+    case 'value_date':
+      return 'Date';
+    case 'quantity':
+    case 'rate':
+    case 'gst':
+    case 'gst_percent':
+    case 'discount_percent':
+    case 'purchase_price':
+    case 'selling_price':
+    case 'opening_stock':
+    case 'minimum_stock':
+    case 'opening_balance':
+    case 'paid_amount':
+    case 'charge_1_amount':
+    case 'charge_1_gst_percent':
+    case 'charge_2_amount':
+    case 'charge_2_gst_percent':
+    case 'display_order':
+    case 'taxable_value':
+    case 'cgst':
+    case 'sgst':
+    case 'igst':
+    case 'invoice_value':
+    case 'debit':
+    case 'credit':
+    case 'amount':
+    case 'balance':
+      return 'Number';
+    case 'is_active':
+    case 'charge_1_taxable':
+    case 'charge_2_taxable':
+      return 'Boolean';
+    case 'email':
+      return 'Email';
+    case 'phone':
+      return 'Phone';
+    default:
+      return 'Text';
+  }
+}
+
+export function humanizeField(field: string): string {
+  if (!field) return '';
+  return field
+    .split('_')
+    .filter(Boolean)
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (lower === 'gst' || lower === 'gstin' || lower === 'hsn' || lower === 'cgst' || lower === 'sgst' || lower === 'igst') {
+        return lower.toUpperCase();
+      }
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
+export function normalizeHeader(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** Exact alias rules matching Desktop ImportMappingSupport.java. */
+export function areKnownAliases(normalizedField: string, normalizedHeader: string): boolean {
+  switch (normalizedField) {
+    case 'gst':
+      return normalizedHeader === 'gstpercent' || normalizedHeader === 'gstrate' || normalizedHeader === 'taxrate';
+    case 'gstpercent':
+      return normalizedHeader === 'gst' || normalizedHeader === 'gstrate' || normalizedHeader === 'taxpercent';
+    case 'partycode':
+      return normalizedHeader === 'customercode' || normalizedHeader === 'suppliercode' || normalizedHeader === 'partyid';
+    case 'description':
+      return normalizedHeader === 'itemname' || normalizedHeader === 'name' || normalizedHeader === 'narration' || normalizedHeader === 'particulars' || normalizedHeader === 'details';
+    case 'invoiceno':
+      return normalizedHeader === 'billno' || normalizedHeader === 'documentno' || normalizedHeader === 'invoicenumber';
+    case 'invoicedate':
+      return normalizedHeader === 'billdate' || normalizedHeader === 'documentdate';
+    case 'suppliername':
+      return ['tradelegalname', 'tradename', 'legalname', 'supplier', 'suppliername'].includes(normalizedHeader);
+    case 'suppliergstin':
+      return ['gstinofsupplier', 'suppliergstin', 'gstin'].includes(normalizedHeader);
+    case 'supplierinvoiceno':
+      return ['invoicenumber', 'invoiceno', 'billno', 'supplierinvoiceno'].includes(normalizedHeader);
+    case 'taxablevalue':
+      return normalizedHeader === 'taxablevalue' || normalizedHeader === 'taxableamount';
+    case 'cgst':
+      return ['centraltax', 'cgst', 'cgstamount'].includes(normalizedHeader);
+    case 'sgst':
+      return ['stateuttax', 'statetax', 'sgst', 'sgstamount'].includes(normalizedHeader);
+    case 'igst':
+      return ['integratedtax', 'igst', 'igstamount'].includes(normalizedHeader);
+    case 'invoicevalue':
+      return ['invoicevalue', 'invoicetotal', 'totalinvoicevalue'].includes(normalizedHeader);
+    case 'isactive':
+      return normalizedHeader === 'active' || normalizedHeader === 'status';
+    case 'transactiondate':
+      return ['transactiondate', 'date', 'txndate', 'paymentdate', 'postingdate'].includes(normalizedHeader);
+    case 'valuedate':
+      return normalizedHeader === 'valuedate' || normalizedHeader === 'valdate';
+    case 'reference':
+      return ['chqrefno', 'referenceno', 'utr', 'chequeno', 'refno', 'chqno'].includes(normalizedHeader);
+    case 'debit':
+      return ['debit', 'debitamount', 'withdrawal', 'withdrawalamt', 'dr'].includes(normalizedHeader);
+    case 'credit':
+      return ['credit', 'creditamount', 'deposit', 'depositamt', 'cr'].includes(normalizedHeader);
+    case 'amount':
+      return normalizedHeader === 'amount' || normalizedHeader === 'txnamount';
+    case 'direction':
+      return ['drcr', 'debitcredit', 'type', 'crdr'].includes(normalizedHeader);
+    case 'balance':
+      return ['balance', 'closingbalance', 'runningbalance'].includes(normalizedHeader);
+    case 'charge1type':
+      return ['charge1', 'charge1name', 'additionalcharge1'].includes(normalizedHeader);
+    case 'charge1amount':
+      return ['charge1value', 'additionalcharge1amount'].includes(normalizedHeader);
+    case 'charge1taxable':
+      return ['charge1istaxable', 'charge1tax'].includes(normalizedHeader);
+    case 'charge1gstpercent':
+      return ['charge1gst', 'charge1gstrate'].includes(normalizedHeader);
+    case 'charge2type':
+      return ['charge2', 'charge2name', 'additionalcharge2'].includes(normalizedHeader);
+    case 'charge2amount':
+      return ['charge2value', 'additionalcharge2amount'].includes(normalizedHeader);
+    case 'charge2taxable':
+      return ['charge2istaxable', 'charge2tax'].includes(normalizedHeader);
+    case 'charge2gstpercent':
+      return ['charge2gst', 'charge2gstrate'].includes(normalizedHeader);
+    case 'attachmentfiles':
+      return ['attachment', 'documentfile', 'attachmentpath', 'attachmentfile', 'attachmentfiles'].includes(normalizedHeader);
+    default:
+      return false;
+  }
+}
+
+export function autoMapColumns(domainFields: readonly string[], headers: readonly string[]): Record<string, string> {
+  const result: Record<string, string> = {};
+  const normalizedHeaders = headers.map((raw) => ({ raw, norm: normalizeHeader(raw) }));
+  for (const field of domainFields) {
+    const nf = normalizeHeader(field);
+    const exact = normalizedHeaders.find((h) => h.norm === nf);
+    if (exact) {
+      result[field] = exact.raw;
+      continue;
+    }
+    const alias = normalizedHeaders.find((h) => areKnownAliases(nf, h.norm));
+    if (alias) {
+      result[field] = alias.raw;
+    }
+  }
+  return result;
+}
+
+export function getMappedValue(
+  row: Record<string, string>,
+  mapping: Record<string, string>,
+  field: string
+): string {
+  const header = mapping[field];
+  if (!header) return '';
+  return (row[header] ?? '').trim();
+}
+
+const BANK_LAYOUT_PREFIX = 'jasvi.import.bankLayout.';
+
+export function saveBankColumnLayout(bankAccount: string, ext: string, mapping: Record<string, string>): void {
+  if (!bankAccount) return;
+  try {
+    localStorage.setItem(`${BANK_LAYOUT_PREFIX}${bankAccount}.${ext.toLowerCase()}`, JSON.stringify(mapping));
+  } catch {
+    // localStorage quota or disabled storage is non-fatal
+  }
+}
+
+export function loadBankColumnLayout(bankAccount: string, ext: string): Record<string, string> | null {
+  if (!bankAccount) return null;
+  try {
+    const raw = localStorage.getItem(`${BANK_LAYOUT_PREFIX}${bankAccount}.${ext.toLowerCase()}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : null;
+  } catch {
+    return null;
+  }
+}
