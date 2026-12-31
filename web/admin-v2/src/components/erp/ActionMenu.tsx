@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, List } from 'lucide-react';
 import { getIconEntry, type IconKey, type SemanticTone } from '../../core/ui/iconRegistry';
 
 export interface ActionMenuItem {
@@ -10,6 +10,7 @@ export interface ActionMenuItem {
   tone?: SemanticTone;
   disabled?: boolean;
   dividerBefore?: boolean;
+  sectionLabel?: string;
   onSelect: () => void;
 }
 
@@ -47,11 +48,12 @@ export function ActionMenu({
     e.stopPropagation();
     if (!open && triggerRef.current) {
       const rect = triggerRef.current.getBoundingClientRect();
-      const menuWidth = 232;
-      const estimatedHeight = Math.min(410, items.length * 36 + 16);
+      const longestLabel = items.reduce((mx, it) => Math.max(mx, it.label.length), 18);
+      const menuWidth = Math.max(248, Math.min(380, longestLabel * 8 + 56));
+      const estimatedHeight = Math.min(Math.round(window.innerHeight * 0.82), items.length * 34 + 28);
       const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
-      const openAbove = rect.bottom + estimatedHeight > window.innerHeight - 12 && rect.top > estimatedHeight;
-      const top = openAbove ? Math.max(8, rect.top - estimatedHeight - 4) : rect.bottom + 4;
+      const openAbove = rect.bottom + estimatedHeight > window.innerHeight - 12 && rect.top > 180;
+      const top = openAbove ? Math.max(8, rect.top - estimatedHeight - 4) : Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - estimatedHeight - 8));
       setPos({ top, left });
     }
     setOpen((prev) => !prev);
@@ -74,6 +76,7 @@ export function ActionMenu({
               return (
                 <div key={item.id}>
                   {item.dividerBefore ? <div className="erp-action-menu-divider" /> : null}
+                  {item.sectionLabel ? <div className="erp-action-menu-section">{item.sectionLabel}</div> : null}
                   <button
                     type="button"
                     role="menuitem"
@@ -101,11 +104,13 @@ export function ActionMenu({
       <button
         ref={triggerRef}
         type="button"
-        className="erp-btn erp-btn-secondary erp-btn-sm"
+        className="erp-btn erp-btn-sm erp-action-menu-trigger"
+        data-open={open ? 'true' : 'false'}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={toggle}
       >
+        <List size={13} aria-hidden="true" />
         <span>{label}</span>
         <ChevronDown size={13} aria-hidden="true" />
       </button>
