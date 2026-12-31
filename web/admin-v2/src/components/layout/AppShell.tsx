@@ -22,6 +22,7 @@ import { formatBusinessDateTime } from '../../core/clock/businessClock';
 import { getIconEntry, type IconKey } from '../../core/ui/iconRegistry';
 import { ErpButton } from '../erp/ErpControls';
 import { ActionMenu, type ActionMenuItem } from '../erp/ActionMenu';
+import { GlobalClassyLoadingOverlay } from '../erp/Classy3DLoading';
 
 const SIDEBAR_PREF_KEY = 'jasvi.admin.sidebarVisible.v2';
 const HOVER_EDGE_TRIGGER_X = 14;
@@ -453,6 +454,8 @@ export function AppShell({
       </div>
 
       <main ref={mainRef} className="erp-main">{children}</main>
+
+      <GlobalClassyLoadingOverlay />
 
       <footer className="erp-footer">
         <span>{settings.companyName} • Baseline v12.0.24 • Admin v2 (12.0.25-dev)</span>

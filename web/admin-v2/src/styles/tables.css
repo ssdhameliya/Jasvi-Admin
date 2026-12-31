@@ -214,3 +214,276 @@
   cursor: pointer;
   padding: 0;
 }
+
+/* ============================================================================
+   3D Classy Animated Loading, Skeleton & Empty State (Desktop Parity)
+   ============================================================================ */
+.erp-table-refresh-bar {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(90deg, transparent 0%, var(--load-ring-primary) 45%, var(--load-ring-secondary) 55%, transparent 100%);
+  background-size: 200% 100%;
+  animation: erp-shimmer-sweep 1.2s linear infinite;
+}
+
+@keyframes erp-shimmer-sweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes erp-skeleton-breathe {
+  0%, 100% { opacity: 0.62; transform: scale(0.996); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes erp-dot-pulse {
+  0%, 100% { opacity: 0.4; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+
+@keyframes erp-gyro-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes erp-gyro-spin-rev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes erp-halo-breathe {
+  0%, 100% { opacity: 0.55; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+
+@keyframes erp-overlay-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.erp-skel-root {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 1.5rem 1.25rem;
+  animation: erp-skeleton-breathe 1.6s ease-in-out infinite;
+}
+
+.erp-skel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.45rem 1.1rem;
+  border-radius: 9999px;
+  background: var(--load-pill-bg);
+  border: 1px solid var(--load-pill-border);
+  box-shadow: var(--shadow-sm);
+}
+
+.erp-skel-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: var(--load-ring-primary);
+  box-shadow: var(--load-halo-glow);
+  animation: erp-dot-pulse 1.1s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+.erp-skel-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--load-pill-title);
+  text-align: left;
+}
+
+.erp-skel-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-align: left;
+}
+
+.erp-skel-card {
+  width: 100%;
+  background: var(--load-card-bg);
+  border: 1px solid var(--load-card-border);
+  border-radius: var(--radius-lg);
+  padding: 0.85rem 1rem;
+  box-shadow: var(--load-card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.erp-skel-row {
+  display: grid;
+  grid-template-columns: 0.4fr 1.4fr 1fr 0.9fr 1.3fr 1.1fr 1.1fr 0.8fr;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.48rem 0.65rem;
+  border-radius: var(--radius-sm);
+}
+
+.erp-skel-row-head {
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.erp-skel-row-even {
+  background: var(--bg-table-stripe);
+}
+
+.erp-skel-bar {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--load-shimmer-base) 25%, var(--load-shimmer-peak) 50%, var(--load-shimmer-base) 75%);
+  background-size: 200% 100%;
+  animation: erp-shimmer-sweep 1.6s ease-in-out infinite;
+}
+
+.erp-skel-bar-lg {
+  height: 14px;
+}
+
+.erp-skel-pill-badge {
+  height: 18px;
+  border-radius: 9999px;
+}
+
+.erp-skel-badge-sky {
+  background: var(--load-badge-sky);
+}
+
+.erp-skel-badge-emerald {
+  background: var(--load-badge-emerald);
+}
+
+.erp-skel-badge-amber {
+  background: var(--load-badge-amber);
+}
+
+.erp-loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--load-overlay-bg);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: erp-overlay-fade 0.14s ease-out;
+  pointer-events: auto;
+}
+
+.erp-loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1.6rem 2.25rem;
+  border-radius: 18px;
+  background: var(--load-card-bg);
+  border: 1.5px solid var(--load-card-border);
+  box-shadow: var(--load-card-shadow);
+  min-width: 240px;
+}
+
+.erp-loading-gyro {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.erp-loading-halo {
+  position: absolute;
+  width: 60px;
+  height: 60px;
+  border-radius: 9999px;
+  background: var(--load-halo-bg);
+  box-shadow: var(--load-halo-glow);
+  animation: erp-halo-breathe 1.5s ease-in-out infinite;
+}
+
+.erp-loading-ring-outer {
+  position: absolute;
+  width: 58px;
+  height: 58px;
+  border-radius: 9999px;
+  border: 3px solid transparent;
+  border-top-color: var(--load-ring-primary);
+  border-right-color: var(--load-ring-primary);
+  animation: erp-gyro-spin 0.9s linear infinite;
+}
+
+.erp-loading-ring-inner {
+  position: absolute;
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  border: 3px solid transparent;
+  border-bottom-color: var(--load-ring-secondary);
+  border-left-color: var(--load-ring-secondary);
+  animation: erp-gyro-spin-rev 1.2s linear infinite;
+}
+
+.erp-loading-title {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--load-pill-title);
+}
+
+.erp-loading-sub {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.erp-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 2.2rem 1.25rem;
+}
+
+.erp-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 9999px;
+  background: var(--tone-primary-bg);
+  border: 1px solid var(--tone-primary-border);
+  color: var(--tone-primary);
+}
+
+.erp-empty-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.erp-empty-sub {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .erp-table-refresh-bar,
+  .erp-skel-root,
+  .erp-skel-dot,
+  .erp-skel-bar,
+  .erp-loading-overlay,
+  .erp-loading-halo,
+  .erp-loading-ring-outer,
+  .erp-loading-ring-inner {
+    animation: none;
+  }
+}

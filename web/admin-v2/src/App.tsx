@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppShell, type NavItem } from './components/layout/AppShell';
+import { Classy3DTableSkeleton } from './components/erp/Classy3DLoading';
 import { ToastProvider, useToast } from './components/erp/ToastProvider';
 import { ErrorBoundary } from './components/erp/ErrorBoundary';
 import { AuthProvider, useAuth, type AuthSession } from './core/auth/permissions';
@@ -123,7 +124,7 @@ const UI_KIT_NAV: readonly NavItem[] = [
   { id: 'auth', label: 'Auth Full-Screen', group: 'UI Kit Templates', icon: 'security' },
 ];
 
-const LOADING_FALLBACK = <div className="erp-card p-6 text-sm erp-fg-neutral">Loading module...</div>;
+const LOADING_FALLBACK = <Classy3DTableSkeleton title="Loading Module…" subtitle="Preparing Jasvi Cloud ERP workspace…" />;
 
 function AuthenticatedShell({
   session,
