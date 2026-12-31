@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import {
   ErpButton,
   ErpDatePicker,
@@ -392,13 +393,13 @@ export function PurchaseReturnsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <QuickDatePresetsBar value={preset} onChange={(p) => { setPreset(p); setCustomFrom(''); setCustomTo(''); setPage(1); }} />
               <div className="flex gap-2">
-                <ErpButton size="sm" roleVariant="export" icon="excel" disabled={!canExport} onClick={() => void exportAllCsv()}>Export All</ErpButton>
+                <ExportMenu disabled={!canExport} onExportExcel={canExport ? () => void exportAllCsv() : undefined} />
                 <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setPreset('ALL'); setCustomFrom(''); setCustomTo(''); setQ(''); setPartyFilter(''); setStatusFilter(''); setPage(1); }}>Reset</ErpButton>
               </div>
             </div>
           </div>
         }
-        table={<ErpDataTable data={rows} columns={columns} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} onExportCsv={() => void exportAllCsv()} emptyMessage={query.isLoading ? 'Loading purchase returns...' : 'No purchase returns found.'} />}
+        table={<ErpDataTable data={rows} columns={columns} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} hideCsvButton onExportCsv={() => void exportAllCsv()} emptyMessage={query.isLoading ? 'Loading purchase returns...' : 'No purchase returns found.'} />}
       />
 
       {inspectedNo ? (

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import {
   ErpButton,
   ErpDatePicker,
@@ -14,17 +15,42 @@ import { QuickDatePresetsBar } from '../../components/erp/FilterBars';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
-import { apiRequest } from '../../core/api/httpClient';
+import { apiRequest, downloadAuthenticatedFile, fetchAuthenticatedBlob } from '../../core/api/httpClient';
 import {
   formatBusinessDate,
   formatBusinessDateTime,
   resolveDatePreset,
   type QuickDatePreset,
 } from '../../core/clock/businessClock';
+import { buildDocumentRenderUrl, downloadOfficialDocument } from '../../core/documents/officialDocs';
 import { triggerCsvDownload } from '../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
+
+const RENDERABLE_TYPES = new Set([
+  'SALE', 'PURCHASE', 'QUOTATION', 'SALES_RETURN', 'PURCHASE_RETURN',
+  'CREDIT_NOTE', 'DEBIT_NOTE', 'PAYMENT_RECEIPT',
+]);
+
+type RenderDocType = 'SALE' | 'PURCHASE' | 'QUOTATION' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'PAYMENT_RECEIPT';
+
+function getRenderableType(item: DownloadItemDto): RenderDocType | null {
+  const candidate = (item.entityType || item.moduleName || '').toUpperCase().replace(/\s+/g, '_');
+  if (RENDERABLE_TYPES.has(candidate) && item.documentRef) {
+    return candidate as RenderDocType;
+  }
+  return null;
+}
+
+function getTemplateModule(item: DownloadItemDto): string | null {
+  if ((item.category ?? '').toUpperCase() !== 'TEMPLATE') return null;
+  const mod = (item.moduleName || item.entityType || '').toLowerCase().trim();
+  if (mod.includes('item')) return 'items';
+  if (mod.includes('customer')) return 'customers';
+  if (mod.includes('supplier')) return 'suppliers';
+  return mod || null;
+}
 
 interface DownloadItemDto {
   id: number;
@@ -104,6 +130,86 @@ export function DownloadsPage() {
     onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
+  const handleDownloadCopy = async (r: DownloadItemDto, formatOverride?: 'PDF' | 'XLSX') => {
+    try {
+      const renderType = getRenderableType(r);
+      const tplMod = getTemplateModule(r);
+      if (renderType && r.documentRef) {
+        const fmt = formatOverride ?? ((r.fileFormat ?? '').toUpperCase() === 'XLSX' ? 'XLSX' : 'PDF');
+        await downloadOfficialDocument(renderType, r.documentRef, fmt);
+        pushToast({ tone: 'success', title: `Downloaded ${fmt}`, body: r.documentRef });
+        return;
+      }
+      if (tplMod) {
+        const name = r.fileName || `${tplMod}-template.xlsx`;
+        await downloadAuthenticatedFile(`/api/master/import/template/${encodeURIComponent(tplMod)}`, name);
+        pushToast({ tone: 'success', title: 'Template Downloaded', body: name });
+        return;
+      }
+      const ok = openDeepLink({
+        moduleKey: r.entityType || r.moduleName,
+        reference: r.documentRef,
+        recordId: r.entityId ?? undefined,
+        source: 'Downloads Center',
+      });
+      pushToast({
+        tone: 'info',
+        title: ok ? 'Register Opened to Re-Export' : 'Not Stored on Server Disk',
+        body: ok
+          ? 'In-memory browser CSV exports are not stored on disk; re-run Export from the register.'
+          : (r.fileName || 'File not stored on server.'),
+      });
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Download Copy Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
+  const handlePreviewPdf = async (r: DownloadItemDto) => {
+    const renderType = getRenderableType(r);
+    if (!renderType || !r.documentRef) return;
+    try {
+      const res = await fetchAuthenticatedBlob(buildDocumentRenderUrl(renderType, r.documentRef, 'PDF'), `${r.documentRef}.pdf`);
+      window.open(res.blobUrl, '_blank', 'noopener');
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Preview PDF Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
+  const handleRetryRegenerate = async (r: DownloadItemDto) => {
+    const renderType = getRenderableType(r);
+    const tplMod = getTemplateModule(r);
+    try {
+      let bytes = r.fileSizeBytes ?? 0;
+      let fileName = r.fileName ?? '';
+      if (renderType && r.documentRef) {
+        const fmt = (r.fileFormat ?? '').toUpperCase() === 'XLSX' ? 'XLSX' : 'PDF';
+        const res = await downloadOfficialDocument(renderType, r.documentRef, fmt);
+        bytes = res.bytes;
+        fileName = res.filename;
+      } else if (tplMod) {
+        const res = await downloadAuthenticatedFile(`/api/master/import/template/${encodeURIComponent(tplMod)}`, r.fileName || `${tplMod}-template.xlsx`);
+        bytes = res.bytes;
+        fileName = res.filename;
+      } else {
+        throw new Error('This entry is an in-memory browser export. Open the register to re-export.');
+      }
+      await apiRequest(`/api/downloads/${r.id}/retry-status`, {
+        method: 'POST',
+        body: { status: 'COMPLETED', fileName, filePath: r.filePath ?? '', fileSizeBytes: bytes, errorMessage: '' },
+      });
+      pushToast({ tone: 'success', title: 'Regenerated & Completed', body: fileName });
+      void qc.invalidateQueries({ queryKey: ['downloads'] });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Regeneration failed';
+      await apiRequest(`/api/downloads/${r.id}/retry-status`, {
+        method: 'POST',
+        body: { status: 'FAILED', fileName: r.fileName ?? '', filePath: r.filePath ?? '', fileSizeBytes: r.fileSizeBytes ?? 0, errorMessage: msg },
+      }).catch(() => undefined);
+      void qc.invalidateQueries({ queryKey: ['downloads'] });
+      pushToast({ tone: 'danger', title: 'Retry Failed', body: msg });
+    }
+  };
+
   const presetRange = resolveDatePreset(preset);
   const effFrom = fromDate || presetRange.from;
   const effTo = toDate || presetRange.to;
@@ -171,7 +277,23 @@ export function DownloadsPage() {
         header: 'Actions',
         cell: ({ row }) => {
           const r = row.original;
+          const renderType = getRenderableType(r);
+          const tplMod = getTemplateModule(r);
+          const isServerFile = Boolean(renderType || tplMod);
+          const isFailed = (r.status ?? '').toUpperCase() === 'FAILED';
           const items: ActionMenuItem[] = [
+            isServerFile
+              ? { id: 'dl', label: 'Download Copy', icon: 'export' as const, onSelect: () => { void handleDownloadCopy(r); } }
+              : { id: 'reopen', label: 'Re-open Register', icon: 'link' as const, onSelect: () => { void handleDownloadCopy(r); } },
+            ...(renderType
+              ? [
+                  { id: 'prev', label: 'Preview PDF', icon: 'pdf' as const, onSelect: () => { void handlePreviewPdf(r); } },
+                  { id: 'dl-xlsx', label: 'Download Excel', icon: 'excel' as const, onSelect: () => { void handleDownloadCopy(r, 'XLSX'); } },
+                ]
+              : []),
+            ...(isServerFile && isFailed
+              ? [{ id: 'retry', label: 'Retry / Regenerate', icon: 'refresh' as const, onSelect: () => { void handleRetryRegenerate(r); } }]
+              : []),
             ...(r.documentRef || r.entityType
               ? [{
                   id: 'open',
@@ -247,8 +369,7 @@ export function DownloadsPage() {
       icon="export"
       actions={
         <div className="flex flex-wrap gap-2">
-          <ErpButton roleVariant="export" size="sm" icon="excel" onClick={exportLogCsv}>Export Log Excel</ErpButton>
-          <ErpButton roleVariant="export" size="sm" icon="pdf" onClick={exportLogPdf}>Export Log PDF</ErpButton>
+          <ExportMenu onExportExcel={exportLogCsv} onExportPdf={exportLogPdf} />
           <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => { void listQ.refetch(); void metricsQ.refetch(); }}>Refresh</ErpButton>
         </div>
       }
@@ -289,7 +410,7 @@ export function DownloadsPage() {
           </div>
         </div>
       }
-      table={<ErpDataTable data={filtered} columns={columns} onExportCsv={exportLogCsv} emptyMessage={listQ.isLoading ? 'Loading transfers...' : 'No downloads or transfers logged yet.'} />}
+      table={<ErpDataTable data={filtered} columns={columns} hideCsvButton onExportCsv={exportLogCsv} emptyMessage={listQ.isLoading ? 'Loading transfers...' : 'No downloads or transfers logged yet.'} />}
     />
   );
 }

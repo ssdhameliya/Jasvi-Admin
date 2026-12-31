@@ -43,9 +43,9 @@ export function AppShell({
   const [sidebarVisible, setSidebarVisible] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem(SIDEBAR_PREF_KEY);
-      return saved === null ? true : saved === 'true';
+      return saved === null ? false : saved === 'true';
     } catch {
-      return true;
+      return false;
     }
   });
   const [hoverPeek, setHoverPeek] = useState(false);
@@ -125,7 +125,7 @@ export function AppShell({
           <button
             type="button"
             aria-label="Auto-hide sidebar"
-            title="Auto-hide sidebar (hover left edge to peek)"
+            title={sidebarVisible ? 'Auto-hide sidebar (hover left edge to peek)' : 'Pin sidebar open'}
             className="erp-btn erp-btn-ghost erp-btn-sm"
             style={{ color: 'var(--text-sidebar)' }}
             onClick={toggleSidebar}

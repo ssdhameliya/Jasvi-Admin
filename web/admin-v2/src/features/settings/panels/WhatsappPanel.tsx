@@ -5,6 +5,7 @@ import {
   ErpIcon,
   ErpInput,
   ErpSelect,
+  ErpTextarea,
   ErpToggleSwitch,
   FormField,
   StatusBadge,
@@ -13,6 +14,7 @@ import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
 import { useLookupValues } from '../../../core/lookups/useLookups';
+import { TemplatesStudioModal } from '../components/TemplatesStudioModal';
 import { getVal, isBool, type SettingsPanelProps } from './types';
 
 interface WahaSettingsDto {
@@ -47,6 +49,10 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
   const [routing, setRouting] = useState<WaRoutingDto>({});
   const [channelsModalOpen, setChannelsModalOpen] = useState(false);
   const [qrImage, setQrImage] = useState<string | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [testWaOpen, setTestWaOpen] = useState(false);
+  const [testPhone, setTestPhone] = useState('');
+  const [testMessage, setTestMessage] = useState('Jasvi ERP WhatsApp diagnostic test message.');
 
   const sendersQuery = useLookupValues('WHATSAPP_SENDERS');
 
@@ -95,6 +101,19 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
         body: res.data?.message ?? '',
       }),
     onError: (err) => pushToast({ tone: 'danger', title: 'Status Check Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
+  const sendTestWaMut = useMutation({
+    mutationFn: async () =>
+      apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-text', {
+        method: 'POST',
+        body: { recipientPhone: testPhone.trim(), message: testMessage.trim(), includeSignature: false },
+      }),
+    onSuccess: (res) => {
+      pushToast({ tone: res.data?.success === false ? 'warning' : 'success', title: 'Test WhatsApp Dispatched', body: res.data?.message ?? testPhone });
+      if (res.data?.success !== false) setTestWaOpen(false);
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Test WhatsApp Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const startDockerMut = useMutation({
@@ -158,8 +177,14 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
             <p className="erp-field-hint m-0">Automated document dispatch, multi-number WAHA engine, department channel routing, and instant client notifications.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <ErpButton roleVariant="secondary" size="sm" icon="edit" onClick={() => setStudioOpen(true)}>
+              WhatsApp Templates Studio
+            </ErpButton>
             <ErpButton roleVariant="secondary" size="sm" icon="activity" disabled={startDockerMut.isPending} onClick={() => startDockerMut.mutate()}>
               Start WAHA Engine
+            </ErpButton>
+            <ErpButton roleVariant="secondary" size="sm" icon="whatsapp" onClick={() => setTestWaOpen(true)}>
+              Send Test WhatsApp
             </ErpButton>
             <ErpButton roleVariant="comms" size="sm" icon="refresh" disabled={testMut.isPending} onClick={() => testMut.mutate()}>
               Check Status
@@ -232,17 +257,36 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
         </div>
       </div>
 
-      <div className="erp-settings-section flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="font-bold text-sm">Payment Receipts &amp; Remittance Advice (WhatsApp)</div>
-          <div className="erp-field-hint">Enable WhatsApp dispatch for single &amp; multi-bill customer payment receipts, supplier disbursements, and refunds.</div>
+      <div className="erp-settings-section space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-bold text-sm">WhatsApp Global Signature &amp; Payment Receipts</div>
+            <div className="erp-field-hint">Enable WhatsApp signature footer and automated payment receipt dispatch.</div>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <ErpToggleSwitch
+              checked={isBool(getVal(values, draft, 'whatsapp.signature.enabled', 'false'), false)}
+              onChange={(v) => saveImmediate('whatsapp.signature.enabled', String(v))}
+              label={`Signature: ${isBool(getVal(values, draft, 'whatsapp.signature.enabled', 'false'), false) ? 'ON' : 'OFF'}`}
+              tone="primary"
+            />
+            <ErpToggleSwitch
+              checked={payWaOn}
+              onChange={(v) => saveImmediate('whatsapp.paymentConfirmation.enabled', String(v))}
+              label={`Payment Receipts: ${payWaOn ? 'ON' : 'OFF'}`}
+              tone="success"
+            />
+          </div>
         </div>
-        <ErpToggleSwitch
-          checked={payWaOn}
-          onChange={(v) => saveImmediate('whatsapp.paymentConfirmation.enabled', String(v))}
-          label={`Payment Receipts: ${payWaOn ? 'ON' : 'OFF'}`}
-          tone="success"
-        />
+        <FormField label="Default WhatsApp Signature Text" icon="edit" htmlFor="wa-sig-text">
+          <ErpTextarea
+            id="wa-sig-text"
+            rows={2}
+            value={getVal(values, draft, 'whatsapp.signature.text')}
+            placeholder="Sent via Jasvi Industries ERP"
+            onChange={(e) => setField('whatsapp.signature.text', e.target.value)}
+          />
+        </FormField>
       </div>
 
       <div className="settings-panel-footer">
@@ -288,6 +332,7 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
                 </div>
                 <div className="flex items-center gap-1.5">
                   <StatusBadge status={ch.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                  <ErpButton roleVariant="secondary" size="sm" icon="edit" onClick={() => setNewChannel({ ...ch })}>Edit</ErpButton>
                   {ch.sessionName ? <ErpButton roleVariant="secondary" size="sm" icon="qr" onClick={() => void loadQr(ch.sessionName)}>QR</ErpButton> : null}
                   {ch.id !== undefined && !ch.isDefault ? (
                     <ErpButton roleVariant="ghost" size="sm" onClick={() => { if (ch.id !== undefined) defaultChannelMut.mutate(ch.id); }}>Set Default</ErpButton>
@@ -305,10 +350,46 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
             <ErpInput placeholder="Display Name" value={newChannel.displayName ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, displayName: e.target.value }))} />
             <ErpInput placeholder="Phone (+91...)" value={newChannel.phoneNumber ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, phoneNumber: e.target.value }))} />
             <ErpInput placeholder="Session Name" value={newChannel.sessionName ?? ''} onChange={(e) => setNewChannel((p) => ({ ...p, sessionName: e.target.value }))} />
-            <ErpButton type="submit" roleVariant="create" size="sm" icon="create" disabled={addChannelMut.isPending}>Add Channel</ErpButton>
+            <ErpButton type="submit" roleVariant="create" size="sm" icon="create" disabled={addChannelMut.isPending}>{newChannel.id ? 'Update Channel' : 'Add Channel'}</ErpButton>
           </form>
         </div>
       </ModalFrame>
+
+      <ModalFrame
+        open={testWaOpen}
+        title="Send Test WhatsApp"
+        subtitle="Verify live WAHA text delivery to a test mobile number"
+        icon="whatsapp"
+        size="sm"
+        onClose={() => setTestWaOpen(false)}
+        footer={
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" size="sm" onClick={() => setTestWaOpen(false)}>Cancel</ErpButton>
+            <ErpButton roleVariant="primary" size="sm" icon="send" disabled={!testPhone.trim() || !testMessage.trim() || sendTestWaMut.isPending} onClick={() => sendTestWaMut.mutate()}>
+              {sendTestWaMut.isPending ? 'Sending...' : 'Send Test WhatsApp'}
+            </ErpButton>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <FormField label="Recipient Mobile (+91...)" icon="phone" required htmlFor="wa-test-ph">
+            <ErpInput id="wa-test-ph" value={testPhone} placeholder="+9198XXXXXXXX" onChange={(e) => setTestPhone(e.target.value)} />
+          </FormField>
+          <FormField label="Test Message" icon="chat" required htmlFor="wa-test-msg">
+            <ErpTextarea id="wa-test-msg" rows={3} value={testMessage} onChange={(e) => setTestMessage(e.target.value)} />
+          </FormField>
+        </div>
+      </ModalFrame>
+
+      <TemplatesStudioModal
+        open={studioOpen}
+        channel="WHATSAPP"
+        onClose={() => setStudioOpen(false)}
+        values={values}
+        draft={draft}
+        setField={setField}
+        saveImmediate={saveImmediate}
+      />
     </div>
   );
 }

@@ -4,6 +4,8 @@ import {
   ErpButton,
   ErpIcon,
   ErpInput,
+  ErpSelect,
+  ErpTextarea,
   ErpToggleSwitch,
   FormField,
   StatusBadge,
@@ -11,6 +13,8 @@ import {
 import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
+import { EMAIL_FORMAT_MODE_KEY } from '../../../core/comms/templateEngine';
+import { TemplatesStudioModal } from '../components/TemplatesStudioModal';
 import { getVal, isBool, type SettingsPanelProps } from './types';
 
 interface EmailSettingsDto {
@@ -21,14 +25,37 @@ interface EmailSettingsDto {
   passwordConfigured?: boolean;
 }
 
-interface OutboxRow {
+interface OutboxItemDto {
   id: number;
-  toEmail?: string;
+  channel?: string;
+  recipientTo?: string;
+  recipientCc?: string;
   subject?: string;
   status?: string;
-  attempts?: number;
+  attemptCount?: number;
+  maxAttempts?: number;
   lastError?: string;
+  referenceNo?: string;
+  createdBy?: string;
   createdAt?: string;
+  sentAt?: string;
+}
+
+interface OutboxSummary {
+  total: number;
+  sent: number;
+  retrying: number;
+  pending: number;
+  failed: number;
+}
+
+interface OutboxPage {
+  rows?: OutboxItemDto[];
+  summary?: OutboxSummary;
+  page?: number;
+  size?: number;
+  totalRows?: number;
+  totalPages?: number;
 }
 
 const DEPARTMENTS = [
@@ -45,6 +72,9 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
   const [emailDraft, setEmailDraft] = useState<EmailSettingsDto>({});
   const [activeDept, setActiveDept] = useState<string>('SALES');
   const [outboxOpen, setOutboxOpen] = useState(false);
+  const [outboxStatus, setOutboxStatus] = useState('ALL');
+  const [outboxSearch, setOutboxSearch] = useState('');
+  const [studioOpen, setStudioOpen] = useState(false);
 
   const emailQuery = useQuery({
     queryKey: ['authority', 'email', 'settings'],
@@ -58,9 +88,12 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
   }, [emailQuery.data]);
 
   const outboxQuery = useQuery({
-    queryKey: ['authority', 'email', 'outbox'],
+    queryKey: ['authority', 'email', 'outbox', outboxStatus, outboxSearch],
     enabled: outboxOpen,
-    queryFn: async ({ signal }) => (await apiRequest<OutboxRow[]>('/api/authority/email/outbox', { signal })).data ?? [],
+    queryFn: async ({ signal }) => {
+      const p = new URLSearchParams({ status: outboxStatus, q: outboxSearch.trim(), page: '0', size: '50' });
+      return (await apiRequest<OutboxPage>(`/api/authority/email/outbox?${p.toString()}`, { signal })).data ?? { rows: [] };
+    },
   });
 
   const saveEmailMut = useMutation({
@@ -104,9 +137,14 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
             </div>
             <p className="erp-field-hint m-0">Configuration is stored securely in your workspace. Use the top Test Email button to verify delivery.</p>
           </div>
-          <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveEmailMut.isPending} onClick={() => saveEmailMut.mutate()}>
-            Save SMTP Settings
-          </ErpButton>
+          <div className="flex flex-wrap gap-2">
+            <ErpButton roleVariant="secondary" size="sm" icon="edit" onClick={() => setStudioOpen(true)}>
+              Email Templates Studio
+            </ErpButton>
+            <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveEmailMut.isPending} onClick={() => saveEmailMut.mutate()}>
+              Save SMTP Settings
+            </ErpButton>
+          </div>
         </div>
 
         <form className="grid grid-cols-1 md:grid-cols-2 gap-3" onSubmit={(e: FormEvent) => { e.preventDefault(); saveEmailMut.mutate(); }}>
@@ -123,6 +161,44 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
             <ErpInput id="em-port" type="number" value={String(emailDraft.port ?? 587)} onChange={(e) => setEmailDraft((p) => ({ ...p, port: Number(e.target.value) || 587 }))} />
           </FormField>
         </form>
+      </div>
+
+      <div className="erp-settings-section space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-bold text-sm">Global Email Format &amp; Signature</div>
+            <div className="erp-field-hint">Applies across all 20 templates unless overridden per template in Email Templates Studio.</div>
+          </div>
+          <ErpToggleSwitch
+            checked={flagOn('email.signature.enabled', true)}
+            onChange={(v) => saveImmediate('email.signature.enabled', String(v))}
+            label={`Email Signature: ${flagOn('email.signature.enabled', true) ? 'ON' : 'OFF'}`}
+            tone="primary"
+          />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <FormField label="Company Default Format Mode" icon="email" htmlFor="em-fmt-mode">
+            <ErpSelect
+              id="em-fmt-mode"
+              value={getVal(values, draft, EMAIL_FORMAT_MODE_KEY, 'HTML')}
+              onChange={(e) => saveImmediate(EMAIL_FORMAT_MODE_KEY, e.target.value)}
+            >
+              <option value="HTML">HTML Card View (Executive)</option>
+              <option value="STANDARD">Standard Plain Text</option>
+            </ErpSelect>
+          </FormField>
+          <div className="md:col-span-2">
+            <FormField label="Default Email Signature Text" icon="edit" htmlFor="em-sig-text">
+              <ErpTextarea
+                id="em-sig-text"
+                rows={2}
+                value={getVal(values, draft, 'email.signature.text')}
+                placeholder="Warm regards,\nSales Team — Jasvi Industries"
+                onChange={(e) => setField('email.signature.text', e.target.value)}
+              />
+            </FormField>
+          </div>
+        </div>
       </div>
 
       <div className="erp-settings-section space-y-3">
@@ -153,7 +229,21 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
                   {d.label}
                 </ErpButton>
               ))}
-              <div className="ml-auto">
+              <div className="ml-auto flex flex-wrap gap-2">
+                <ErpButton
+                  roleVariant="save"
+                  size="sm"
+                  icon="save"
+                  onClick={() => {
+                    for (const suffix of ['enabled', 'name', 'email', 'password', 'host', 'port']) {
+                      const k = `${deptPrefix}.${suffix}`;
+                      if (k in draft) saveImmediate(k, draft[k] ?? '');
+                    }
+                    pushToast({ tone: 'success', title: `${activeDeptMeta.label} Saved` });
+                  }}
+                >
+                  Save Department
+                </ErpButton>
                 <ErpButton
                   roleVariant="secondary"
                   size="sm"
@@ -283,17 +373,42 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
           </ErpButton>
         }
       >
-        <div className="space-y-2">
+        <div className="space-y-3">
+          {outboxQuery.data?.summary ? (
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+              <div className="erp-settings-subcard"><div className="erp-fg-neutral">Total</div><div className="font-extrabold text-sm">{outboxQuery.data.summary.total}</div></div>
+              <div className="erp-settings-subcard"><div className="erp-fg-success">Sent</div><div className="font-extrabold text-sm erp-fg-success">{outboxQuery.data.summary.sent}</div></div>
+              <div className="erp-settings-subcard"><div className="erp-fg-warning">Retrying</div><div className="font-extrabold text-sm erp-fg-warning">{outboxQuery.data.summary.retrying}</div></div>
+              <div className="erp-settings-subcard"><div className="erp-fg-info">Pending</div><div className="font-extrabold text-sm erp-fg-info">{outboxQuery.data.summary.pending}</div></div>
+              <div className="erp-settings-subcard"><div className="erp-fg-danger">Failed</div><div className="font-extrabold text-sm erp-fg-danger">{outboxQuery.data.summary.failed}</div></div>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap gap-2 items-center">
+            <div className="flex-1 min-w-52">
+              <ErpInput placeholder="Search recipient, subject, ref # or error..." value={outboxSearch} onChange={(e) => setOutboxSearch(e.target.value)} />
+            </div>
+            <ErpSelect value={outboxStatus} onChange={(e) => setOutboxStatus(e.target.value)}>
+              <option value="ALL">All Statuses</option>
+              <option value="SENT">SENT</option>
+              <option value="RETRYING">RETRYING</option>
+              <option value="PENDING">PENDING</option>
+              <option value="FAILED">FAILED</option>
+            </ErpSelect>
+          </div>
+
           {outboxQuery.isLoading ? (
             <div className="erp-field-hint">Loading outbox queue...</div>
-          ) : (outboxQuery.data ?? []).length === 0 ? (
-            <div className="erp-field-hint">Outbox queue is empty.</div>
+          ) : (outboxQuery.data?.rows ?? []).length === 0 ? (
+            <div className="erp-field-hint">Outbox queue is empty for the current filter.</div>
           ) : (
-            (outboxQuery.data ?? []).slice(0, 50).map((row) => (
+            (outboxQuery.data?.rows ?? []).map((row) => (
               <div key={row.id} className="erp-settings-subcard flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="min-w-0 flex-1">
                   <div className="font-bold truncate">{row.subject || '(no subject)'}</div>
-                  <div className="erp-field-hint erp-mono truncate">{row.toEmail} • Attempts: {row.attempts ?? 0}</div>
+                  <div className="erp-field-hint erp-mono truncate">
+                    To: {row.recipientTo || '—'}{row.referenceNo ? ` • Ref: ${row.referenceNo}` : ''} • Attempts: {row.attemptCount ?? 0}/{row.maxAttempts ?? 3}
+                  </div>
                   {row.lastError ? <div className="erp-field-error">{row.lastError}</div> : null}
                 </div>
                 <div className="flex items-center gap-2">
@@ -307,6 +422,16 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
           )}
         </div>
       </ModalFrame>
+
+      <TemplatesStudioModal
+        open={studioOpen}
+        channel="EMAIL"
+        onClose={() => setStudioOpen(false)}
+        values={values}
+        draft={draft}
+        setField={setField}
+        saveImmediate={saveImmediate}
+      />
     </div>
   );
 }

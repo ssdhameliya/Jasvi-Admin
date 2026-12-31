@@ -18,6 +18,7 @@ import { UpdatesPanel } from './panels/UpdatesPanel';
 import { WebsiteCatalogPanel } from './panels/WebsiteCatalogPanel';
 import { WhatsappPanel } from './panels/WhatsappPanel';
 import { WorkspacePanel } from './panels/WorkspacePanel';
+import { TemplatesStudioModal } from './components/TemplatesStudioModal';
 
 type PanelKey =
   | 'COMPANY'
@@ -55,6 +56,7 @@ export function SettingsPage() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [testEmailOpen, setTestEmailOpen] = useState(false);
   const [testRecipient, setTestRecipient] = useState('');
+  const [studioChannel, setStudioChannel] = useState<'EMAIL' | 'WHATSAPP' | null>(null);
 
   const { pushToast } = useToast();
   const { applySnapshot } = useSettings();
@@ -181,6 +183,12 @@ export function SettingsPage() {
           <ErpButton roleVariant="secondary" size="sm" icon="view" onClick={() => setGuideOpen(true)}>
             Guide
           </ErpButton>
+          <ErpButton roleVariant="secondary" size="sm" icon="email" onClick={() => setStudioChannel('EMAIL')}>
+            Email Templates
+          </ErpButton>
+          <ErpButton roleVariant="secondary" size="sm" icon="whatsapp" onClick={() => setStudioChannel('WHATSAPP')}>
+            WhatsApp Templates
+          </ErpButton>
           <ErpButton roleVariant="comms" size="sm" icon="email" onClick={() => setTestEmailOpen(true)}>
             Test Email
           </ErpButton>
@@ -268,6 +276,18 @@ export function SettingsPage() {
           />
         </FormField>
       </ModalFrame>
+
+      {studioChannel ? (
+        <TemplatesStudioModal
+          open
+          channel={studioChannel}
+          onClose={() => setStudioChannel(null)}
+          values={values}
+          draft={draftValues}
+          setField={setField}
+          saveImmediate={saveImmediate}
+        />
+      ) : null}
     </div>
   );
 }

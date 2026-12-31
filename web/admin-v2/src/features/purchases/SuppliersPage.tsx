@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
+import { ExportMenu } from '../../components/erp/ExportMenu';
 import { ErpButton, ErpInput, ErpTextarea, FormField, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
@@ -307,11 +308,11 @@ export function SuppliersPage() {
               <ErpButton size="sm" roleVariant="delete" icon="delete" disabled={!selectedRow} onClick={() => { if (selectedRow) deleteMut.mutate(selectedRow); }}>Delete</ErpButton>
               <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
               <ErpButton size="sm" roleVariant="secondary" icon="import" onClick={() => openDeepLink({ moduleKey: 'IMPORT', reference: 'suppliers', source: 'Suppliers Master' })}>Import Excel</ErpButton>
-              <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportCsv}>Export Excel</ErpButton>
+              <ExportMenu onExportExcel={exportCsv} />
             </div>
           </div>
         }
-        content={<ErpDataTable data={filtered} columns={columns} onRowClick={(r) => setSelectedRow(r)} onExportCsv={exportCsv} emptyMessage={query.isLoading ? 'Loading suppliers...' : 'No suppliers found.'} />}
+        content={<ErpDataTable data={filtered} columns={columns} onRowClick={(r) => setSelectedRow(r)} hideCsvButton onExportCsv={exportCsv} emptyMessage={query.isLoading ? 'Loading suppliers...' : 'No suppliers found.'} />}
       />
 
       <ModalFrame open={Boolean(editModal)} title={editModal?.id !== undefined ? 'Edit Supplier' : 'New Supplier'} icon="supplier" onClose={() => setEditModal(null)}>

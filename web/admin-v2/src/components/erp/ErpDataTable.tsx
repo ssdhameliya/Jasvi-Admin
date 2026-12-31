@@ -29,6 +29,7 @@ export interface ErpDataTableProps<TData extends { id: string | number }> {
   totalRows?: number;
   onPageChange?: (nextPage: number) => void;
   onExportCsv?: () => void;
+  hideCsvButton?: boolean;
   onRowClick?: (row: TData) => void;
   highlightedRowId?: string | number | null;
   emptyMessage?: string;
@@ -48,6 +49,7 @@ export function ErpDataTable<TData extends { id: string | number }>({
   totalRows,
   onPageChange,
   onExportCsv,
+  hideCsvButton = false,
   onRowClick,
   highlightedRowId,
   emptyMessage = 'No records match the current filters.',
@@ -115,7 +117,7 @@ export function ErpDataTable<TData extends { id: string | number }>({
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem', position: 'relative' }}>
           {toolbarRight}
-          {onExportCsv ? (
+          {onExportCsv && !hideCsvButton ? (
             <ErpButton roleVariant="export" size="sm" onClick={onExportCsv}>
               <Download size={13} /> CSV
             </ErpButton>
