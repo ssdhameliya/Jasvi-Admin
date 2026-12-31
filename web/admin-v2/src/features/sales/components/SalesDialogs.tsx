@@ -1,6 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type DragEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../../components/erp/ErpControls';
+import type { ColumnDef } from '@tanstack/react-table';
+import { ActionMenu, type ActionMenuItem } from '../../../components/erp/ActionMenu';
+import { ErpButton, ErpDatePicker, ErpFileButton, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../../components/erp/ErpControls';
+import { ErpDataTable } from '../../../components/erp/ErpDataTable';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { ErpProgressBar, LiveOperationModal, ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { PostingFlowModal } from './PostingFlowModal';
@@ -9,6 +12,7 @@ import { buildDocumentRenderUrl, downloadOfficialDocument } from '../../../core/
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
 import { useAuth } from '../../../core/auth/permissions';
 import { useLookupValues } from '../../../core/lookups/useLookups';
+import { useDeepLink } from '../../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../../core/settings/settingsStore';
 import {
   TEMPLATE_CATALOG,
@@ -772,6 +776,7 @@ export function PaymentRecordModal({
   dueAmount,
   emailSent = false,
   whatsappSent = false,
+  onEmailInvoice,
   onRecorded,
 }: {
   open: boolean;
@@ -789,12 +794,14 @@ export function PaymentRecordModal({
   dueAmount: number;
   emailSent?: boolean;
   whatsappSent?: boolean;
+  onEmailInvoice?: () => void;
   onRecorded?: (paymentId?: number) => void;
 }) {
+  const isSale = documentType === 'SALE';
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { session, hasPermission, isAdmin } = useAuth();
-  const canRecordPayment = isAdmin || hasPermission(documentType === 'SALE' ? 'SALES.EDIT' : 'PURCHASE.EDIT');
+  const canRecordPayment = isAdmin || hasPermission(isSale ? 'SALES.EDIT' : 'PURCHASE.EDIT');
   const modesQ = useLookupValues('PAYMENT_MODE');
   const bankLookupsQ = useQuery({
     queryKey: ['master', 'lookups', 'BANK_ACCOUNT'],
@@ -809,6 +816,25 @@ export function PaymentRecordModal({
       (await apiRequest<PaymentRowDto[]>(`/api/support/payments?type=${encodeURIComponent(documentType)}&id=${documentId}`, { signal })).data ?? [],
   });
 
+  const bankOptions = useMemo(
+    () =>
+      (bankLookupsQ.data ?? [])
+        .filter((b) => b.active !== false && b.lookupValue?.trim())
+        .map((b) => (b.description?.trim() ? `${b.lookupValue.trim()} - ${b.description.trim()}` : b.lookupValue.trim())),
+    [bankLookupsQ.data]
+  );
+
+  const historyRows = useMemo(() => historyQ.data ?? [], [historyQ.data]);
+  const livePaid = useMemo(() => {
+    if (historyQ.isSuccess) {
+      return historyRows.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    }
+    return paidAmount > 0 ? paidAmount : Math.max(0, (totalAmount > 0 ? totalAmount : dueAmount + paidAmount) - dueAmount);
+  }, [historyQ.isSuccess, historyRows, paidAmount, totalAmount, dueAmount]);
+  const effTotal = totalAmount > 0 ? totalAmount : dueAmount + paidAmount;
+  const liveDue = Math.max(0, effTotal - livePaid);
+  const paidPct = effTotal > 0 ? Math.min(100, Math.round((livePaid / effTotal) * 100)) : 0;
+
   const [payDate, setPayDate] = useState(() => todayBusinessIso());
   const [amount, setAmount] = useState('');
   const [paymentType, setPaymentType] = useState<'FULL' | 'PARTIAL'>('FULL');
@@ -818,8 +844,21 @@ export function PaymentRecordModal({
   const [ref, setRef] = useState('');
   const [notes, setNotes] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [previewDocOpen, setPreviewDocOpen] = useState(false);
 
   const isCashMode = mode.trim().toLowerCase().includes('cash');
+  const bankRequired = isSale && !isCashMode;
+
+  const resetForm = (targetDue = liveDue) => {
+    setPayDate(todayBusinessIso());
+    setAmount(targetDue > 0 ? targetDue.toFixed(2) : '');
+    setPaymentType('FULL');
+    setReceivedFrom(partyName);
+    setRef('');
+    setNotes('');
+    setProofFile(null);
+  };
 
   useEffect(() => {
     if (open) {
@@ -835,7 +874,7 @@ export function PaymentRecordModal({
 
   useEffect(() => {
     if (!mode && modesQ.data?.length) {
-      setMode(modesQ.data[0] ?? '');
+      setMode(modesQ.data.find((m) => m.toLowerCase().includes('bank')) ?? modesQ.data[0] ?? '');
     }
   }, [mode, modesQ.data]);
 
@@ -845,6 +884,26 @@ export function PaymentRecordModal({
     }
   }, [isCashMode, bankAccount]);
 
+  const acceptProofFile = (file: File | null) => {
+    if (!file) return;
+    if (!ALLOWED_PROOF_EXT.test(file.name)) {
+      pushToast({ tone: 'warning', title: 'Invalid File Type', body: 'Only JPG, PNG, or PDF proof files are allowed.' });
+      return;
+    }
+    if (file.size > MAX_PROOF_BYTES) {
+      pushToast({ tone: 'warning', title: 'File Too Large', body: 'Maximum proof file size is 5 MB.' });
+      return;
+    }
+    setProofFile(file);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    const f = e.dataTransfer.files?.[0] ?? null;
+    acceptProofFile(f);
+  };
+
   const payMut = useMutation({
     mutationFn: async () => {
       if (!canRecordPayment) throw new Error('You do not have permission to record payments.');
@@ -853,25 +912,17 @@ export function PaymentRecordModal({
       if (!Number.isFinite(numeric) || numeric <= 0) {
         throw new Error('Payment amount must be greater than zero.');
       }
-      if (dueAmount > 0 && numeric > dueAmount + 0.005) {
-        throw new Error(`Amount cannot exceed balance due (${formatInr(dueAmount)}).`);
+      if (liveDue > 0 && numeric > liveDue + 0.005) {
+        throw new Error(`Amount cannot exceed balance due (${formatInr(liveDue)}).`);
       }
       if (!mode.trim()) {
         throw new Error('Select a payment mode from Master Lookups.');
       }
       if (!receivedFrom.trim()) {
-        throw new Error('Enter Received From / Paid To party name.');
+        throw new Error(`Enter ${isSale ? 'Received From' : 'Paid To'} party name.`);
       }
-      if (!isCashMode && !bankAccount.trim()) {
+      if (bankRequired && !bankAccount.trim()) {
         throw new Error('Select a bank account for non-cash payments.');
-      }
-      if (proofFile) {
-        if (!ALLOWED_PROOF_EXT.test(proofFile.name)) {
-          throw new Error('Only PDF, PNG, JPG, or JPEG proof files are allowed.');
-        }
-        if (proofFile.size > MAX_PROOF_BYTES) {
-          throw new Error('Proof file exceeds the 5 MB limit.');
-        }
       }
       const res = await apiRequest<{ id?: number }>('/api/support/payments/with-id', {
         method: 'POST',
@@ -881,7 +932,7 @@ export function PaymentRecordModal({
           date: payDate,
           amount: numeric,
           mode: mode.trim(),
-          bankAccount: isCashMode ? undefined : bankAccount.trim(),
+          bankAccount: isCashMode || !bankAccount.trim() ? undefined : bankAccount.trim(),
           reference: ref.trim(),
           notes: notes.trim(),
           receivedFrom: receivedFrom.trim(),
@@ -899,9 +950,9 @@ export function PaymentRecordModal({
           proofWarning = `Payment saved, but proof upload failed: ${uploadErr instanceof Error ? uploadErr.message : 'Error'}`;
         }
       }
-      return { res, createdId, makerCheckerStaged, proofWarning };
+      return { res, createdId, numeric, makerCheckerStaged, proofWarning };
     },
-    onSuccess: ({ res, createdId, makerCheckerStaged, proofWarning }) => {
+    onSuccess: ({ res, createdId, numeric, makerCheckerStaged, proofWarning }) => {
       pushToast({
         tone: makerCheckerStaged || proofWarning ? 'warning' : 'success',
         title: makerCheckerStaged ? 'Payment Sent for Approval' : proofWarning ? 'Payment Recorded (Proof Warning)' : 'Payment Recorded',
@@ -909,139 +960,237 @@ export function PaymentRecordModal({
           ? proofWarning
           : makerCheckerStaged
             ? res.staged?.userMessage ?? `Maker/Checker approval request #${Math.abs(createdId)} created. Upload proof after approval.`
-            : `${formatInr(amount)} for ${documentNo}`,
+            : `${formatInr(numeric)} saved for ${documentNo}. History refreshed below.`,
       });
       void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'purchases'] });
       void qc.invalidateQueries({ queryKey: ['support', 'payments', documentType, documentId] });
       void qc.invalidateQueries({ queryKey: ['c360'] });
       void qc.invalidateQueries({ queryKey: ['supplier-360'] });
+      const nextDue = Math.max(0, liveDue - numeric);
+      resetForm(nextDue);
       onRecorded?.(createdId > 0 ? createdId : undefined);
-      onClose();
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Payment Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const modeOptions = modesQ.data ?? [];
-  const bankOptions = (bankLookupsQ.data ?? [])
-    .filter((b) => b.active !== false && b.lookupValue?.trim())
-    .map((b) => (b.description?.trim() ? `${b.lookupValue.trim()} - ${b.description.trim()}` : b.lookupValue.trim()));
-  const balanceAfter = Math.max(0, dueAmount - (Number(amount) || 0));
-
-  const effTotal = totalAmount > 0 ? totalAmount : dueAmount + paidAmount;
-  const effPaid = paidAmount > 0 ? paidAmount : Math.max(0, effTotal - dueAmount);
-  const paidPct = effTotal > 0 ? Math.min(100, Math.round((effPaid / effTotal) * 100)) : 0;
+  const balanceAfter = Math.max(0, liveDue - (Number(amount) || 0));
+  const statusLabel = liveDue <= 0.009 ? 'PAID' : livePaid > 0.009 ? 'PARTIAL' : 'PENDING';
 
   return (
-    <ModalFrame open={open} size="workspace" title={`View / Record Payments — ${documentNo}`} subtitle={`${partyName}${partyPhone ? ` • ${partyPhone}` : ''}${partyEmail ? ` • ${partyEmail}` : ''}`} icon="payment" onClose={onClose}>
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
-          <div className="erp-card p-2.5"><div className="erp-fg-info font-bold">1. Created</div><div>{formatBusinessDate(invoiceDate)}</div></div>
-          <div className="erp-card p-2.5"><div className="erp-fg-purple font-bold">2. Email</div><StatusBadge status={emailSent ? 'SENT' : 'PENDING'} tone={emailSent ? 'success' : 'neutral'} /></div>
-          <div className="erp-card p-2.5"><div className="erp-fg-success font-bold">3. WhatsApp</div><StatusBadge status={whatsappSent ? 'SENT' : 'PENDING'} tone={whatsappSent ? 'success' : 'neutral'} /></div>
-          <div className="erp-card p-2.5"><div className="erp-fg-warning font-bold">4. Paid</div><strong className="erp-mono">{formatInr(effPaid)} ({paidPct}%)</strong></div>
-          <div className="erp-card p-2.5"><div className="erp-fg-danger font-bold">5. Balance Due</div><strong className="erp-mono">{formatInr(dueAmount)}</strong></div>
-        </div>
-
-        <ErpProgressBar percent={paidPct} />
-
-        {dueAmount > 0.009 ? (
-      <form className="erp-card p-4 space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); payMut.mutate(); }}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <strong className="text-sm">Record New Payment</strong>
-            <ErpButton
-              size="sm"
-              roleVariant={paymentType === 'FULL' ? 'primary' : 'ghost'}
-              onClick={() => {
-                setPaymentType('FULL');
-                if (dueAmount > 0) setAmount(dueAmount.toFixed(2));
-              }}
-            >
-              Full Payment
-            </ErpButton>
-            <ErpButton size="sm" roleVariant={paymentType === 'PARTIAL' ? 'primary' : 'ghost'} onClick={() => setPaymentType('PARTIAL')}>
-              Partial Payment
-            </ErpButton>
+    <>
+      <ModalFrame
+        open={open}
+        size="workspace"
+        title={isSale ? 'Invoice Payment' : 'Supplier Payment'}
+        subtitle={isSale ? 'Record payment • review history • manage proof documents' : 'Record supplier payment • review history • manage payment proof'}
+        icon="payment"
+        onClose={onClose}
+      >
+        <div className="space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {isSale && onEmailInvoice ? (
+              <ErpButton size="sm" roleVariant="comms" icon="email" onClick={onEmailInvoice}>Email Invoice</ErpButton>
+            ) : null}
+            <ErpButton size="sm" roleVariant="secondary" icon="print" onClick={() => setPreviewDocOpen(true)}>Print</ErpButton>
+            <ErpButton size="sm" roleVariant="ghost" onClick={onClose}>Back to Register</ErpButton>
           </div>
-          <span className="text-xs erp-mono erp-fg-warning font-bold">Balance After: {formatInr(balanceAfter)} • Due Date: {formatBusinessDate(dueDate)}</span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <FormField label="Date" icon="calendar" required htmlFor="pr-date">
-            <ErpDatePicker id="pr-date" value={payDate} onChange={setPayDate} />
-          </FormField>
-          <FormField label="Amount (₹)" icon="amount" required htmlFor="pr-amt">
-            <ErpInput
-              id="pr-amt"
-              type="number"
-              step="0.01"
-              min="0.01"
-              max={dueAmount > 0 ? dueAmount.toFixed(2) : undefined}
-              value={amount}
-              onChange={(e) => {
-                const v = e.target.value;
-                setAmount(v);
-                setPaymentType(Number(v) >= dueAmount - 0.009 && dueAmount > 0 ? 'FULL' : 'PARTIAL');
-              }}
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
+            <div className="lg:col-span-2 space-y-3">
+              <div className="erp-card p-3 grid grid-cols-2 sm:grid-cols-5 gap-3 items-center">
+                <div>
+                  <div className="erp-fg-primary font-bold">{isSale ? 'Invoice No.' : 'Purchase Invoice No.'}</div>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                    <strong className="erp-mono">{documentNo}</strong>
+                    <StatusBadge status={statusLabel} tone={statusLabel === 'PAID' ? 'success' : statusLabel === 'PARTIAL' ? 'warning' : 'danger'} />
+                  </div>
+                </div>
+                <div>
+                  <div className="erp-fg-purple font-bold">{isSale ? 'Customer' : 'Supplier'}</div>
+                  <div className="font-semibold mt-0.5">{partyName}</div>
+                  {partyPhone ? <div className="erp-fg-neutral">{partyPhone}</div> : null}
+                  {partyEmail ? <div className="erp-fg-neutral">{partyEmail}</div> : null}
+                </div>
+                <div>
+                  <div className="erp-fg-info font-bold">Invoice Date</div>
+                  <div className="font-semibold mt-0.5">{formatBusinessDate(invoiceDate)}</div>
+                </div>
+                <div>
+                  <div className="erp-fg-orange font-bold">Due Date</div>
+                  <div className="font-semibold mt-0.5">{formatBusinessDate(dueDate)}</div>
+                </div>
+                <div>
+                  <div className="erp-fg-success font-bold">Total Amount</div>
+                  <div className="text-sm font-extrabold erp-mono erp-fg-success mt-0.5">{formatInr(effTotal)}</div>
+                </div>
+              </div>
+
+              {liveDue > 0.009 ? (
+                <form className="erp-card p-4 space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); payMut.mutate(); }}>
+                  <div className="font-bold text-sm erp-fg-primary">{isSale ? 'Record New Payment' : 'Record Supplier Payment'}</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <FormField label="Payment Date" icon="calendar" required htmlFor="pr-date">
+                      <ErpDatePicker id="pr-date" value={payDate} onChange={setPayDate} />
+                    </FormField>
+                    <FormField label="Payment Mode" icon="payment" required htmlFor="pr-mode">
+                      <ErpSelect id="pr-mode" value={mode} onChange={(e) => setMode(e.target.value)}>
+                        <option value="">{modesQ.isLoading ? 'Loading modes...' : 'Select Mode...'}</option>
+                        {modeOptions.map((m) => <option key={m} value={m}>{m}</option>)}
+                      </ErpSelect>
+                    </FormField>
+                    <FormField label={isSale ? 'Reference No.' : 'Reference / UTR / Cheque No.'} icon="tag" htmlFor="pr-ref">
+                      <ErpInput id="pr-ref" value={ref} onChange={(e) => setRef(e.target.value)} />
+                    </FormField>
+                    <FormField label={isSale ? 'Received From' : 'Paid To'} icon="customer" required htmlFor="pr-from">
+                      <ErpInput id="pr-from" value={receivedFrom} onChange={(e) => setReceivedFrom(e.target.value)} />
+                    </FormField>
+                    <FormField label="Bank Account" icon="bank" required={bankRequired} htmlFor="pr-bank">
+                      <ErpSelect id="pr-bank" value={bankAccount} disabled={isCashMode} onChange={(e) => setBankAccount(e.target.value)}>
+                        <option value="">{isCashMode ? 'N/A (Cash Mode)' : bankLookupsQ.isLoading ? 'Loading accounts...' : 'Select Bank Account...'}</option>
+                        {bankOptions.map((label) => <option key={label} value={label}>{label}</option>)}
+                      </ErpSelect>
+                    </FormField>
+                    <FormField label={isSale ? 'Amount Received' : 'Amount Paid'} icon="amount" required htmlFor="pr-amt">
+                      <ErpInput
+                        id="pr-amt"
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max={liveDue > 0 ? liveDue.toFixed(2) : undefined}
+                        value={amount}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setAmount(v);
+                          setPaymentType(Number(v) >= liveDue - 0.009 && liveDue > 0 ? 'FULL' : 'PARTIAL');
+                        }}
+                      />
+                    </FormField>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap gap-2">
+                      <ErpButton
+                        size="sm"
+                        roleVariant={paymentType === 'FULL' ? 'primary' : 'ghost'}
+                        onClick={() => {
+                          setPaymentType('FULL');
+                          if (liveDue > 0) setAmount(liveDue.toFixed(2));
+                        }}
+                      >
+                        FULL PAYMENT
+                      </ErpButton>
+                      <ErpButton size="sm" roleVariant={paymentType === 'PARTIAL' ? 'primary' : 'ghost'} onClick={() => setPaymentType('PARTIAL')}>
+                        PARTIAL PAYMENT
+                      </ErpButton>
+                    </div>
+                    <div className="text-right">
+                      <div className="erp-fg-neutral">Balance After Payment</div>
+                      <strong className="erp-mono erp-fg-warning text-sm">{formatInr(balanceAfter)}</strong>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div className="flex-1 min-w-56">
+                      <FormField label="Notes" icon="edit" htmlFor="pr-notes">
+                        <ErpTextarea id="pr-notes" rows={2} placeholder={isSale ? 'Payment notes (optional)' : 'Supplier payment notes (optional)'} value={notes} onChange={(e) => setNotes(e.target.value)} />
+                      </FormField>
+                    </div>
+                    <div className="flex gap-2 pb-0.5">
+                      <ErpButton size="sm" roleVariant="secondary" onClick={() => resetForm(liveDue)}>Reset</ErpButton>
+                      <ErpButton type="submit" size="sm" roleVariant="save" icon="save" disabled={payMut.isPending || !canRecordPayment}>
+                        {payMut.isPending ? 'Saving...' : 'Save Payment'}
+                      </ErpButton>
+                    </div>
+                  </div>
+                </form>
+              ) : (
+                <div className="erp-card p-3 erp-tone-success font-bold">
+                  This {isSale ? 'invoice' : 'purchase bill'} is fully paid ({formatInr(effTotal)}).
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              <div className="erp-card p-4 space-y-2.5">
+                <div className="font-bold text-sm">{isSale ? 'Invoice Summary' : 'Purchase Summary'}</div>
+                <div className="flex justify-between"><span className="erp-fg-neutral">Total Amount</span><strong className="erp-mono">{formatInr(effTotal)}</strong></div>
+                <div className="flex justify-between"><span className="erp-fg-success font-semibold">Paid Amount</span><strong className="erp-mono erp-fg-success">{formatInr(livePaid)}</strong></div>
+                <div className="flex justify-between"><span className="erp-fg-danger font-semibold">Balance Amount</span><strong className="erp-mono erp-fg-danger">{formatInr(liveDue)}</strong></div>
+                <ErpProgressBar percent={paidPct} />
+                <div className="text-center font-bold erp-fg-primary">{paidPct}% Paid</div>
+                <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                  <StatusBadge status={`Email: ${emailSent ? 'SENT' : 'PENDING'}`} tone={emailSent ? 'success' : 'neutral'} />
+                  <StatusBadge status={`WA: ${whatsappSent ? 'SENT' : 'PENDING'}`} tone={whatsappSent ? 'success' : 'neutral'} />
+                </div>
+              </div>
+
+              <div className="erp-card p-4 space-y-2">
+                <div className="font-bold text-sm">{isSale ? 'Attach Receipt / Bank Proof' : 'Attach Payment / Bank Proof'}</div>
+                <div
+                  className={`erp-card p-3 text-center space-y-2 ${dragActive ? 'erp-tone-primary' : ''}`}
+                  onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+                  onDragLeave={() => setDragActive(false)}
+                  onDrop={handleDrop}
+                >
+                  <div className="erp-fg-neutral">Drag &amp; drop proof here</div>
+                  <div className="flex flex-wrap justify-center gap-1.5">
+                    <ErpFileButton
+                      size="sm"
+                      roleVariant="secondary"
+                      icon="attachment"
+                      label="Add / Replace"
+                      accept=".pdf,.png,.jpg,.jpeg"
+                      onFile={(file) => acceptProofFile(file)}
+                    />
+                    <ErpButton
+                      size="sm"
+                      roleVariant="secondary"
+                      icon="view"
+                      disabled={!proofFile}
+                      onClick={() => {
+                        if (!proofFile) return;
+                        const url = URL.createObjectURL(proofFile);
+                        window.open(url, '_blank', 'noopener');
+                        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                      }}
+                    >
+                      Preview
+                    </ErpButton>
+                    <ErpButton size="sm" roleVariant="delete" icon="delete" disabled={!proofFile} onClick={() => setProofFile(null)}>Remove</ErpButton>
+                  </div>
+                  <div className="font-semibold break-all">{proofFile ? proofFile.name : 'No file selected'}</div>
+                  <div className="erp-fg-neutral">JPG, PNG or PDF • Maximum 5 MB</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="erp-card p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <strong className="text-sm">{isSale ? 'Payment History' : 'Purchase Payment History'}</strong>
+                <StatusBadge status={`${historyRows.length} ${historyRows.length === 1 ? 'Payment' : 'Payments'}`} tone="info" />
+              </div>
+              {!isSale ? (
+                <span className="erp-fg-neutral">Bank Statement matches appear here automatically and remain protected from direct editing.</span>
+              ) : null}
+            </div>
+            <PaymentHistoryList
+              payments={historyRows}
+              documentType={documentType}
+              documentNo={documentNo}
+              partyName={partyName}
+              partyEmail={partyEmail}
+              partyPhone={partyPhone}
+              onRefresh={() => void historyQ.refetch()}
             />
-          </FormField>
-          <FormField label="Payment Mode" icon="payment" required htmlFor="pr-mode">
-            <ErpSelect id="pr-mode" value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="">{modesQ.isLoading ? 'Loading modes...' : 'Select Mode...'}</option>
-              {modeOptions.map((m) => <option key={m} value={m}>{m}</option>)}
-            </ErpSelect>
-          </FormField>
-          <FormField label="Bank Account" icon="bank" required={!isCashMode} htmlFor="pr-bank">
-            <ErpSelect id="pr-bank" value={bankAccount} disabled={isCashMode} onChange={(e) => setBankAccount(e.target.value)}>
-              <option value="">{isCashMode ? 'N/A (Cash Mode)' : bankLookupsQ.isLoading ? 'Loading accounts...' : 'Select Bank Account...'}</option>
-              {bankOptions.map((label) => <option key={label} value={label}>{label}</option>)}
-            </ErpSelect>
-          </FormField>
-        </div>
-        <FormField label={documentType === 'SALE' ? 'Received From' : 'Paid To'} icon="customer" required htmlFor="pr-from">
-          <ErpInput id="pr-from" value={receivedFrom} onChange={(e) => setReceivedFrom(e.target.value)} />
-        </FormField>
-        <FormField label="Reference / UTR" icon="tag" htmlFor="pr-ref">
-          <ErpInput id="pr-ref" value={ref} onChange={(e) => setRef(e.target.value)} />
-        </FormField>
-        <FormField label="Notes" icon="edit" htmlFor="pr-notes">
-          <ErpTextarea id="pr-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
-        </FormField>
-        <FormField label="Payment Proof (JPG, PNG or PDF • Maximum 5 MB)" icon="attachment" htmlFor="pr-proof">
-          <ErpInput
-            id="pr-proof"
-            type="file"
-            accept=".pdf,.png,.jpg,.jpeg"
-            onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
-          />
-        </FormField>
-        <div className="flex justify-end gap-2">
-          <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
-          <ErpButton type="submit" roleVariant="save" icon="save" disabled={payMut.isPending || !canRecordPayment}>
-            {payMut.isPending ? 'Recording...' : 'Record Payment'}
-          </ErpButton>
-        </div>
-      </form>
-        ) : (
-          <div className="erp-card p-3 erp-tone-success text-xs font-bold">This invoice is fully paid ({formatInr(effTotal)}).</div>
-        )}
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <strong className="text-sm">Payment History ({historyQ.data?.length ?? 0})</strong>
           </div>
-          <PaymentHistoryList
-            payments={historyQ.data ?? []}
-            documentType={documentType}
-            documentNo={documentNo}
-            partyName={partyName}
-            partyEmail={partyEmail}
-            partyPhone={partyPhone}
-            onRefresh={() => void historyQ.refetch()}
-          />
         </div>
-      </div>
-    </ModalFrame>
+      </ModalFrame>
+      {previewDocOpen ? <OfficialDocPreviewModal open type={documentType} docNumber={documentNo} onClose={() => setPreviewDocOpen(false)} /> : null}
+    </>
   );
 }
 
@@ -1062,15 +1211,36 @@ export function PaymentHistoryList({
   partyPhone?: string;
   onRefresh?: () => void;
 }) {
+  const isSale = documentType === 'SALE';
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { state: settings } = useSettings();
+  const { hasPermission, allowedSubSection, isAdmin } = useAuth();
+  const { openDeepLink } = useDeepLink();
+  const canEdit = isAdmin || hasPermission(isSale ? 'SALES.EDIT' : 'PURCHASE.EDIT');
+  const canEmail = isAdmin || allowedSubSection(isSale ? 'SALES' : 'PURCHASE', 'EMAIL');
+  const canWhatsapp = isAdmin || allowedSubSection(isSale ? 'SALES' : 'PURCHASE', 'WHATSAPP');
+
   const modesQ = useLookupValues('PAYMENT_MODE');
-  const [filterMode, setFilterMode] = useState('');
+  const bankLookupsQ = useQuery({
+    queryKey: ['master', 'lookups', 'BANK_ACCOUNT'],
+    queryFn: async ({ signal }) =>
+      (await apiRequest<MasterLookupItem[]>('/api/master/lookups/by-category-code?code=BANK_ACCOUNT', { signal })).data ?? [],
+  });
+  const bankOptions = useMemo(
+    () =>
+      (bankLookupsQ.data ?? [])
+        .filter((b) => b.active !== false && b.lookupValue?.trim())
+        .map((b) => (b.description?.trim() ? `${b.lookupValue.trim()} - ${b.description.trim()}` : b.lookupValue.trim())),
+    [bankLookupsQ.data]
+  );
+
   const [editing, setEditing] = useState<PaymentRowDto | null>(null);
+  const [confirmRemoveProof, setConfirmRemoveProof] = useState<PaymentRowDto | null>(null);
   const [postingDoc, setPostingDoc] = useState<{ type: string; no: string } | null>(null);
   const [emailPay, setEmailPay] = useState<PaymentRowDto | null>(null);
   const [waPay, setWaPay] = useState<PaymentRowDto | null>(null);
+  const [transmitQueue, setTransmitQueue] = useState<PaymentRowDto | null>(null);
   const [editDate, setEditDate] = useState('');
   const [editAmount, setEditAmount] = useState('');
   const [editMode, setEditMode] = useState('');
@@ -1109,6 +1279,7 @@ export function PaymentHistoryList({
   const removeProofMut = useMutation({
     mutationFn: async (paymentId: number) => apiRequest(`/api/support/payments/${paymentId}/attachment-file`, { method: 'DELETE' }),
     onSuccess: (res) => {
+      setConfirmRemoveProof(null);
       pushToast({ tone: res.staged ? 'warning' : 'success', title: res.staged ? 'Sent for Maker/Checker Approval' : 'Proof Removed', body: res.staged?.userMessage });
       void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
       onRefresh?.();
@@ -1116,110 +1287,144 @@ export function PaymentHistoryList({
     onError: (err) => pushToast({ tone: 'danger', title: 'Remove Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  if (payments.length === 0) {
-    return <p className="text-xs erp-fg-neutral m-0">No payments recorded yet.</p>;
-  }
-  const distinctModes = Array.from(new Set(payments.map((p) => p.mode ?? '').filter(Boolean)));
-  const visible = filterMode ? payments.filter((p) => (p.mode ?? '') === filterMode) : payments;
+  const openProof = async (p: PaymentRowDto) => {
+    try {
+      const res = await fetchAuthenticatedBlob(`/api/support/payments/${p.id}/attachment-file`, p.attachment || 'proof');
+      window.open(res.blobUrl, '_blank', 'noopener');
+      window.setTimeout(() => URL.revokeObjectURL(res.blobUrl), 60_000);
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Attachment Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
+  const buildEmailCopy = (p: PaymentRowDto) => {
+    const subject = isSale
+      ? `Payment Receipt ${p.paymentReference ?? ''} — ${settings.companyName}`
+      : `Payment Remittance Advice ${p.paymentReference ?? ''} — ${settings.companyName}`;
+    const body = isSale
+      ? `Dear ${partyName || p.receivedFrom || 'Customer'},\n\nWe acknowledge receipt of ${formatInr(p.amount ?? 0)} on ${formatBusinessDate(p.date)} via ${p.mode ?? 'Payment'} (Ref: ${p.reference || '—'}) against ${documentNo}.\n\nRegards,\n${settings.companyName}`
+      : `Dear ${partyName || p.receivedFrom || 'Supplier'},\n\nWe confirm remittance of ${formatInr(p.amount ?? 0)} on ${formatBusinessDate(p.date)} via ${p.mode ?? 'Payment'} (Ref: ${p.reference || '—'}) against Purchase Bill ${documentNo}.\n\nRegards,\n${settings.companyName}`;
+    return { subject, body };
+  };
+
+  const buildWaMessage = (p: PaymentRowDto) =>
+    isSale
+      ? `Payment Receipt from ${settings.companyName}: Received ${formatInr(p.amount ?? 0)} on ${formatBusinessDate(p.date)} via ${p.mode ?? 'Payment'} (Ref: ${p.reference || '—'}) against ${documentNo}.`
+      : `Remittance Advice from ${settings.companyName}: Paid ${formatInr(p.amount ?? 0)} on ${formatBusinessDate(p.date)} via ${p.mode ?? 'Payment'} (Ref: ${p.reference || '—'}) against Purchase Bill ${documentNo}.`;
+
+  const previewPaymentEmailHtml = (p: PaymentRowDto) => {
+    const { subject, body } = buildEmailCopy(p);
+    const html = buildExecutiveEmailHtml({
+      companyName: settings.companyName,
+      entityType: isSale ? 'PAYMENT RECEIPT' : 'REMITTANCE ADVICE',
+      referenceNo: p.paymentReference ?? documentNo,
+      recipient: partyEmail || 'party@example.com',
+      subject,
+      body,
+      formatMode: 'HTML',
+    });
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    window.open(url, '_blank', 'noopener');
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+
+  const columns = useMemo<ColumnDef<PaymentRowDto>[]>(
+    () => [
+      ...(!isSale ? [{ accessorKey: 'date', header: 'Payment Date', cell: ({ row }: { row: { original: PaymentRowDto } }) => formatBusinessDate(row.original.date) }] : []),
+      { accessorKey: 'mode', header: 'Payment Mode', cell: ({ row }) => <StatusBadge status={row.original.mode || 'PAYMENT'} tone="info" /> },
+      {
+        accessorKey: 'reference',
+        header: 'Reference No.',
+        cell: ({ row }) => {
+          const p = row.original;
+          const refText = p.reference || p.paymentReference || `PAY-${p.id}`;
+          const isBank = (p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION';
+          return isBank && (p.statementReference || refText) ? (
+            <ErpButton
+              size="sm"
+              roleVariant="ghost"
+              icon="link"
+              onClick={() => openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: p.statementReference || refText, source: 'Payment History' })}
+            >
+              <span className="erp-mono erp-fg-primary font-bold">{refText}</span>
+            </ErpButton>
+          ) : (
+            <span className="erp-mono erp-fg-primary">{refText}</span>
+          );
+        },
+      },
+      { accessorKey: 'receivedFrom', header: isSale ? 'Received From' : 'Paid To', cell: ({ row }) => row.original.receivedFrom || partyName || '—' },
+      { accessorKey: 'amount', header: 'Amount (₹)', cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{formatInr(row.original.amount ?? 0)}</span>, meta: { align: 'right' } },
+      {
+        id: 'status',
+        header: 'Status',
+        cell: ({ row }) => {
+          const isBank = (row.original.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION';
+          return <StatusBadge status={isBank ? 'BANK MATCHED' : 'RECORDED'} tone={isBank ? 'indigo' : 'success'} />;
+        },
+        meta: { align: 'center' },
+      },
+      {
+        id: 'emailStatus',
+        header: 'Email Status',
+        cell: ({ row }) => <StatusBadge status={row.original.emailStatus || 'PENDING'} tone={(row.original.emailStatus ?? '').toUpperCase() === 'SENT' ? 'success' : 'neutral'} />,
+        meta: { align: 'center' },
+      },
+      {
+        id: 'whatsappStatus',
+        header: 'WhatsApp Status',
+        cell: ({ row }) => <StatusBadge status={row.original.whatsappStatus || 'PENDING'} tone={(row.original.whatsappStatus ?? '').toUpperCase() === 'SENT' ? 'success' : 'neutral'} />,
+        meta: { align: 'center' },
+      },
+      { accessorKey: 'notes', header: 'Notes', cell: ({ row }) => row.original.notes || '—' },
+      {
+        id: 'actions',
+        header: 'Actions',
+        cell: ({ row }) => {
+          const p = row.original;
+          const noProof = !p.attachment;
+          const isBank = (p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION';
+          const emailSent = (p.emailStatus ?? '').toUpperCase() === 'SENT';
+          const waSent = (p.whatsappStatus ?? '').toUpperCase() === 'SENT';
+          const items: ActionMenuItem[] = [
+            ...(canEdit ? [{ id: 'edit', label: 'Edit Payment', icon: 'edit' as const, disabled: isBank, onSelect: () => {
+              setEditing(p);
+              setEditDate(p.date ?? '');
+              setEditAmount(String(p.amount ?? 0));
+              setEditMode(p.mode ?? '');
+              setEditRef(p.reference ?? '');
+              setEditBank(p.bankAccount ?? '');
+              setEditNotes(p.notes ?? '');
+            } }] : []),
+            { id: 'viewProof', label: 'View Proof', icon: 'attachment', disabled: noProof, onSelect: () => void openProof(p) },
+            { id: 'rmProof', label: 'Remove Proof', icon: 'delete', disabled: noProof || isBank, onSelect: () => setConfirmRemoveProof(p) },
+            ...(canEmail && canWhatsapp ? [{ id: 'both', label: 'Transmit Advice (Email & WhatsApp)', icon: 'send' as const, dividerBefore: true, onSelect: () => { setTransmitQueue(p); setEmailPay(p); } }] : []),
+            ...(canEmail ? [{ id: 'email', label: isSale ? (emailSent ? 'Resend Payment Receipt Email' : 'Send Payment Receipt Email') : (emailSent ? 'Resend Remittance Advice' : 'Send Remittance Advice'), icon: 'email' as const, onSelect: () => setEmailPay(p) }] : []),
+            ...(canWhatsapp ? [{ id: 'wa', label: isSale ? (waSent ? 'Resend WhatsApp Receipt' : 'Send WhatsApp Receipt') : (waSent ? 'Resend WhatsApp Remittance' : 'Send WhatsApp Remittance'), icon: 'whatsapp' as const, onSelect: () => setWaPay(p) }] : []),
+            { id: 'previewHtml', label: 'Preview Payment Email HTML', icon: 'view', onSelect: () => previewPaymentEmailHtml(p) },
+            { id: 'gl', label: 'GL Flow', icon: 'ledger', dividerBefore: true, onSelect: () => setPostingDoc({ type: 'PAYMENT_RECEIPT', no: p.paymentReference ?? String(p.id) }) },
+          ];
+          return <ActionMenu items={items} />;
+        },
+        meta: { align: 'center' },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isSale, canEdit, canEmail, canWhatsapp, partyName, partyEmail, settings.companyName]
+  );
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <ErpSelect value={filterMode} onChange={(e) => setFilterMode(e.target.value)}>
-          <option value="">All Modes ({payments.length})</option>
-          {distinctModes.map((m) => <option key={m} value={m}>{m}</option>)}
-        </ErpSelect>
-        {onRefresh ? <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={onRefresh}>Refresh</ErpButton> : null}
-      </div>
-      {visible.map((p) => (
-        <div key={p.id} className="erp-card p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="space-y-0.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <strong className="erp-mono erp-fg-primary">{p.paymentReference ?? `PAY-${p.id}`}</strong>
-              <StatusBadge status={p.mode ?? 'PAYMENT'} tone="info" />
-              {p.financeVoucherNo ? (
-                <ErpButton
-                  size="sm"
-                  roleVariant="ghost"
-                  icon="ledger"
-                  onClick={() => setPostingDoc({ type: 'JOURNAL', no: p.financeVoucherNo ?? '' })}
-                >
-                  <span className="erp-mono erp-fg-indigo">{p.financeVoucherNo}</span>
-                </ErpButton>
-              ) : null}
-              <StatusBadge status={`Email: ${p.emailStatus ?? 'PENDING'}`} tone={(p.emailStatus ?? '').toUpperCase() === 'SENT' ? 'success' : 'neutral'} />
-              <StatusBadge status={`WA: ${p.whatsappStatus ?? 'PENDING'}`} tone={(p.whatsappStatus ?? '').toUpperCase() === 'SENT' ? 'success' : 'neutral'} />
-            </div>
-            <div className="erp-fg-neutral">
-              {formatBusinessDate(p.date)} • Ref: {p.reference || '—'} • Bank: {p.bankAccount || '—'} {p.statementReference ? `• Bank Stmt: ${p.statementReference}` : ''}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <strong className="erp-mono erp-fg-success text-sm">{formatInr(p.amount ?? 0)}</strong>
-            <ErpButton
-              size="sm"
-              roleVariant="secondary"
-              icon="ledger"
-              onClick={() => setPostingDoc({ type: 'PAYMENT_RECEIPT', no: p.paymentReference ?? String(p.id) })}
-            >
-              GL Flow
-            </ErpButton>
-            <ErpButton size="sm" roleVariant="comms" icon="email" onClick={() => setEmailPay(p)}>
-              Email Receipt
-            </ErpButton>
-            <ErpButton size="sm" roleVariant="save" icon="whatsapp" onClick={() => setWaPay(p)}>
-              WA Receipt
-            </ErpButton>
-            <ErpButton
-              size="sm"
-              roleVariant="edit"
-              icon="edit"
-              disabled={(p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION'}
-              title={(p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION' ? 'Reverse bank match in Bank Statement to edit' : undefined}
-              onClick={() => {
-                setEditing(p);
-                setEditDate(p.date ?? '');
-                setEditAmount(String(p.amount ?? 0));
-                setEditMode(p.mode ?? '');
-                setEditRef(p.reference ?? '');
-                setEditBank(p.bankAccount ?? '');
-                setEditNotes(p.notes ?? '');
-              }}
-            >
-              Edit
-            </ErpButton>
-            {p.attachment ? (
-              <>
-                <ErpButton
-                  size="sm"
-                  roleVariant="secondary"
-                  icon="attachment"
-                  onClick={async () => {
-                    try {
-                      const res = await fetchAuthenticatedBlob(`/api/support/payments/${p.id}/attachment-file`, p.attachment || 'proof');
-                      window.open(res.blobUrl, '_blank', 'noopener');
-                    } catch (err) {
-                      pushToast({ tone: 'danger', title: 'Attachment Failed', body: err instanceof Error ? err.message : 'Error' });
-                    }
-                  }}
-                >
-                  Proof
-                </ErpButton>
-                <ErpButton
-                  size="sm"
-                  roleVariant="delete"
-                  icon="delete"
-                  disabled={(p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION'}
-                  title={(p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION' ? 'Reverse bank match in Bank Statement to modify proof' : undefined}
-                  onClick={() => removeProofMut.mutate(p.id)}
-                >
-                  Remove Proof
-                </ErpButton>
-              </>
-            ) : null}
-          </div>
-        </div>
-      ))}
+      <ErpDataTable
+        data={payments}
+        columns={columns}
+        unitLabel="payments"
+        onRowClick={(p) => {
+          if (p.attachment) void openProof(p);
+          else previewPaymentEmailHtml(p);
+        }}
+        emptyMessage="No payments recorded yet."
+      />
 
       <ModalFrame open={Boolean(editing)} title={`Edit Payment — ${editing?.paymentReference ?? ''}`} icon="edit" onClose={() => setEditing(null)}>
         <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); updateMut.mutate(); }}>
@@ -1231,7 +1436,13 @@ export function PaymentHistoryList({
                 {(modesQ.data ?? (editMode ? [editMode] : [])).map((m) => <option key={m} value={m}>{m}</option>)}
               </ErpSelect>
             </FormField>
-            <FormField label="Bank Account" htmlFor="ep-bk"><ErpInput id="ep-bk" value={editBank} onChange={(e) => setEditBank(e.target.value)} /></FormField>
+            <FormField label="Bank Account" htmlFor="ep-bk">
+              <ErpSelect id="ep-bk" value={editBank} onChange={(e) => setEditBank(e.target.value)}>
+                <option value="">Select Bank Account...</option>
+                {editBank && !bankOptions.includes(editBank) ? <option value={editBank}>{editBank}</option> : null}
+                {bankOptions.map((b) => <option key={b} value={b}>{b}</option>)}
+              </ErpSelect>
+            </FormField>
           </div>
           <FormField label="Reference / UTR" htmlFor="ep-ref"><ErpInput id="ep-ref" value={editRef} onChange={(e) => setEditRef(e.target.value)} /></FormField>
           <FormField label="Notes" htmlFor="ep-nt"><ErpTextarea id="ep-nt" rows={2} value={editNotes} onChange={(e) => setEditNotes(e.target.value)} /></FormField>
@@ -1241,17 +1452,33 @@ export function PaymentHistoryList({
           </div>
         </form>
       </ModalFrame>
+
+      <ModalFrame open={Boolean(confirmRemoveProof)} title="Remove Payment Proof" icon="warning" onClose={() => setConfirmRemoveProof(null)}>
+        <div className="space-y-3 text-xs">
+          <p className="m-0">Remove attached proof document for payment <strong>{confirmRemoveProof?.paymentReference ?? `PAY-${confirmRemoveProof?.id ?? ''}`}</strong>?</p>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={() => setConfirmRemoveProof(null)}>Cancel</ErpButton>
+            <ErpButton roleVariant="delete" disabled={removeProofMut.isPending} onClick={() => { if (confirmRemoveProof) removeProofMut.mutate(confirmRemoveProof.id); }}>Remove Proof</ErpButton>
+          </div>
+        </div>
+      </ModalFrame>
+
       {postingDoc ? <PostingFlowModal open docType={postingDoc.type} docNo={postingDoc.no} onClose={() => setPostingDoc(null)} /> : null}
       {emailPay ? (
         <EmailDispatchModal
           open
-          onClose={() => setEmailPay(null)}
+          onClose={() => {
+            const nextWa = transmitQueue;
+            setEmailPay(null);
+            setTransmitQueue(null);
+            if (nextWa) setWaPay(nextWa);
+          }}
           entityType="PAYMENT"
           entityId={emailPay.id}
           referenceNo={emailPay.paymentReference ?? documentNo}
           defaultRecipient={partyEmail}
-          defaultSubject={`Payment ${documentType === 'PURCHASE' ? 'Advice' : 'Receipt'} ${emailPay.paymentReference ?? ''} — ${settings.companyName}`}
-          defaultBody={`Dear ${partyName || emailPay.receivedFrom || (documentType === 'PURCHASE' ? 'Supplier' : 'Customer')},\n\nWe ${documentType === 'PURCHASE' ? 'confirm payment' : 'acknowledge receipt'} of ${formatInr(emailPay.amount ?? 0)} on ${formatBusinessDate(emailPay.date)} via ${emailPay.mode ?? 'Payment'} (Ref: ${emailPay.reference || '—'}) against ${documentNo}.\n\nRegards,\n${settings.companyName}`}
+          defaultSubject={buildEmailCopy(emailPay).subject}
+          defaultBody={buildEmailCopy(emailPay).body}
           onSent={() => {
             void apiRequest(`/api/support/payments/${emailPay.id}/email-status?status=SENT`, { method: 'PUT' }).catch(() => undefined);
             void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
@@ -1267,7 +1494,7 @@ export function PaymentHistoryList({
           documentNumber={waPay.paymentReference ?? documentNo}
           documentId={waPay.id}
           defaultPhone={partyPhone}
-          defaultMessage={`Payment Receipt from ${settings.companyName}: Received ${formatInr(waPay.amount ?? 0)} on ${formatBusinessDate(waPay.date)} via ${waPay.mode ?? 'Payment'} (Ref: ${waPay.reference || '—'}) for ${documentNo}.`}
+          defaultMessage={buildWaMessage(waPay)}
           rowVersion={waPay.rowVersion ?? 0}
           onSent={() => {
             void apiRequest(`/api/support/payments/${waPay.id}/whatsapp-status?status=SENT`, { method: 'PUT' }).catch(() => undefined);
