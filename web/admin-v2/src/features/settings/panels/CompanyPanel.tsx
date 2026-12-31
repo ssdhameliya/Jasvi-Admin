@@ -130,7 +130,7 @@ export function CompanyPanel({ values, draft, setField, saveImmediate }: Setting
             <AssetCard
               title="Application Banner"
               purpose="Wide application artwork • Recommended 1600 × 320"
-              resourceKey="application.banner"
+              resourceKey="application.brandImagePath"
               configuredPath={values['application.brandImagePath']}
               emptyText="No application banner selected"
               onUploaded={(name) => saveImmediate('application.brandImagePath', name)}
@@ -140,7 +140,7 @@ export function CompanyPanel({ values, draft, setField, saveImmediate }: Setting
           <AssetCard
             title="Application Mark / Splash Logo"
             purpose="Small square mark shown below the banner • Recommended 512 × 512"
-            resourceKey="application.mark"
+            resourceKey="application.markImagePath"
             configuredPath={values['application.markImagePath']}
             emptyText="No application mark selected"
             onUploaded={(name) => saveImmediate('application.markImagePath', name)}
@@ -165,7 +165,7 @@ export function CompanyPanel({ values, draft, setField, saveImmediate }: Setting
             <AssetCard
               title="Panel Background Artwork"
               purpose="Applied with automatic Light/Dark readability tint"
-              resourceKey="application.background"
+              resourceKey="application.backgroundImagePath"
               configuredPath={values['application.backgroundImagePath']}
               emptyText="No background image selected"
               onUploaded={(name) => saveImmediate('application.backgroundImagePath', name)}

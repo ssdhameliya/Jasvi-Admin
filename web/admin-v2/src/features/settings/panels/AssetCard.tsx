@@ -17,7 +17,7 @@ interface AssetCardProps {
 export function AssetCard({
   title,
   purpose,
-  resourceType = 'BRANDING',
+  resourceType = 'BUSINESS_ASSET',
   resourceKey,
   configuredPath,
   emptyText,
@@ -70,7 +70,7 @@ export function AssetCard({
       const nextUrl = URL.createObjectURL(file);
       setPreviewUrl(nextUrl);
       setFileName(file.name);
-      onUploaded?.(file.name);
+      onUploaded?.(`server-resource:${resourceKey}`);
       pushToast({ tone: 'success', title: `${title} uploaded`, body: file.name });
     } catch (err) {
       pushToast({
