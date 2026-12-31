@@ -7,6 +7,8 @@ export interface KpiCardItem {
   icon: IconKey;
   tone: SemanticTone;
   sublabel?: string;
+  onClick?: () => void;
+  active?: boolean;
 }
 
 export function KpiCardRow({ items }: { items: readonly KpiCardItem[] }) {
@@ -15,7 +17,19 @@ export function KpiCardRow({ items }: { items: readonly KpiCardItem[] }) {
       {items.map((item) => {
         const Icon = getIconEntry(item.icon).icon;
         return (
-          <article key={item.id} className="erp-kpi-card" style={{ borderLeftColor: `var(--tone-${item.tone})` }}>
+          <article
+            key={item.id}
+            className="erp-kpi-card"
+            role={item.onClick ? 'button' : undefined}
+            tabIndex={item.onClick ? 0 : undefined}
+            onClick={item.onClick}
+            onKeyDown={item.onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); item.onClick?.(); } } : undefined}
+            style={{
+              borderLeftColor: `var(--tone-${item.tone})`,
+              cursor: item.onClick ? 'pointer' : undefined,
+              outline: item.active ? `2px solid var(--tone-${item.tone})` : undefined,
+            }}
+          >
             <div style={{ minWidth: 0 }}>
               <div className={`erp-fg-${item.tone}`} style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
                 {item.label}
