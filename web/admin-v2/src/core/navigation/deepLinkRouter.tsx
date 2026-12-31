@@ -24,6 +24,7 @@ export type DeepLinkView =
   | 'collab'
   | 'maker-checker'
   | 'governance'
+  | 'downloads'
   | 'superadmin'
   | 'settings'
   | 'masters'
@@ -110,6 +111,9 @@ export function resolveDeepLinkTarget(input: {
   } else if (rawMod.includes('APPROV') || rawMod.includes('MAKER')) {
     view = 'maker-checker';
     canonical = 'APPROVAL';
+  } else if (rawMod.includes('DOWNLOAD') || fxml.includes('downloads')) {
+    view = 'downloads';
+    canonical = 'DOWNLOAD';
   } else if (rawMod.includes('AUDIT') || rawMod.includes('GOVERN')) {
     view = 'governance';
     canonical = 'AUDIT';
@@ -153,7 +157,7 @@ export function parseHashRoute(): { view: DeepLinkView | null; ref: string; id: 
     'dashboard', 'sales', 'sale-editor', 'quotations', 'enquiries', 'sales-returns', 'credit-notes',
     'customers', 'purchases', 'purchase-editor', 'purchase-returns', 'debit-notes', 'suppliers',
     'items', 'inventory', 'barcode', 'import', 'finance', 'banking', 'compliance', 'collab',
-    'maker-checker', 'governance', 'superadmin', 'settings', 'masters', 'access', 'profile', 'ui-kit',
+    'maker-checker', 'governance', 'downloads', 'superadmin', 'settings', 'masters', 'access', 'profile', 'ui-kit',
   ]);
   const v = viewPart && validViews.has(viewPart) ? (viewPart as DeepLinkView) : null;
   return { view: v, ref: params.get('ref') ?? '', id: params.get('id') };

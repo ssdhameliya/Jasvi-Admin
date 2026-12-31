@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
@@ -8,7 +8,7 @@ import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { MasterCrudTemplate } from '../../components/templates/PageTemplates';
-import { apiRequest } from '../../core/api/httpClient';
+import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
 import type {
   Supplier360ContactRow,
   Supplier360NoteRow,
@@ -18,8 +18,12 @@ import type {
 } from '../../core/api/purchaseTypes';
 import { formatBusinessDate, formatInr } from '../../core/clock/businessClock';
 import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { validateGstin } from '../../core/validation/gstin';
+
+interface CommPrefsDto { partyId?: number; autoCcBccEnabled: boolean; defaultCc: string; defaultBcc: string; defaultWhatsappCopy: string; }
+interface SupplierDocDto { id: number; fileName?: string; createdAt?: string; createdBy?: string; }
 
 interface PartyRow {
   id: number;
@@ -39,11 +43,14 @@ interface PartyRow {
 export function SuppliersPage() {
   const [search, setSearch] = useState('');
   const [missingGstinOnly, setMissingGstinOnly] = useState(false);
+  const [selectedRow, setSelectedRow] = useState<PartyRow | null>(null);
   const [editModal, setEditModal] = useState<Partial<PartyRow> | null>(null);
   const [sup360, setSup360] = useState<PartyRow | null>(null);
   const [tab360, setTab360] = useState<'OVERVIEW' | 'CONTACTS' | 'PURCHASES' | 'PAYMENTS' | 'NOTES' | 'DOCUMENTS'>('OVERVIEW');
   const [contactForm, setContactForm] = useState({ name: '', designation: '', department: '', mobile: '', email: '' });
+  const [commPrefs, setCommPrefs] = useState<CommPrefsDto>({ autoCcBccEnabled: true, defaultCc: '', defaultBcc: '', defaultWhatsappCopy: '' });
   const [noteText, setNoteText] = useState('');
+  const [docFile, setDocFile] = useState<File | null>(null);
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
@@ -79,6 +86,72 @@ export function SuppliersPage() {
     queryKey: ['supplier-360', supId, 'notes'],
     enabled: Boolean(supId) && tab360 === 'NOTES',
     queryFn: async ({ signal }) => (await apiRequest<Supplier360NoteRow[]>(`/api/supplier-360/${supId}/notes`, { signal })).data ?? [],
+  });
+  const docsQ = useQuery({
+    queryKey: ['supplier-360', supId, 'documents'],
+    enabled: Boolean(supId) && tab360 === 'DOCUMENTS',
+    queryFn: async ({ signal }) => (await apiRequest<SupplierDocDto[]>(`/api/support/documents/SUPPLIER/${supId}/attachments`, { signal })).data ?? [],
+  });
+  const commPrefsQ = useQuery({
+    queryKey: ['party-comm-prefs', supId],
+    enabled: Boolean(supId) && tab360 === 'CONTACTS',
+    queryFn: async ({ signal }) => (await apiRequest<Partial<CommPrefsDto>>(`/api/party-communication-prefs/${supId}`, { signal })).data,
+  });
+
+  useEffect(() => {
+    if (!supId || !commPrefsQ.data) return;
+    setCommPrefs({
+      partyId: supId,
+      autoCcBccEnabled: commPrefsQ.data.autoCcBccEnabled !== false,
+      defaultCc: commPrefsQ.data.defaultCc ?? '',
+      defaultBcc: commPrefsQ.data.defaultBcc ?? '',
+      defaultWhatsappCopy: commPrefsQ.data.defaultWhatsappCopy ?? '',
+    });
+  }, [supId, commPrefsQ.data]);
+
+  const saveCommPrefsMut = useMutation({
+    mutationFn: async () => {
+      if (!supId) return;
+      return apiRequest(`/api/party-communication-prefs/${supId}`, { method: 'PUT', body: { ...commPrefs, partyId: supId } });
+    },
+    onSuccess: () => {
+      pushToast({ tone: 'success', title: 'CC / BCC Preferences Saved' });
+      void qc.invalidateQueries({ queryKey: ['party-comm-prefs', supId] });
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Save Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
+  const delContactMut = useMutation({
+    mutationFn: async (c: Supplier360ContactRow) =>
+      apiRequest(`/api/supplier-360/${supId}/contacts/${c.id}?rowVersion=${c.rowVersion ?? 0}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      pushToast({ tone: 'success', title: 'Contact Deleted' });
+      void qc.invalidateQueries({ queryKey: ['supplier-360', supId, 'contacts'] });
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
+  const delNoteMut = useMutation({
+    mutationFn: async (n: Supplier360NoteRow) =>
+      apiRequest(`/api/supplier-360/${supId}/notes/${n.id}?rowVersion=${n.rowVersion ?? 0}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      pushToast({ tone: 'success', title: 'Note Deleted' });
+      void qc.invalidateQueries({ queryKey: ['supplier-360', supId, 'notes'] });
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
+  const uploadDocMut = useMutation({
+    mutationFn: async () => {
+      if (!supId || !docFile) throw new Error('Select a file to upload.');
+      return uploadBinary(`/api/support/documents/SUPPLIER/${supId}/attachment-file?rowVersion=0`, docFile, docFile.name);
+    },
+    onSuccess: () => {
+      setDocFile(null);
+      pushToast({ tone: 'success', title: 'Document Uploaded' });
+      void qc.invalidateQueries({ queryKey: ['supplier-360', supId, 'documents'] });
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Upload Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const saveMut = useMutation({
@@ -195,12 +268,15 @@ export function SuppliersPage() {
     []
   );
 
-  const exportCsv = () =>
+  const exportCsv = () => {
+    const fileName = 'suppliers-master.csv';
     triggerCsvDownload(
-      'suppliers-master.csv',
+      fileName,
       ['Supplier Code', 'Supplier Name', 'Contact Person', 'Mobile', 'Email', 'GSTIN', 'Address', 'Opening Balance', 'Status'],
       filtered.map((r) => [r.partyCode, r.name, r.contactPerson, r.phone, r.email, r.gstin, r.address, r.openingBalance ?? 0, r.active === false ? 'INACTIVE' : 'ACTIVE'])
     );
+    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'SUPPLIER', fileName, status: 'COMPLETED' });
+  };
 
   const s = summaryQ.data;
 
@@ -213,24 +289,29 @@ export function SuppliersPage() {
         actions={
           <div className="flex flex-wrap gap-2">
             <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setEditModal({})}>New Supplier</ErpButton>
-            <ErpButton roleVariant="export" size="sm" icon="excel" onClick={exportCsv}>Export Excel</ErpButton>
-            <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }
         toolbar={
           <div className="space-y-2.5">
             <KpiCardRow items={kpis} />
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex-1 min-w-64">
+              <div className="flex-1 min-w-56">
                 <ErpInput placeholder="Search code, supplier, phone, email or GSTIN..." value={search} onChange={(e) => setSearch(e.target.value)} />
               </div>
-              <ErpButton size="sm" roleVariant={missingGstinOnly ? 'primary' : 'secondary'} icon="filter" onClick={() => setMissingGstinOnly((v) => !v)}>
+              <ErpButton size="sm" roleVariant={missingGstinOnly ? 'warning' : 'ghost'} icon="filter" onClick={() => setMissingGstinOnly((v) => !v)}>
                 Enquiry / Missing GSTIN
               </ErpButton>
+              <ErpButton size="sm" roleVariant="primary" icon="view" disabled={!selectedRow} onClick={() => { if (selectedRow) { setTab360('OVERVIEW'); setSup360(selectedRow); } }}>360° View</ErpButton>
+              <ErpButton size="sm" roleVariant="save" icon="purchase" onClick={() => openDeepLink({ moduleKey: 'PURCHASE', reference: '', source: 'Suppliers Master' })}>New Purchase</ErpButton>
+              <ErpButton size="sm" roleVariant="secondary" icon="edit" disabled={!selectedRow} onClick={() => { if (selectedRow) setEditModal(selectedRow); }}>Edit</ErpButton>
+              <ErpButton size="sm" roleVariant="delete" icon="delete" disabled={!selectedRow} onClick={() => { if (selectedRow) deleteMut.mutate(selectedRow); }}>Delete</ErpButton>
+              <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
+              <ErpButton size="sm" roleVariant="secondary" icon="import" onClick={() => openDeepLink({ moduleKey: 'IMPORT', reference: 'suppliers', source: 'Suppliers Master' })}>Import Excel</ErpButton>
+              <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportCsv}>Export Excel</ErpButton>
             </div>
           </div>
         }
-        content={<ErpDataTable data={filtered} columns={columns} onExportCsv={exportCsv} emptyMessage={query.isLoading ? 'Loading suppliers...' : 'No suppliers found.'} />}
+        content={<ErpDataTable data={filtered} columns={columns} onRowClick={(r) => setSelectedRow(r)} onExportCsv={exportCsv} emptyMessage={query.isLoading ? 'Loading suppliers...' : 'No suppliers found.'} />}
       />
 
       <ModalFrame open={Boolean(editModal)} title={editModal?.id !== undefined ? 'Edit Supplier' : 'New Supplier'} icon="supplier" onClose={() => setEditModal(null)}>
@@ -301,6 +382,19 @@ export function SuppliersPage() {
 
           {tab360 === 'CONTACTS' ? (
             <div className="space-y-3 text-xs">
+              <div className="erp-card p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <ErpButton size="sm" roleVariant={commPrefs.autoCcBccEnabled ? 'primary' : 'ghost'} onClick={() => setCommPrefs((p) => ({ ...p, autoCcBccEnabled: !p.autoCcBccEnabled }))}>
+                    {commPrefs.autoCcBccEnabled ? 'Auto CC / BCC & WA Copy: ON' : 'Auto CC / BCC & WA Copy: OFF'}
+                  </ErpButton>
+                  <ErpButton size="sm" roleVariant="save" icon="save" onClick={() => saveCommPrefsMut.mutate()}>Save CC / BCC</ErpButton>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <FormField label="Default Email CC" htmlFor="sup-cc"><ErpInput id="sup-cc" value={commPrefs.defaultCc} onChange={(e) => setCommPrefs((p) => ({ ...p, defaultCc: e.target.value }))} /></FormField>
+                  <FormField label="Default Email BCC" htmlFor="sup-bcc"><ErpInput id="sup-bcc" value={commPrefs.defaultBcc} onChange={(e) => setCommPrefs((p) => ({ ...p, defaultBcc: e.target.value }))} /></FormField>
+                  <FormField label="WhatsApp Copy Numbers" htmlFor="sup-wa"><ErpInput id="sup-wa" value={commPrefs.defaultWhatsappCopy} onChange={(e) => setCommPrefs((p) => ({ ...p, defaultWhatsappCopy: e.target.value }))} /></FormField>
+                </div>
+              </div>
               <form className="erp-card p-3 grid grid-cols-1 sm:grid-cols-6 gap-2 items-end" onSubmit={(e: FormEvent) => { e.preventDefault(); saveContactMut.mutate(); }}>
                 <FormField label="Name" required htmlFor="sc-n"><ErpInput id="sc-n" value={contactForm.name} onChange={(e) => setContactForm((p) => ({ ...p, name: e.target.value }))} /></FormField>
                 <FormField label="Designation" htmlFor="sc-d"><ErpInput id="sc-d" value={contactForm.designation} onChange={(e) => setContactForm((p) => ({ ...p, designation: e.target.value }))} /></FormField>
@@ -311,9 +405,12 @@ export function SuppliersPage() {
               </form>
               <div className="space-y-1.5">
                 {(contactsQ.data ?? []).map((c) => (
-                  <div key={c.id} className="erp-card p-2.5 flex flex-wrap justify-between gap-2">
+                  <div key={c.id} className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div><strong>{c.name}</strong> {c.designation ? `• ${c.designation}` : ''} {c.department ? `(${c.department})` : ''}</div>
-                    <div className="erp-fg-neutral">{c.mobile} {c.email ? `• ${c.email}` : ''}</div>
+                    <div className="flex items-center gap-2">
+                      <span className="erp-fg-neutral">{c.mobile} {c.email ? `• ${c.email}` : ''}</span>
+                      <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => delContactMut.mutate(c)}>Delete</ErpButton>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -359,8 +456,9 @@ export function SuppliersPage() {
               </form>
               <div className="space-y-1.5">
                 {(notesQ.data ?? []).map((n) => (
-                  <div key={n.id} className="erp-card p-2.5 flex justify-between gap-2">
+                  <div key={n.id} className="erp-card p-2.5 flex items-center justify-between gap-2">
                     <div><div>{n.note}</div><div className="erp-fg-neutral">{n.createdBy} • {formatBusinessDate(n.createdAt)}</div></div>
+                    <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => delNoteMut.mutate(n)}>Delete</ErpButton>
                   </div>
                 ))}
               </div>
@@ -368,8 +466,23 @@ export function SuppliersPage() {
           ) : null}
 
           {tab360 === 'DOCUMENTS' ? (
-            <div className="erp-card p-4 text-xs erp-fg-neutral">
-              Supplier documents are served through the server-managed attachment infrastructure on each Purchase bill and Payment proof.
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <ErpInput type="file" onChange={(e) => setDocFile(e.target.files?.[0] ?? null)} />
+                <ErpButton size="sm" roleVariant="create" icon="import" disabled={!docFile || uploadDocMut.isPending} onClick={() => uploadDocMut.mutate()}>Add Document</ErpButton>
+              </div>
+              <div className="space-y-1.5">
+                {(docsQ.data ?? []).map((d) => (
+                  <div key={d.id} className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div><strong>{d.fileName || `Document #${d.id}`}</strong><div className="erp-fg-neutral">{d.createdBy} • {formatBusinessDate(d.createdAt)}</div></div>
+                    <ErpButton size="sm" roleVariant="view" icon="view" onClick={async () => {
+                      const res = await fetchAuthenticatedBlob(`/api/support/documents/SUPPLIER/${supId}/attachment-file`, d.fileName || 'document');
+                      window.open(res.blobUrl, '_blank', 'noopener');
+                    }}>Preview</ErpButton>
+                  </div>
+                ))}
+                {!(docsQ.data?.length) ? <div className="erp-fg-neutral">No supplier documents uploaded yet.</div> : null}
+              </div>
             </div>
           ) : null}
         </div>

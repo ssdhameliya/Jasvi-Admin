@@ -30,6 +30,7 @@ import {
 } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
 import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { fetchAllFilteredPages, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useLookupValues } from '../../core/lookups/useLookups';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
@@ -330,12 +331,29 @@ export function PurchaseReturnsPage() {
     [canApprove, canEdit, canDelete, modesQ.data]
   );
 
-  const exportCsv = () =>
-    triggerCsvDownload(
-      `purchase-returns-${todayBusinessIso()}.csv`,
-      ['Return No.', 'Return Date', 'Purchase No.', 'Supplier', 'Total Amount (₹)', 'Refund Amount (₹)', 'Return Status', 'Refund Status'],
-      (query.data?.rows ?? []).map((r) => [r.no, formatBusinessDate(r.date), r.invoice, r.party, r.total, r.refund, r.status, r.refundStatus])
-    );
+  const exportAllCsv = async () => {
+    try {
+      const all = await fetchAllFilteredPages<ReturnSummaryDto>((idx, size) => {
+        const p = new URLSearchParams({ type: 'PURCHASE RETURN', page: String(idx), size: String(size) });
+        if (q.trim()) p.set('q', q.trim());
+        if (partyFilter) p.set('party', partyFilter);
+        if (statusFilter) p.set('status', statusFilter);
+        if (fromDate) p.set('from', fromDate);
+        if (toDate) p.set('to', toDate);
+        return `/api/returns/page?${p.toString()}`;
+      });
+      const fileName = `purchase-returns-${todayBusinessIso()}.csv`;
+      triggerCsvDownload(
+        fileName,
+        ['Return No.', 'Return Date', 'Purchase No.', 'Supplier', 'Total Amount (₹)', 'Refund Amount (₹)', 'Return Status', 'Refund Status'],
+        all.map((r) => [r.no, formatBusinessDate(r.date), r.invoice, r.party, r.total, r.refund, r.status, r.refundStatus])
+      );
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'PURCHASE_RETURN', fileName, status: 'COMPLETED' });
+      pushToast({ tone: 'success', title: 'Export All Complete', body: `${all.length} purchase return(s) exported.` });
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Export Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
 
   const det = detailQ.data;
   const bankOptions = (bankLookupsQ.data ?? []).filter((b) => b.active !== false && b.lookupValue?.trim()).map((b) => b.description?.trim() ? `${b.lookupValue.trim()} - ${b.description.trim()}` : b.lookupValue.trim());
@@ -374,13 +392,13 @@ export function PurchaseReturnsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <QuickDatePresetsBar value={preset} onChange={(p) => { setPreset(p); setCustomFrom(''); setCustomTo(''); setPage(1); }} />
               <div className="flex gap-2">
-                <ErpButton size="sm" roleVariant="export" icon="excel" disabled={!canExport} onClick={exportCsv}>Export</ErpButton>
+                <ErpButton size="sm" roleVariant="export" icon="excel" disabled={!canExport} onClick={() => void exportAllCsv()}>Export All</ErpButton>
                 <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setPreset('ALL'); setCustomFrom(''); setCustomTo(''); setQ(''); setPartyFilter(''); setStatusFilter(''); setPage(1); }}>Reset</ErpButton>
               </div>
             </div>
           </div>
         }
-        table={<ErpDataTable data={rows} columns={columns} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} onExportCsv={exportCsv} emptyMessage={query.isLoading ? 'Loading purchase returns...' : 'No purchase returns found.'} />}
+        table={<ErpDataTable data={rows} columns={columns} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} onExportCsv={() => void exportAllCsv()} emptyMessage={query.isLoading ? 'Loading purchase returns...' : 'No purchase returns found.'} />}
       />
 
       {inspectedNo ? (

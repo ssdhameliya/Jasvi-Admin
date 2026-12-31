@@ -48,6 +48,7 @@ const BarcodeStudioPage = lazy(() => import('./features/inventory/BarcodeStudioP
 const DataImportPage = lazy(() => import('./features/inventory/DataImportPage').then((m) => ({ default: m.DataImportPage })));
 const MakerCheckerPage = lazy(() => import('./features/governance/MakerCheckerPage').then((m) => ({ default: m.MakerCheckerPage })));
 const GovernancePage = lazy(() => import('./features/governance/GovernancePage').then((m) => ({ default: m.GovernancePage })));
+const DownloadsPage = lazy(() => import('./features/downloads/DownloadsPage').then((m) => ({ default: m.DownloadsPage })));
 const FinancePage = lazy(() => import('./features/finance/FinancePage').then((m) => ({ default: m.FinancePage })));
 const BankingReconPage = lazy(() => import('./features/banking/BankingReconPage').then((m) => ({ default: m.BankingReconPage })));
 const ComplianceTallyPage = lazy(() => import('./features/compliance/ComplianceTallyPage').then((m) => ({ default: m.ComplianceTallyPage })));
@@ -78,6 +79,7 @@ type AppView =
   | 'collab'
   | 'maker-checker'
   | 'governance'
+  | 'downloads'
   | 'superadmin'
   | 'settings'
   | 'masters'
@@ -209,6 +211,7 @@ function AuthenticatedShell({
       { id: 'compliance', label: 'GST, E-Way & Tally', group: 'Compliance', icon: 'tax' },
       { id: 'collab', label: 'Team Chat & AI', group: 'Collaboration', icon: 'ai' },
       { id: 'maker-checker', label: 'Maker/Checker Queue', group: 'Governance', icon: 'makerChecker' },
+      { id: 'downloads', label: 'Downloads & Transfers', group: 'Governance', icon: 'export' },
       { id: 'governance', label: 'Audit, Backup & Logs', group: 'Governance', icon: 'audit' },
       { id: 'superadmin', label: 'Super Admin & Cloud', group: 'Super Admin', icon: 'company' },
       { id: 'masters', label: 'Master Data', group: 'Control Plane', icon: 'folder' },
@@ -266,6 +269,7 @@ function AuthenticatedShell({
         {activeView === 'compliance' ? <ComplianceTallyPage /> : null}
         {activeView === 'collab' ? <CollabAiPage /> : null}
         {activeView === 'maker-checker' ? <MakerCheckerPage /> : null}
+        {activeView === 'downloads' ? <DownloadsPage /> : null}
         {activeView === 'governance' ? <GovernancePage /> : null}
         {activeView === 'superadmin' ? <SuperAdminPage /> : null}
         {activeView === 'settings' ? <SettingsPage /> : null}

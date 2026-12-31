@@ -1,109 +1,163 @@
-import { useState, type FormEvent } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMemo, useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ColumnDef } from '@tanstack/react-table';
+import { ActionMenu } from '../../components/erp/ActionMenu';
 import { ErpButton, ErpInput, FormField, StatusBadge } from '../../components/erp/ErpControls';
+import { ErpDataTable } from '../../components/erp/ErpDataTable';
+import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
-import { WorkspaceSplitTemplate } from '../../components/templates/PageTemplates';
+import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
-import { formatBusinessDateTime } from '../../core/clock/businessClock';
-
-interface BarcodeScanLog {
-  id?: number;
-  code?: string;
-  scannedCode?: string;
-  sourceScreen?: string;
-  resolvedType?: string;
-  resolvedLabel?: string;
-  status?: string;
-  scannedAt?: string;
-  createdAt?: string;
-}
+import type { BarcodeScanLogDto, DesktopBarcodeItemDto } from '../../core/api/inventoryTypes';
+import { formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
+import { DispatchBarcodeModal } from '../sales/components/SalesDialogs';
 
 export function BarcodeStudioPage() {
   const [scanCode, setScanCode] = useState('');
-  const [scanResult, setScanResult] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [selectedCopies, setSelectedCopies] = useState('1');
+  const [previewDoc, setPreviewDoc] = useState<{ code: string; name?: string } | null>(null);
+  const [editBarcode, setEditBarcode] = useState<DesktopBarcodeItemDto | null>(null);
+  const [barcodeValue, setBarcodeValue] = useState('');
   const { pushToast } = useToast();
+  const qc = useQueryClient();
 
   const itemsQuery = useQuery({
     queryKey: ['barcode', 'items'],
-    queryFn: async ({ signal }) => (await apiRequest<Record<string, unknown>[]>('/api/barcode/items', { signal })).data ?? [],
+    queryFn: async ({ signal }) => (await apiRequest<DesktopBarcodeItemDto[]>('/api/barcode/items', { signal })).data ?? [],
   });
 
   const scansQuery = useQuery({
     queryKey: ['barcode', 'scans'],
-    queryFn: async ({ signal }) => (await apiRequest<BarcodeScanLog[]>('/api/barcode/scans?limit=50', { signal })).data ?? [],
+    queryFn: async ({ signal }) => (await apiRequest<BarcodeScanLogDto[]>('/api/barcode/scans?limit=50', { signal })).data ?? [],
   });
 
   const scanMut = useMutation({
     mutationFn: async () =>
-      apiRequest<unknown>('/api/barcode/scan', {
+      apiRequest<{ found?: boolean; message?: string; reference?: string; itemCode?: string }>('/api/barcode/scan', {
         method: 'POST',
         body: { code: scanCode.trim(), sourceScreen: 'BARCODE_STUDIO' },
       }),
     onSuccess: (res) => {
-      setScanResult(JSON.stringify(res.data ?? {}, null, 2));
-      pushToast({ tone: 'success', title: 'Barcode Scanned' });
+      pushToast({ tone: res.data?.found ? 'success' : 'warning', title: res.data?.found ? 'Scan Matched' : 'Not Found', body: res.data?.message ?? res.data?.reference ?? res.data?.itemCode });
+      setScanCode('');
       void scansQuery.refetch();
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Scan Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
+  const updateBarcodeMut = useMutation({
+    mutationFn: async () => {
+      if (!editBarcode) return;
+      return apiRequest(`/api/barcode/items/${editBarcode.id}/barcode`, {
+        method: 'PUT',
+        body: { barcode: barcodeValue.trim() },
+      });
+    },
+    onSuccess: () => {
+      pushToast({ tone: 'success', title: 'Barcode Updated' });
+      setEditBarcode(null);
+      void qc.invalidateQueries({ queryKey: ['barcode', 'items'] });
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Update Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
+  const allItems = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data]);
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allItems.filter((i) => !q || `${i.itemCode} ${i.itemName} ${i.category ?? ''} ${i.barcode ?? ''}`.toLowerCase().includes(q));
+  }, [allItems, search]);
+
+  const mappedCount = allItems.filter((i) => (i.barcode ?? '').trim().length > 0).length;
+  const kpis: KpiCardItem[] = [
+    { id: 'cat', label: 'Catalog Items', value: String(allItems.length), icon: 'item', tone: 'primary', sublabel: 'Item master catalog' },
+    { id: 'map', label: 'Barcode Enabled', value: String(mappedCount), icon: 'approve', tone: 'success', sublabel: 'Ready for scan billing' },
+    { id: 'fmt', label: 'Label Format', value: '50 × 25 mm', icon: 'barcode', tone: 'orange', sublabel: 'Standard 2-inch thermal' },
+    { id: 'qty', label: 'Selected Copies', value: selectedCopies, icon: 'print', tone: 'purple', sublabel: 'Labels in print queue' },
+  ];
+
+  const itemCols = useMemo<ColumnDef<DesktopBarcodeItemDto>[]>(
+    () => [
+      { accessorKey: 'itemCode', header: 'Item Code', cell: ({ row }) => <span className="erp-mono erp-fg-primary font-bold">{row.original.itemCode}</span> },
+      { accessorKey: 'itemName', header: 'Item Description' },
+      { accessorKey: 'category', header: 'Category', cell: ({ row }) => row.original.category || '—' },
+      { accessorKey: 'barcode', header: 'Barcode / EAN', cell: ({ row }) => <span className="erp-mono erp-fg-indigo">{row.original.barcode || '—'}</span> },
+      { accessorKey: 'sellingPrice', header: 'Selling Price (₹)', cell: ({ row }) => <span className="erp-mono erp-fg-success">{formatInr(Number(row.original.sellingPrice ?? 0))}</span>, meta: { align: 'right' } },
+      { accessorKey: 'currentStock', header: 'Stock', cell: ({ row }) => <span className="erp-mono font-bold">{String(row.original.currentStock ?? 0)}</span>, meta: { align: 'right' } },
+      {
+        id: 'actions',
+        header: 'Actions',
+        cell: ({ row }) => (
+          <ActionMenu items={[
+            { id: 'prev', label: 'Print Label', icon: 'barcode', onSelect: () => setPreviewDoc({ code: row.original.barcode || row.original.itemCode, name: row.original.itemName }) },
+            { id: 'edit', label: 'Edit Barcode', icon: 'edit', onSelect: () => { setEditBarcode(row.original); setBarcodeValue(row.original.barcode ?? ''); } },
+          ]} />
+        ),
+        meta: { align: 'center' },
+      },
+    ],
+    []
+  );
+
+  const scanCols = useMemo<ColumnDef<BarcodeScanLogDto>[]>(
+    () => [
+      { accessorKey: 'scannedAt', header: 'Date', cell: ({ row }) => formatBusinessDateTime(row.original.scannedAt) },
+      { accessorKey: 'scannedCode', header: 'Scanned Code', cell: ({ row }) => <span className="erp-mono font-bold erp-fg-primary">{row.original.scannedCode}</span> },
+      { accessorKey: 'matchType', header: 'Match Type', cell: ({ row }) => <StatusBadge status={row.original.matchType || (row.original.matched ? 'MATCHED' : 'UNMATCHED')} tone={row.original.matched ? 'success' : 'warning'} />, meta: { align: 'center' } },
+      { id: 'match', header: 'Matched Item / Order', cell: ({ row }) => row.original.referenceNo || row.original.itemName || row.original.itemCode || '—' },
+      { accessorKey: 'scannedBy', header: 'User', cell: ({ row }) => row.original.scannedBy || '—' },
+    ],
+    []
+  );
+
   return (
-    <WorkspaceSplitTemplate
-      title="Barcode Studio & Scan Log"
-      subtitle="Live barcode lookup and audit history via /api/barcode/*"
-      icon="barcode"
-      actions={<ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => { void itemsQuery.refetch(); void scansQuery.refetch(); }}>Refresh</ErpButton>}
-      listPane={
-        <div className="space-y-4">
-          <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); if (scanCode.trim()) scanMut.mutate(); }}>
-            <FormField label="Scan / Enter Barcode" icon="barcode" htmlFor="bc-in">
-              <ErpInput id="bc-in" value={scanCode} onChange={(e) => setScanCode(e.target.value)} placeholder="Scan EAN / SKU..." />
-            </FormField>
-            <ErpButton type="submit" roleVariant="primary" className="w-full" icon="search" disabled={scanMut.isPending}>Lookup Barcode</ErpButton>
-            {scanResult ? <div className="erp-card p-2 text-xs erp-mono break-all">{scanResult}</div> : null}
+    <>
+      <RegisterPageTemplate
+        title="Barcode & QR Label Studio"
+        subtitle="Generate Code-128 barcodes, thermal adhesive stickers, and A4 multi-column sheets"
+        icon="barcode"
+        actions={
+          <form className="flex flex-wrap items-center gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); if (scanCode.trim()) scanMut.mutate(); }}>
+            <ErpInput placeholder="Scan USB Barcode Here to Test..." value={scanCode} onChange={(e) => setScanCode(e.target.value)} />
+            <ErpButton type="submit" size="sm" roleVariant="secondary" icon="search">Test Scan</ErpButton>
+            <ErpButton size="sm" roleVariant="secondary" icon="barcode" disabled={!allItems.length} onClick={() => { if (allItems[0]) setPreviewDoc({ code: allItems[0].itemCode, name: allItems[0].itemName }); }}>Order Dispatch Label</ErpButton>
+            <ErpButton size="sm" roleVariant="primary" icon="print" disabled={!filtered.length} onClick={() => { if (filtered[0]) setPreviewDoc({ code: filtered[0].barcode || filtered[0].itemCode, name: filtered[0].itemName }); }}>Print Thermal Labels</ErpButton>
+            <ErpButton size="sm" roleVariant="secondary" icon="print" onClick={() => window.print()}>Print A4 Sheet</ErpButton>
           </form>
-          <div className="space-y-2 pt-2 border-t">
-            <div className="flex items-center justify-between">
-              <strong className="text-xs">Recent Scan Audit Log</strong>
-              <StatusBadge status={`${scansQuery.data?.length ?? 0} SCANS`} tone="info" />
+        }
+        kpis={<KpiCardRow items={kpis} />}
+        filters={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex-1 min-w-64">
+              <ErpInput placeholder="Search items by code, name, category, or barcode..." value={search} onChange={(e) => setSearch(e.target.value)} />
             </div>
-            {(scansQuery.data ?? []).length === 0 ? (
-              <p className="text-xs erp-fg-neutral m-0">No recent scans recorded.</p>
-            ) : (
-              <div className="space-y-1.5 max-h-72 overflow-y-auto">
-                {(scansQuery.data ?? []).slice(0, 25).map((s, i) => (
-                  <div key={String(s.id ?? i)} className="erp-card p-2 text-xs space-y-0.5">
-                    <div className="flex justify-between gap-2">
-                      <span className="erp-mono font-bold erp-fg-primary">{s.code ?? s.scannedCode ?? '—'}</span>
-                      <StatusBadge status={s.status ?? s.resolvedType ?? 'LOGGED'} tone="neutral" />
-                    </div>
-                    <div className="erp-fg-neutral">
-                      {s.resolvedLabel ? `${s.resolvedLabel} • ` : ''}
-                      {s.sourceScreen ?? 'STUDIO'} • {formatBusinessDateTime(s.scannedAt ?? s.createdAt)}
-                    </div>
-                  </div>
-                ))}
+            <FormField label="Copies" htmlFor="bs-cp"><ErpInput id="bs-cp" type="number" min="1" value={selectedCopies} onChange={(e) => setSelectedCopies(e.target.value)} /></FormField>
+            <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { void itemsQuery.refetch(); void scansQuery.refetch(); }}>Refresh</ErpButton>
+          </div>
+        }
+        table={
+          <div className="space-y-4">
+            <ErpDataTable data={filtered} columns={itemCols} emptyMessage={itemsQuery.isLoading ? 'Loading items...' : 'No Items Found'} />
+            <div className="erp-card p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <strong className="text-sm">Recent Item &amp; Order Scan Activity</strong>
+                <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void scansQuery.refetch()}>Refresh Scans</ErpButton>
               </div>
-            )}
+              <ErpDataTable data={scansQuery.data ?? []} columns={scanCols} emptyMessage="No recent scans recorded." />
+            </div>
           </div>
-        </div>
-      }
-      editorPane={
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <strong className="text-sm">Barcoded Items</strong>
-            <StatusBadge status={`${itemsQuery.data?.length ?? 0} ITEMS`} tone="indigo" />
-          </div>
-          <div className="space-y-1.5">
-            {(itemsQuery.data ?? []).slice(0, 50).map((it, i) => (
-              <div key={String(it.id ?? i)} className="erp-card p-2.5 flex items-center justify-between text-xs">
-                <span className="font-bold">{String(it.itemName ?? it.name ?? it.itemCode ?? i)}</span>
-                <span className="erp-mono erp-fg-primary">{String(it.barcode ?? '—')}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      }
-    />
+        }
+      />
+
+      <ModalFrame open={Boolean(editBarcode)} title={`Edit Barcode — ${editBarcode?.itemCode ?? ''}`} icon="barcode" onClose={() => setEditBarcode(null)}>
+        <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); updateBarcodeMut.mutate(); }}>
+          <FormField label="Barcode / EAN-13" required htmlFor="eb-val"><ErpInput id="eb-val" value={barcodeValue} onChange={(e) => setBarcodeValue(e.target.value)} /></FormField>
+          <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setEditBarcode(null)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="save">Save Barcode</ErpButton></div>
+        </form>
+      </ModalFrame>
+
+      {previewDoc ? <DispatchBarcodeModal open docNumber={previewDoc.code} partyName={previewDoc.name} onClose={() => setPreviewDoc(null)} /> : null}
+    </>
   );
 }

@@ -1,4 +1,5 @@
 import { fetchAuthenticatedBlob, downloadAuthenticatedFile, type SniffedMime } from '../api/httpClient';
+import { recordDownloadTransfer } from '../export/exportRegister';
 
 export interface RenderedDocument {
   blobUrl: string;
@@ -39,6 +40,16 @@ export async function downloadOfficialDocument(
   const ext = format === 'XLSX' ? 'xlsx' : 'pdf';
   const safeName = `${type.toLowerCase()}-${docNumber.replace(/[^a-zA-Z0-9._-]/g, '_')}.${ext}`;
   const res = await downloadAuthenticatedFile(buildDocumentRenderUrl(type, docNumber, format), safeName, signal);
+  recordDownloadTransfer({
+    category: 'EXPORT',
+    fileFormat: format,
+    moduleName: type,
+    documentRef: docNumber,
+    entityType: type,
+    fileName: res.filename,
+    fileSizeBytes: res.bytes,
+    status: 'COMPLETED',
+  });
   return {
     blobUrl: res.blobUrl,
     filename: res.filename,

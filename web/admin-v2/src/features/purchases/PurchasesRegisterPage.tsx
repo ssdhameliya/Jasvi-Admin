@@ -40,6 +40,7 @@ import {
 } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
 import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { fetchAllFilteredPages, openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
 import {
@@ -154,6 +155,7 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
   const [guideOpen, setGuideOpen] = useState(false);
   const [attachDoc, setAttachDoc] = useState<PurchaseDto | null>(null);
   const [attachFile, setAttachFile] = useState<File | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [highlightedRowId, setHighlightedRowId] = useState<number | string | null>(null);
 
   const { pushToast } = useToast();
@@ -188,12 +190,12 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const queryUrl = useMemo(() => {
+  const buildPurchaseParams = (pageIdx: number, size: number, includeSummary: boolean) => {
     const p = new URLSearchParams({
-      page: String(Math.max(0, page - 1)),
-      size: String(pageSize),
-      includeSummary: 'true',
-      includeOptions: 'true',
+      page: String(pageIdx),
+      size: String(size),
+      includeSummary: includeSummary ? 'true' : 'false',
+      includeOptions: includeSummary ? 'true' : 'false',
     });
     if (search.trim()) p.set('q', search.trim());
     if (supplierFilter) p.set('supplier', supplierFilter);
@@ -203,7 +205,12 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
     if (payStatusFilter) p.set('paymentStatus', payStatusFilter);
     if (returnStatusFilter) p.set('returnStatus', returnStatusFilter);
     if (mailFilter) p.set('mail', mailFilter);
-    return `/api/operations/purchases/page?${p.toString()}`;
+    return p;
+  };
+
+  const queryUrl = useMemo(() => {
+    return `/api/operations/purchases/page?${buildPurchaseParams(Math.max(0, page - 1), pageSize, true).toString()}`;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, pageSize, search, supplierFilter, effFrom, effTo, docStatusFilter, payStatusFilter, returnStatusFilter, mailFilter]);
 
   const query = useQuery({
@@ -547,11 +554,14 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
     [inspectedFull?.warehouse]
   );
 
-  const exportCsv = () =>
-    triggerCsvDownload(
-      'purchase-register.csv',
-      ['Invoice No.', 'Date', 'Supplier', 'Godown', 'Mobile', 'Amount', 'Paid', 'Pending', 'Payment Due', 'Document Status', 'Payment Status', 'Return Status', 'Email'],
-      rows.map((r) => [
+  const exportAllFiltered = async (format: 'CSV' | 'PDF') => {
+    setExporting(true);
+    try {
+      const all = await fetchAllFilteredPages<PurchaseDto>(
+        (idx, size) => `/api/operations/purchases/page?${buildPurchaseParams(idx, size, false).toString()}`
+      );
+      const headers = ['Invoice No.', 'Date', 'Supplier', 'Godown', 'Mobile', 'Amount', 'Paid', 'Pending', 'Payment Due', 'Document Status', 'Payment Status', 'Return Status', 'Email'];
+      const mapped = all.map((r) => [
         r.invoiceNo,
         formatBusinessDate(r.invoiceDate),
         partyNameOf(r.supplier),
@@ -565,8 +575,27 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
         payStatusOf(r),
         settlementByInvoice.get(r.invoiceNo)?.returnStatus ?? 'NONE',
         r.emailSent ? 'SENT' : 'PENDING',
-      ])
-    );
+      ]);
+      if (format === 'CSV') {
+        triggerCsvDownload('purchase-register.csv', headers, mapped);
+        recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'PURCHASE', fileName: 'purchase-register.csv', status: 'COMPLETED' });
+        pushToast({ tone: 'success', title: 'Export All Complete', body: `${all.length} purchase bill(s) exported.` });
+      } else {
+        openPrintableRegisterPdf({
+          title: 'Purchase Register',
+          companyName: settings.companyName,
+          subtitle: `${all.length} filtered bill(s) • ${effFrom || 'All Dates'} to ${effTo || 'Today'}`,
+          headers,
+          rows: mapped,
+          moduleName: 'PURCHASE',
+        });
+      }
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Export Failed', body: err instanceof Error ? err.message : 'Error' });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const supplierOptions = query.data?.suppliers ?? [];
 
@@ -622,8 +651,8 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
             <div className="flex flex-wrap items-center justify-between gap-2">
               <QuickDatePresetsBar value={preset} onChange={(p) => { setPreset(p); setFromDate(''); setToDate(''); setPage(1); }} />
               <div className="flex flex-wrap gap-2">
-                <ErpButton roleVariant="export" size="sm" icon="excel" disabled={!canExport} onClick={exportCsv}>Export Excel</ErpButton>
-                <ErpButton roleVariant="export" size="sm" icon="pdf" disabled={!canExport || !rows.length} onClick={() => { if (rows[0]) setPdfDoc(rows[0]); }}>Export PDF</ErpButton>
+                <ErpButton roleVariant="export" size="sm" icon="excel" disabled={!canExport || exporting} onClick={() => void exportAllFiltered('CSV')}>{exporting ? 'Exporting...' : 'Export All Excel'}</ErpButton>
+                <ErpButton roleVariant="export" size="sm" icon="pdf" disabled={!canExport || exporting} onClick={() => void exportAllFiltered('PDF')}>Export All PDF</ErpButton>
                 <ErpButton roleVariant="primary" size="sm" icon="print" onClick={() => window.print()}>Print</ErpButton>
                 <ErpButton roleVariant="secondary" size="sm" icon="filter" onClick={resetFilters}>Reset</ErpButton>
                 <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
@@ -641,7 +670,7 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
             onPageChange={setPage}
             onPageSizeChange={(n) => { setPageSize(n); setPage(1); }}
             highlightedRowId={highlightedRowId}
-            onExportCsv={exportCsv}
+            onExportCsv={() => void exportAllFiltered('CSV')}
             footerTotals={{
               invoiceNo: 'Totals',
               totalAmount: <span className="erp-mono erp-fg-orange">{formatInr(sumTotal)}</span>,

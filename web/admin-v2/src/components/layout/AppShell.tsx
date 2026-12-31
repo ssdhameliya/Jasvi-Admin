@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bell, HelpCircle, Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { useTheme } from '../../core/ui/ThemeProvider';
 import { useSettings } from '../../core/settings/settingsStore';
@@ -6,6 +6,9 @@ import { useWorkspaceTabs } from '../../core/navigation/workspaceTabs';
 import { formatBusinessDateTime } from '../../core/clock/businessClock';
 import { getIconEntry, type IconKey } from '../../core/ui/iconRegistry';
 import { ErpButton } from '../erp/ErpControls';
+
+const SIDEBAR_PREF_KEY = 'jasvi.admin.sidebarVisible';
+const HOVER_HIDE_DELAY_MS = 250;
 
 export interface NavItem {
   id: string;
@@ -37,45 +40,106 @@ export function AppShell({
   const { theme, toggleTheme } = useTheme();
   const { state: settings } = useSettings();
   const { tabs, activeId, activateTab, closeTab } = useWorkspaceTabs();
-  const [collapsed, setCollapsed] = useState(false);
+  const [sidebarVisible, setSidebarVisible] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(SIDEBAR_PREF_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [hoverPeek, setHoverPeek] = useState(false);
+  const hoverHideTimerRef = useRef<number | null>(null);
   const [now, setNow] = useState(() => new Date());
+
+  const cancelHoverHide = () => {
+    if (hoverHideTimerRef.current !== null) {
+      window.clearTimeout(hoverHideTimerRef.current);
+      hoverHideTimerRef.current = null;
+    }
+  };
+
+  const scheduleHoverHide = () => {
+    cancelHoverHide();
+    hoverHideTimerRef.current = window.setTimeout(() => {
+      setHoverPeek(false);
+      hoverHideTimerRef.current = null;
+    }, HOVER_HIDE_DELAY_MS);
+  };
+
+  const toggleSidebar = () => {
+    cancelHoverHide();
+    setHoverPeek(false);
+    setSidebarVisible((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_PREF_KEY, String(next));
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      cancelHoverHide();
+    };
   }, []);
 
+  const collapsed = !sidebarVisible;
   const groups = Array.from(new Set(navItems.map((i) => i.group)));
 
   return (
     <div className="erp-shell" data-collapsed={collapsed}>
-      <aside className="erp-sidebar" aria-label="Primary navigation">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: collapsed ? 'center' : 'space-between', padding: '0.85rem 0.9rem', borderBottom: '1px solid var(--bg-sidebar-hover)' }}>
-          {!collapsed ? (
-            <div>
-              <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-sidebar-active)' }}>JASVI ERP</div>
-              <div style={{ fontSize: '0.68rem', color: 'var(--text-sidebar)' }}>Admin v2 Portal</div>
-            </div>
-          ) : null}
+      {collapsed && !hoverPeek ? (
+        <div
+          className="erp-sidebar-edge-trigger"
+          aria-hidden="true"
+          onMouseEnter={() => {
+            cancelHoverHide();
+            setHoverPeek(true);
+          }}
+        />
+      ) : null}
+
+      <aside
+        className="erp-sidebar"
+        aria-label="Primary navigation"
+        data-hidden={collapsed && !hoverPeek}
+        data-peek={collapsed && hoverPeek}
+        onMouseEnter={() => {
+          if (collapsed) cancelHoverHide();
+        }}
+        onMouseLeave={() => {
+          if (collapsed && hoverPeek) scheduleHoverHide();
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.85rem 0.9rem', borderBottom: '1px solid var(--bg-sidebar-hover)' }}>
+          <div>
+            <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-sidebar-active)' }}>JASVI ERP</div>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-sidebar)' }}>Admin v2 Portal</div>
+          </div>
           <button
             type="button"
-            aria-label="Toggle sidebar"
+            aria-label="Auto-hide sidebar"
+            title="Auto-hide sidebar (hover left edge to peek)"
             className="erp-btn erp-btn-ghost erp-btn-sm"
             style={{ color: 'var(--text-sidebar)' }}
-            onClick={() => setCollapsed((p) => !p)}
+            onClick={toggleSidebar}
           >
             <Menu size={16} />
           </button>
         </div>
 
-        <nav style={{ flex: 1, overflowY: 'auto', padding: '0.6rem 0.5rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <nav className="erp-sidebar-nav">
           {groups.map((group) => (
             <div key={group}>
-              {!collapsed ? (
-                <div style={{ fontSize: '0.66rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', padding: '0 0.6rem 0.25rem' }}>
-                  {group}
-                </div>
-              ) : null}
+              <div style={{ fontSize: '0.66rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', padding: '0 0.6rem 0.25rem' }}>
+                {group}
+              </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
                 {navItems
                   .filter((i) => i.group === group)
@@ -87,17 +151,18 @@ export function AppShell({
                         type="button"
                         className="erp-sidebar-item"
                         data-active={item.id === activeNavId}
-                        title={collapsed ? item.label : undefined}
-                        onClick={() => onSelectNav(item.id)}
+                        onClick={() => {
+                          onSelectNav(item.id);
+                          if (collapsed && hoverPeek) {
+                            cancelHoverHide();
+                            setHoverPeek(false);
+                          }
+                        }}
                       >
                         <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
-                        {!collapsed ? (
-                          <>
-                            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
-                            {item.badge !== undefined && item.badge > 0 ? (
-                              <span className="erp-badge erp-tone-warning">{item.badge}</span>
-                            ) : null}
-                          </>
+                        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
+                        {item.badge !== undefined && item.badge > 0 ? (
+                          <span className="erp-badge erp-tone-warning">{item.badge}</span>
                         ) : null}
                       </button>
                     );
@@ -110,6 +175,17 @@ export function AppShell({
 
       <header className="erp-topbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+          {collapsed ? (
+            <ErpButton
+              roleVariant="ghost"
+              size="sm"
+              aria-label="Show sidebar navigation"
+              title="Pin sidebar open (or hover left edge to peek)"
+              onClick={toggleSidebar}
+            >
+              <Menu size={16} />
+            </ErpButton>
+          ) : null}
           <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>{settings.companyName}</span>
           <span className={`erp-env-pill ${settings.environment === 'PROD' ? 'erp-env-prod' : 'erp-env-uat'}`}>
             {settings.environment}
