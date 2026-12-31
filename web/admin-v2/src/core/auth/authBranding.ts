@@ -19,10 +19,19 @@ const BRAND_CACHE_KEY = 'jasvi.admin.v2.brandSnapshot';
 
 export const PUBLIC_BRAND_ASSET_URLS = {
   banner: '/api/authority/resources/BUSINESS_ASSET/application.brandImagePath',
+  bannerFallback: '/api/authority/resources/BUSINESS_ASSET/application.banner',
   mark: '/api/authority/resources/BUSINESS_ASSET/application.markImagePath',
+  markFallback: '/api/authority/resources/BUSINESS_ASSET/application.mark',
   companyLogoFallback: '/api/authority/resources/BUSINESS_ASSET/company.logoPath',
   background: '/api/authority/resources/BUSINESS_ASSET/application.backgroundImagePath',
+  backgroundFallback: '/api/authority/resources/BUSINESS_ASSET/application.background',
 } as const;
+
+export function bgOpacityClass(raw: number): string {
+  const clamped = clampBackgroundOpacity(raw);
+  const step = Math.round((clamped * 100) / 5) * 5;
+  return `auth-bg-op-${Math.max(10, Math.min(65, step))}`;
+}
 
 const DEFAULT_BRAND: BrandSettingsSnapshot = {
   companyName: '',

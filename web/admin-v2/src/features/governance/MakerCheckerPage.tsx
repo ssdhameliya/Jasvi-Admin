@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
@@ -16,6 +16,8 @@ import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { PostingFlowModal } from '../sales/components/PostingFlowModal';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import type { MakerCheckerRequestRow, MakerCheckerSummaryDto } from '../../core/api/governanceTypes';
@@ -81,10 +83,21 @@ export function MakerCheckerPage() {
   const [resubmitPayload, setResubmitPayload] = useState('');
   const [policyOpen, setPolicyOpen] = useState(false);
   const [policyDraft, setPolicyDraft] = useState<FullPolicyDto | null>(null);
+  const [postingDoc, setPostingDoc] = useState<{ type: string; no: string } | null>(null);
 
   const { session } = useAuth();
   const { pushToast } = useToast();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
   const qc = useQueryClient();
+
+  useEffect(() => {
+    const dl = consumeForView('maker-checker');
+    if (!dl) return;
+    setTab('PENDING');
+    if (dl.reference && dl.moduleKey && dl.moduleKey !== 'MAKER_CHECKER' && dl.moduleKey !== 'APPROVAL') {
+      setModuleFilter(dl.moduleKey);
+    }
+  }, [pending, consumeForView]);
 
   const summaryQuery = useQuery({
     queryKey: ['maker-checker', 'summary'],
@@ -202,6 +215,8 @@ export function MakerCheckerPage() {
           return (
             <ActionMenu items={[
               { id: 'diff', label: 'Old vs New Diff', icon: 'view', onSelect: () => setDiffRow(r) },
+              ...(r.documentRef ? [{ id: 'flow', label: 'View GL Flow', icon: 'ledger' as const, onSelect: () => setPostingDoc({ type: r.module ?? r.moduleKey ?? 'SALE', no: r.documentRef ?? '' }) }] : []),
+              ...(r.documentRef ? [{ id: 'open', label: 'Open Linked Doc', icon: 'link' as const, onSelect: () => openDeepLink({ moduleKey: r.module ?? r.moduleKey, reference: r.documentRef, source: 'Maker-Checker' }) }] : []),
               { id: 'app', label: 'Approve', icon: 'approve', disabled: !isPending, dividerBefore: true, onSelect: () => decisionMut.mutate({ id: r.id, action: 'approve' }) },
               { id: 'rev', label: 'Return for Revision', icon: 'edit', disabled: !isPending, onSelect: () => { setReason(''); setReasonModal({ kind: 'return-revision', row: r }); } },
               { id: 'rej', label: 'Reject', icon: 'reject', disabled: !isPending, onSelect: () => { setReason(''); setReasonModal({ kind: 'reject', row: r }); } },
@@ -478,6 +493,7 @@ export function MakerCheckerPage() {
           </div>
         )}
       </ModalFrame>
+      {postingDoc ? <PostingFlowModal open docType={postingDoc.type} docNo={postingDoc.no} onClose={() => setPostingDoc(null)} /> : null}
     </>
   );
 }

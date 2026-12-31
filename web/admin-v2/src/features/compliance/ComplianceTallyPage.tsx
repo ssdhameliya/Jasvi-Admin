@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ErpButton, ErpInput, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
@@ -6,6 +6,8 @@ import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { PostingFlowModal } from '../sales/components/PostingFlowModal';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { apiRequest, downloadAuthenticatedFile } from '../../core/api/httpClient';
 import type { Gstr2bMetricsDto, Gstr2bRecordDto, Gstr3bSummaryDto } from '../../core/api/bankingTypes';
 import { formatBusinessDate, formatBusinessDateTime, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
@@ -25,7 +27,20 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
   const [gstr1Sub, setGstr1Sub] = useState<Gstr1Sub>('B2B');
   const [period, setPeriod] = useState(defaultPeriod);
   const [inspected2b, setInspected2b] = useState<Gstr2bRecordDto | null>(null);
+  const [postingDoc, setPostingDoc] = useState<{ type: string; no: string } | null>(null);
   const { pushToast } = useToast();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
+
+  useEffect(() => {
+    const dl = consumeForView('eway-bill') ?? consumeForView('gst-compliance') ?? consumeForView('compliance') ?? consumeForView('tally-batches');
+    if (!dl) return;
+    if (dl.view === 'eway-bill') setTab('EWAY');
+    else if (dl.view === 'tally-batches') setTab('TALLY');
+    else if (dl.view === 'gst-compliance' || dl.view === 'compliance') setTab('GSTR2B');
+    if (dl.reference && (dl.reference.startsWith('IN/') || dl.reference.startsWith('PU/'))) {
+      setPostingDoc({ type: dl.reference.startsWith('PU/') ? 'PURCHASE' : 'SALE', no: dl.reference });
+    }
+  }, [pending, consumeForView]);
 
   const gstr2bQ = useQuery({
     queryKey: ['gst', '2b', period],
@@ -104,6 +119,12 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
               Post Monthly ITC Offset to GL
             </ErpButton>
           ) : null}
+          <ErpButton size="sm" roleVariant="secondary" icon="sales" onClick={() => openDeepLink({ moduleKey: 'CREDIT_NOTE', reference: '', source: 'GST Compliance' })}>
+            Credit Notes
+          </ErpButton>
+          <ErpButton size="sm" roleVariant="secondary" icon="purchase" onClick={() => openDeepLink({ moduleKey: 'DEBIT_NOTE', reference: '', source: 'GST Compliance' })}>
+            Debit Notes
+          </ErpButton>
           <ExportMenu
             onExportExcel={() => {
               if (tab === 'GSTR2B') {
@@ -320,6 +341,7 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
           );
         })()}
       </section>
+      {postingDoc ? <PostingFlowModal open docType={postingDoc.type} docNo={postingDoc.no} onClose={() => setPostingDoc(null)} /> : null}
     </div>
   );
 }

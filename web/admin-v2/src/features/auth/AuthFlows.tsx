@@ -20,6 +20,7 @@ import {
   type RegistrationReceipt,
   type RoleOptionDto,
 } from '../../core/auth/authApi';
+import { formatBusinessDateTime } from '../../core/clock/businessClock';
 import { QrCodePreview } from './AuthShell';
 
 const EMAIL_RE = /^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$/;
@@ -523,7 +524,7 @@ export function RegistrationFlow({
         email: email.trim(),
         requestedRole: role?.displayName ?? '',
         rejectionReason: '',
-        submittedAt: receiptRes.submittedAt ?? new Date().toLocaleString(),
+        submittedAt: receiptRes.submittedAt ?? formatBusinessDateTime(new Date()),
         reviewedAt: '',
         adminAlertsDispatched: Boolean(receiptRes.adminAlertsDispatched),
       };

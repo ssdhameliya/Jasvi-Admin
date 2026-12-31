@@ -11,6 +11,7 @@ import {
 import { ErpDataTable } from '../../../components/erp/ErpDataTable';
 import { KpiCardRow, type KpiCardItem } from '../../../components/erp/KpiCardRow';
 import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
+import { PostingFlowModal } from '../../sales/components/PostingFlowModal';
 import { apiRequest } from '../../../core/api/httpClient';
 import type { GodownTransactionDto, WarehouseSummaryDto } from '../../../core/api/inventoryTypes';
 import { formatBusinessDateTime, formatInr } from '../../../core/clock/businessClock';
@@ -30,6 +31,7 @@ export function GodownInspectionModal({
   const [typeFilter, setTypeFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [postingDoc, setPostingDoc] = useState<{ type: string; no: string } | null>(null);
 
   const txQ = useQuery({
     queryKey: ['inventory', 'godowns', warehouse?.warehouseId, 'transactions', fromDate, toDate],
@@ -123,6 +125,7 @@ export function GodownInspectionModal({
                 const t = row.original;
                 return (
                   <ActionMenu items={[
+                    ...(t.referenceNo ? [{ id: 'flow', label: 'View Posting Flow', icon: 'ledger' as const, onSelect: () => setPostingDoc({ type: t.entityType || t.type || 'SALE', no: t.referenceNo ?? '' }) }] : []),
                     ...(t.referenceNo ? [{ id: 'open', label: 'Open Original Document', icon: 'link' as const, onSelect: () => { onClose(); openDeepLink({ moduleKey: t.entityType || t.type || 'SALE', reference: t.referenceNo ?? '', source: 'Godown Inspection' }); } }] : []),
                   ]} />
                 );
@@ -133,6 +136,7 @@ export function GodownInspectionModal({
           emptyMessage="No transactions for this godown."
         />
       </div>
+      {postingDoc ? <PostingFlowModal open docType={postingDoc.type} docNo={postingDoc.no} onClose={() => setPostingDoc(null)} /> : null}
     </ModalFrame>
   );
 }

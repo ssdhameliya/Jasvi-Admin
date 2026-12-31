@@ -581,6 +581,62 @@ export async function refreshLicenseFromCloud(): Promise<Record<string, unknown>
   return res.data;
 }
 
+export interface LicensePlanDto {
+  code?: string;
+  tier?: string;
+  name?: string;
+  displayName?: string;
+  annualFee?: number;
+  maxUsers?: number;
+  validityDays?: number;
+  description?: string;
+}
+
+export interface LicenseCatalogDto {
+  supportPhone?: string;
+  supportEmail?: string;
+  upiVpa?: string;
+  payeeName?: string;
+  gstRate?: string | number;
+  plans?: LicensePlanDto[];
+}
+
+export interface LicenseUpiPayloadDto {
+  upiUri?: string;
+  vpa?: string;
+  payeeName?: string;
+  amount?: string;
+  machineId?: string;
+  note?: string;
+}
+
+export async function fetchLicenseCatalog(): Promise<LicenseCatalogDto> {
+  const res = await apiRequest<LicenseCatalogDto>('/api/license/catalog');
+  return res.data ?? {};
+}
+
+export async function fetchLicenseUpiPayload(amount: string): Promise<LicenseUpiPayloadDto> {
+  const res = await apiRequest<LicenseUpiPayloadDto>(`/api/license/upi-payload?amount=${encodeURIComponent(amount)}`);
+  return res.data ?? {};
+}
+
+export async function submitLicenseLead(payload: Record<string, unknown>): Promise<{
+  success?: boolean;
+  message?: string;
+  leadId?: number;
+  status?: string;
+  leadToken?: string;
+}> {
+  const res = await apiRequest<{
+    success?: boolean;
+    message?: string;
+    leadId?: number;
+    status?: string;
+    leadToken?: string;
+  }>('/api/license/self-register', { method: 'POST', body: payload });
+  return res.data ?? {};
+}
+
 export async function sendPreAuthAiChat(payload: {
   message: string;
   ticketId?: string;

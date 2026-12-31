@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../../components/erp/ErpControls';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
+import { PostingFlowModal } from './PostingFlowModal';
 import { apiRequest } from '../../../core/api/httpClient';
 import type { MasterPartyDto } from '../../../core/api/salesTypes';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
@@ -58,6 +59,7 @@ export function MultiBillReceiptModal({
   const [referenceNo, setReferenceNo] = useState('');
   const [notes, setNotes] = useState('');
   const [allocMap, setAllocMap] = useState<Record<number, string>>({});
+  const [postingDoc, setPostingDoc] = useState<{ type: string; no: string } | null>(null);
 
   const partiesQ = useQuery({
     queryKey: ['master', 'parties', documentType === 'SALE' ? 'CUSTOMER' : 'SUPPLIER'],
@@ -217,7 +219,10 @@ export function MultiBillReceiptModal({
             {bills.map((b) => (
               <div key={b.documentId} className="erp-card p-2.5 grid grid-cols-1 sm:grid-cols-6 gap-2 items-center">
                 <div className="sm:col-span-2">
-                  <div className="erp-mono font-bold erp-fg-primary">{b.invoiceNo}</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="erp-mono font-bold erp-fg-primary">{b.invoiceNo}</span>
+                    <ErpButton size="sm" roleVariant="ghost" icon="ledger" onClick={() => setPostingDoc({ type: documentType, no: b.invoiceNo })} />
+                  </div>
                   <div className="erp-fg-neutral">Date: {formatBusinessDate(b.invoiceDate)} • Due: {formatBusinessDate(b.dueDate)}</div>
                 </div>
                 <div>Total: <strong className="erp-mono">{formatInr(b.totalAmount)}</strong></div>
@@ -248,6 +253,7 @@ export function MultiBillReceiptModal({
           </ErpButton>
         </div>
       </form>
+      {postingDoc ? <PostingFlowModal open docType={postingDoc.type} docNo={postingDoc.no} onClose={() => setPostingDoc(null)} /> : null}
     </ModalFrame>
   );
 }

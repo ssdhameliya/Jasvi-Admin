@@ -149,7 +149,14 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
   const qc = useQueryClient();
   const { state: settings, isFlagEnabled, getSetting } = useSettings();
   const { session, hasPermission } = useAuth();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
+  useEffect(() => {
+    const dl = consumeForView('bank-statement');
+    if (dl?.reference) {
+      setSearchInput(dl.reference);
+      setSearch(dl.reference);
+    }
+  }, [pending, consumeForView]);
   const actor = session?.username ?? 'Admin';
 
   // RBAC aligned to Desktop BankStatementController + PermissionCatalog.java
@@ -933,6 +940,8 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
                       ...(canReconcile ? [{ id: 'unm', sectionLabel: 'REVERSAL', dividerBefore: true, label: 'Unmatch / Reverse', icon: 'return' as const, tone: 'danger' as const, onSelect: () => setReverseConfirmTx(tx) }] : []),
                     ]),
           { id: 'inbox', sectionLabel: 'APPROVALS', dividerBefore: true, label: 'Maker / Checker Inbox', icon: 'makerChecker', tone: 'warning', onSelect: () => openDeepLink({ moduleKey: 'MAKER_CHECKER', reference: '', source: 'Bank Statement' }) },
+          { id: 'sr-reg', sectionLabel: 'RETURNS', dividerBefore: true, label: 'Open Sales Returns', icon: 'return', tone: 'info', onSelect: () => openDeepLink({ moduleKey: 'SALES_RETURN', reference: '', source: 'Bank Statement' }) },
+          { id: 'pr-reg', label: 'Open Purchase Returns', icon: 'return', tone: 'orange', onSelect: () => openDeepLink({ moduleKey: 'PURCHASE_RETURN', reference: '', source: 'Bank Statement' }) },
         ];
         return <ActionMenu items={items} />;
       },

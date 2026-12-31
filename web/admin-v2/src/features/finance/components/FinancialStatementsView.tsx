@@ -9,7 +9,7 @@ import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { apiRequest } from '../../../core/api/httpClient';
 import type { ColumnarStatementDto, DrillDownResponseDto, ThreeTierStatementDto } from '../../../core/api/financeTypes';
 import { formatBusinessDate, formatInr, resolveDatePreset, todayBusinessIso } from '../../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../../core/export/exportCsv';
+import { triggerCsvDownload, triggerMultiSheetXlsxDownload } from '../../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../../core/export/exportRegister';
 import { useSettings } from '../../../core/settings/settingsStore';
 
@@ -196,6 +196,13 @@ export function FinancialStatementsView() {
   const isGlDrill = drillCategory ? GL_DRILL_CATEGORIES.has(drillCategory) : false;
 
   const exportPnl = () => triggerCsvDownload('financial-statements-pnl.csv', ['Classification', 'Code', 'Group', 'Amount'], pnlRows.map((r) => [r.name, r.code, r.group, r.amount]));
+  const exportWorkbookXlsx = () =>
+    triggerMultiSheetXlsxDownload('financial-statements-pack.xlsx', [
+      { sheetName: 'Profit & Loss', headers: ['Classification', 'Code', 'Group', 'Amount'], rows: pnlRows.map((r) => [r.name, r.code, r.group, r.amount]) },
+      { sheetName: 'Balance Sheet', headers: ['Account', 'Code', 'Category', 'Balance'], rows: bsRows.map((r) => [r.name, r.code, r.cat, r.bal]) },
+      { sheetName: 'Cash Flow', headers: ['Classification', 'Description', 'Amount'], rows: cashFlowRows.map((r) => [r.classification, r.description, r.amount]) },
+      { sheetName: 'Ratios', headers: ['Classification', 'Metric', 'Value', 'Benchmark', 'Status'], rows: ratioRows.map((r) => [r.cls, r.metric, r.val, r.bench, r.status]) },
+    ]);
   const exportPdf = () =>
     openPrintableRegisterPdf({
       title: `Financial Statements — ${tab}`,
@@ -226,7 +233,10 @@ export function FinancialStatementsView() {
             {comparePrior ? 'Comparing Prior Period' : 'Compare Prior Period'}
           </ErpButton>
         </div>
-        <ExportMenu onExportExcel={exportPnl} onExportPdf={exportPdf} />
+        <div className="flex flex-wrap gap-2">
+          <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportWorkbookXlsx}>4-Sheet Excel</ErpButton>
+          <ExportMenu onExportExcel={exportPnl} onExportPdf={exportPdf} />
+        </div>
       </div>
 
       {d?.comparison ? (

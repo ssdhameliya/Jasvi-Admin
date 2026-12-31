@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
@@ -45,7 +45,11 @@ export function RemindersPage() {
   const [snoozeDate, setSnoozeDate] = useState('');
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
+  useEffect(() => {
+    const dl = consumeForView('reminders');
+    if (dl?.reference) setSearch(dl.reference);
+  }, [pending, consumeForView]);
 
   const remindersQ = useQuery({
     queryKey: ['insights', 'reminders'],

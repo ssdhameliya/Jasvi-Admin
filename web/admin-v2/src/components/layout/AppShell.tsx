@@ -17,6 +17,12 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../../core/ui/ThemeProvider';
 import { useSettings } from '../../core/settings/settingsStore';
+import {
+  PUBLIC_BRAND_ASSET_URLS,
+  bgOpacityClass,
+  clampBackgroundOpacity,
+  loadCachedBrandSnapshot,
+} from '../../core/auth/authBranding';
 import { useWorkspaceTabs } from '../../core/navigation/workspaceTabs';
 import { formatBusinessDateTime } from '../../core/clock/businessClock';
 import { getIconEntry, type IconKey } from '../../core/ui/iconRegistry';
@@ -217,6 +223,18 @@ export function AppShell({
   const toggleGroup = (g: string) => {
     setExpandedGroups((prev) => ({ ...prev, [g]: !prev[g] }));
   };
+
+  const cachedBrand = loadCachedBrandSnapshot();
+  const [wsBgSrc, setWsBgSrc] = useState<string>(PUBLIC_BRAND_ASSET_URLS.background);
+  const [wsBgOk, setWsBgOk] = useState(true);
+  const bgEnabledRaw = (settings.values['application.backgroundEnabled'] ?? '').trim().toLowerCase();
+  const bgEnabled = bgEnabledRaw ? bgEnabledRaw !== 'false' && bgEnabledRaw !== 'no' : cachedBrand.backgroundEnabled;
+  const bgScopeRaw = (settings.values['application.backgroundScope'] ?? '').trim().toUpperCase();
+  const bgScope = bgScopeRaw === 'AUTH_ONLY' ? 'AUTH_ONLY' : bgScopeRaw === 'ALL_PANELS' ? 'ALL_PANELS' : cachedBrand.backgroundScope;
+  const bgOpacity = settings.values['application.backgroundOpacity']
+    ? clampBackgroundOpacity(settings.values['application.backgroundOpacity'])
+    : cachedBrand.backgroundOpacity;
+  const showWorkspaceBg = bgEnabled && bgScope === 'ALL_PANELS' && wsBgOk;
 
   return (
     <div className="erp-shell" data-collapsed={collapsed}>
@@ -453,7 +471,24 @@ export function AppShell({
         })}
       </div>
 
-      <main ref={mainRef} className="erp-main">{children}</main>
+      <main ref={mainRef} className="erp-main">
+        {showWorkspaceBg ? (
+          <img
+            src={wsBgSrc}
+            alt=""
+            aria-hidden="true"
+            className={`erp-main-bg-img ${bgOpacityClass(bgOpacity)}`}
+            onError={() => {
+              if (wsBgSrc === PUBLIC_BRAND_ASSET_URLS.background) {
+                setWsBgSrc(PUBLIC_BRAND_ASSET_URLS.backgroundFallback);
+              } else {
+                setWsBgOk(false);
+              }
+            }}
+          />
+        ) : null}
+        <div className="erp-main-content">{children}</div>
+      </main>
 
       <GlobalClassyLoadingOverlay />
 

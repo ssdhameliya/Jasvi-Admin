@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
@@ -102,7 +102,11 @@ export function DownloadsPage() {
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
+  useEffect(() => {
+    const dl = consumeForView('downloads');
+    if (dl?.reference) setSearch(dl.reference);
+  }, [pending, consumeForView]);
   const { state: settings } = useSettings();
 
   const metricsQ = useQuery({
