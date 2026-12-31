@@ -119,15 +119,24 @@ export function resolveDeepLinkTarget(input: {
   } else if (rawMod.includes('PURCH') || fxml.includes('purchaselist') || fxml.includes('purchasepayment') || upperRef.startsWith('PU/')) {
     view = 'purchases';
     canonical = 'PURCHASE';
-  } else if (rawMod.includes('ITEM') || rawMod.includes('INVENT') || fxml.includes('itemmaster') || fxml.includes('inventory') || upperRef.startsWith('ITM/')) {
+  } else if (rawMod.includes('INVENT') || fxml.includes('inventory')) {
+    view = 'inventory';
+    canonical = 'INVENTORY';
+  } else if (rawMod.includes('ITEM') || fxml.includes('itemmaster') || upperRef.startsWith('ITM/')) {
     view = 'items';
     canonical = 'ITEM';
+  } else if (rawMod.includes('IMPORT') || fxml.includes('import.fxml')) {
+    view = 'import';
+    canonical = 'IMPORT';
+  } else if (rawMod.includes('EXPENSE') || (rawMod === 'BANK' && upperRef === 'EXPENSE') || fxml.includes('bankexpense')) {
+    view = 'expense-entry';
+    canonical = 'EXPENSE';
+  } else if (rawMod === 'BANK_ENTRY') {
+    view = 'bank-entry';
+    canonical = 'BANK_ENTRY';
   } else if (rawMod.includes('BANK') || fxml.includes('bankstatement')) {
     view = 'bank-statement';
     canonical = 'BANK_STATEMENT';
-  } else if (rawMod.includes('EXPENSE') || fxml.includes('bankexpense')) {
-    view = 'expense-entry';
-    canonical = 'EXPENSE';
   } else if (rawMod.includes('FINANCE') || rawMod.includes('LEDGER')) {
     view = 'general-ledger';
     canonical = 'FINANCE';
@@ -170,6 +179,21 @@ export function resolveDeepLinkTarget(input: {
   } else if (rawMod.includes('USER') || fxml.includes('useraccess')) {
     view = 'access';
     canonical = 'USER';
+  } else if (rawMod.includes('COMMUNICAT') || fxml.includes('communicationcenter')) {
+    view = 'collab';
+    canonical = 'COMMUNICATION';
+  } else if (rawMod.includes('MASTER') || fxml.includes('masterdata')) {
+    view = 'masters';
+    canonical = 'MASTER';
+  } else if (rawMod.includes('SUPERADMIN') || rawMod.includes('CLIENT_REGISTRY') || rawMod.includes('LICENSE') || fxml.includes('clientregistry')) {
+    view = 'superadmin';
+    canonical = 'SUPERADMIN';
+  } else if (rawMod.includes('SETTING') || fxml.includes('settings.fxml')) {
+    view = 'settings';
+    canonical = 'SETTINGS';
+  } else if (rawMod.includes('PROFILE') || fxml.includes('profile.fxml')) {
+    view = 'profile';
+    canonical = 'PROFILE';
   }
 
   if (!view) return null;

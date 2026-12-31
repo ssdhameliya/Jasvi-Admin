@@ -283,20 +283,34 @@ export function InventoryGodownPage() {
     [allItems]
   );
 
-  const stockInGodownCodes = useMemo(() => {
+  const stockByGodownCode = useMemo(() => {
     if (!godownFilter) return null;
-    return new Set((stockQ.data ?? []).filter((s) => String(s.warehouseId) === godownFilter).map((s) => s.itemCode));
+    const map = new Map<string, GodownStockRowDto>();
+    for (const s of stockQ.data ?? []) {
+      if (String(s.warehouseId) === godownFilter) map.set(s.itemCode, s);
+    }
+    return map;
   }, [godownFilter, stockQ.data]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return allItems.filter((it) => {
-      if (categoryFilter && (it.category ?? '') !== categoryFilter) return false;
-      if (stockInGodownCodes && !stockInGodownCodes.has(it.itemCode)) return false;
-      if (statusFilter && stockStatusOf(it) !== statusFilter) return false;
-      return !q || `${it.itemCode} ${it.description} ${it.hsn ?? ''} ${it.location ?? ''}`.toLowerCase().includes(q);
-    });
-  }, [allItems, search, categoryFilter, stockInGodownCodes, statusFilter]);
+    return allItems
+      .filter((it) => {
+        if (categoryFilter && (it.category ?? '') !== categoryFilter) return false;
+        if (stockByGodownCode && !stockByGodownCode.has(it.itemCode)) return false;
+        if (statusFilter && stockStatusOf(it) !== statusFilter) return false;
+        return !q || `${it.itemCode} ${it.description} ${it.hsn ?? ''} ${it.location ?? ''}`.toLowerCase().includes(q);
+      })
+      .map((it) => {
+        const gs = stockByGodownCode?.get(it.itemCode);
+        if (!gs) return it;
+        return {
+          ...it,
+          openingStock: Number(gs.quantity ?? it.openingStock ?? 0),
+          location: gs.rackBin ? `${gs.warehouseName ?? ''} (${gs.rackBin})`.trim() : gs.warehouseName ?? it.location,
+        };
+      });
+  }, [allItems, search, categoryFilter, stockByGodownCode, statusFilter]);
 
   const inStockCnt = allItems.filter((i) => stockStatusOf(i) === 'IN_STOCK').length;
   const lowCnt = allItems.filter((i) => stockStatusOf(i) === 'LOW_STOCK').length;

@@ -38,13 +38,13 @@ export function BarcodeStudioPage() {
   const salesPickerQ = useQuery({
     queryKey: ['barcode', 'order-picker', 'sales'],
     enabled: orderPickerOpen,
-    queryFn: async ({ signal }) => (await apiRequest<{ id: number; invoiceNo?: string; customerName?: string }[]>('/api/operations/sales', { signal })).data ?? [],
+    queryFn: async ({ signal }) => (await apiRequest<{ id: number; invoiceNo?: string; customerName?: string; customer?: { name?: string } }[]>('/api/operations/sales', { signal })).data ?? [],
   });
 
   const purchPickerQ = useQuery({
     queryKey: ['barcode', 'order-picker', 'purchases'],
     enabled: orderPickerOpen,
-    queryFn: async ({ signal }) => (await apiRequest<{ id: number; invoiceNo?: string; supplierName?: string }[]>('/api/operations/purchases', { signal })).data ?? [],
+    queryFn: async ({ signal }) => (await apiRequest<{ id: number; invoiceNo?: string; supplierName?: string; supplier?: { name?: string } }[]>('/api/operations/purchases', { signal })).data ?? [],
   });
 
   const itemsQuery = useQuery({
@@ -197,8 +197,8 @@ export function BarcodeStudioPage() {
           <ErpInput placeholder="Search invoice number or party name..." value={orderSearch} onChange={(e) => setOrderSearch(e.target.value)} />
           <div className="max-h-72 overflow-y-auto space-y-1.5">
             {[
-              ...(salesPickerQ.data ?? []).map((s) => ({ key: `S-${s.id}`, kind: 'SALE', doc: s.invoiceNo || String(s.id), party: s.customerName || '—' })),
-              ...(purchPickerQ.data ?? []).map((p) => ({ key: `P-${p.id}`, kind: 'PURCHASE', doc: p.invoiceNo || String(p.id), party: p.supplierName || '—' })),
+              ...(salesPickerQ.data ?? []).map((s) => ({ key: `S-${s.id}`, kind: 'SALE', doc: s.invoiceNo || String(s.id), party: s.customer?.name || s.customerName || '—' })),
+              ...(purchPickerQ.data ?? []).map((p) => ({ key: `P-${p.id}`, kind: 'PURCHASE', doc: p.invoiceNo || String(p.id), party: p.supplier?.name || p.supplierName || '—' })),
             ]
               .filter((r) => !orderSearch.trim() || `${r.doc} ${r.party} ${r.kind}`.toLowerCase().includes(orderSearch.trim().toLowerCase()))
               .slice(0, 60)

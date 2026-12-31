@@ -79,11 +79,11 @@ export function FinancialStatementsView() {
   }, [d, rev, cogs, gp, np]);
 
   const bsRows = useMemo(() => [
-    ...(d?.balanceSheet?.currentAssets ?? []).map((a, i) => ({ id: `ca-${i}`, name: a.accountName ?? '', code: a.accountCode ?? '', cat: 'CURRENT ASSET', bal: Number(a.balance ?? 0), drill: 'DEBTORS' })),
-    ...(d?.balanceSheet?.nonCurrentAssets ?? []).map((a, i) => ({ id: `nca-${i}`, name: a.accountName ?? '', code: a.accountCode ?? '', cat: 'FIXED ASSET', bal: Number(a.balance ?? 0), drill: 'FIXED_ASSETS' })),
-    ...(d?.balanceSheet?.currentLiabilities ?? []).map((a, i) => ({ id: `cl-${i}`, name: a.accountName ?? '', code: a.accountCode ?? '', cat: 'CURRENT LIABILITY', bal: Number(a.balance ?? 0), drill: 'CREDITORS' })),
-    ...(d?.balanceSheet?.nonCurrentLiabilities ?? []).map((a, i) => ({ id: `ncl-${i}`, name: a.accountName ?? '', code: a.accountCode ?? '', cat: 'LONG-TERM LIABILITY', bal: Number(a.balance ?? 0), drill: 'BORROWINGS' })),
-    ...(d?.balanceSheet?.equityAccounts ?? []).map((a, i) => ({ id: `eq-${i}`, name: a.accountName ?? '', code: a.accountCode ?? '', cat: 'EQUITY & CAPITAL', bal: Number(a.balance ?? 0), drill: 'CAPITAL' })),
+    ...(d?.balanceSheet?.currentAssets ?? []).map((a, i) => ({ id: `ca-${i}`, name: a.accountName ?? '', code: a.accountCode ?? '', cat: 'CURRENT ASSET', bal: Number(a.amount ?? a.balance ?? 0), drill: 'DEBTORS' })),
+    ...(d?.balanceSheet?.nonCurrentAssets ?? []).map((a, i) => ({ id: `nca-${i}`, name: a.accountName ?? '', code: a.accountCode ?? '', cat: 'FIXED ASSET', bal: Number(a.amount ?? a.balance ?? 0), drill: 'FIXED_ASSETS' })),
+    ...(d?.balanceSheet?.currentLiabilities ?? []).map((a, i) => ({ id: `cl-${i}`, name: a.accountName ?? '', code: a.accountCode ?? '', cat: 'CURRENT LIABILITY', bal: Number(a.amount ?? a.balance ?? 0), drill: 'CREDITORS' })),
+    ...(d?.balanceSheet?.nonCurrentLiabilities ?? []).map((a, i) => ({ id: `ncl-${i}`, name: a.accountName ?? '', code: a.accountCode ?? '', cat: 'LONG-TERM LIABILITY', bal: Number(a.amount ?? a.balance ?? 0), drill: 'BORROWINGS' })),
+    ...(d?.balanceSheet?.equityAccounts ?? []).map((a, i) => ({ id: `eq-${i}`, name: a.accountName ?? '', code: a.accountCode ?? '', cat: 'EQUITY & CAPITAL', bal: Number(a.amount ?? a.balance ?? 0), drill: 'CAPITAL' })),
   ], [d]);
 
   const ratioRows = useMemo(() => {
@@ -176,11 +176,16 @@ export function FinancialStatementsView() {
         />
       ) : tab === 'CASHFLOW' ? (
         <ErpDataTable
-          data={(d?.cashFlow?.lines ?? []).map((l, i) => ({ ...l, id: i }))}
+          data={(d?.cashFlow?.lines ?? []).map((l, i) => ({
+            id: i,
+            classification: l.accountGroup ?? l.classification ?? '—',
+            description: l.accountName ?? l.description ?? '—',
+            amount: Number(l.amount ?? 0),
+          }))}
           columns={[
             { accessorKey: 'classification', header: 'Classification' },
             { accessorKey: 'description', header: 'Description' },
-            { accessorKey: 'amount', header: 'Amount (₹)', cell: ({ row }) => <span className="erp-mono font-bold">{formatInr(row.original.amount ?? 0)}</span>, meta: { align: 'right' } },
+            { accessorKey: 'amount', header: 'Amount (₹)', cell: ({ row }) => <span className="erp-mono font-bold">{formatInr(row.original.amount)}</span>, meta: { align: 'right' } },
           ]}
         />
       ) : tab === 'RATIOS' ? (

@@ -170,9 +170,9 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
             <div className="erp-field-hint">Applies across all 20 templates unless overridden per template in Email Templates Studio.</div>
           </div>
           <ErpToggleSwitch
-            checked={flagOn('email.signature.enabled', true)}
-            onChange={(v) => saveImmediate('email.signature.enabled', String(v))}
-            label={`Email Signature: ${flagOn('email.signature.enabled', true) ? 'ON' : 'OFF'}`}
+            checked={flagOn('email.signature.attachToEmail', true)}
+            onChange={(v) => saveImmediate('email.signature.attachToEmail', String(v))}
+            label={`Email Signature: ${flagOn('email.signature.attachToEmail', true) ? 'ON' : 'OFF'}`}
             tone="primary"
           />
         </div>
@@ -192,9 +192,9 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
               <ErpTextarea
                 id="em-sig-text"
                 rows={2}
-                value={getVal(values, draft, 'email.signature.text')}
+                value={getVal(values, draft, 'email.signature')}
                 placeholder="Warm regards,\nSales Team — Jasvi Industries"
-                onChange={(e) => setField('email.signature.text', e.target.value)}
+                onChange={(e) => setField('email.signature', e.target.value)}
               />
             </FormField>
           </div>

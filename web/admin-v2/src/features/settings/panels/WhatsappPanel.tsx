@@ -265,9 +265,9 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
           </div>
           <div className="flex flex-wrap gap-3">
             <ErpToggleSwitch
-              checked={isBool(getVal(values, draft, 'whatsapp.signature.enabled', 'false'), false)}
-              onChange={(v) => saveImmediate('whatsapp.signature.enabled', String(v))}
-              label={`Signature: ${isBool(getVal(values, draft, 'whatsapp.signature.enabled', 'false'), false) ? 'ON' : 'OFF'}`}
+              checked={isBool(getVal(values, draft, 'email.signature.attachToWhatsapp', 'false'), false)}
+              onChange={(v) => saveImmediate('email.signature.attachToWhatsapp', String(v))}
+              label={`Signature: ${isBool(getVal(values, draft, 'email.signature.attachToWhatsapp', 'false'), false) ? 'ON' : 'OFF'}`}
               tone="primary"
             />
             <ErpToggleSwitch
@@ -282,9 +282,9 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
           <ErpTextarea
             id="wa-sig-text"
             rows={2}
-            value={getVal(values, draft, 'whatsapp.signature.text')}
+            value={getVal(values, draft, 'email.signature')}
             placeholder="Sent via Jasvi Industries ERP"
-            onChange={(e) => setField('whatsapp.signature.text', e.target.value)}
+            onChange={(e) => setField('email.signature', e.target.value)}
           />
         </FormField>
       </div>

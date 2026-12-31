@@ -300,14 +300,14 @@ function AuthenticatedShell({
       { id: 'settings', label: 'Settings', icon: 'settings', onSelect: () => navigateView('settings') },
       { id: 'backup-restore', label: 'Backup & Restore', icon: 'database', onSelect: () => navigateView('backup-restore') },
       { id: 'downloads', label: 'Downloads & Transfers', icon: 'export', onSelect: () => navigateView('downloads') },
+      ...(isSuperAdmin || isAdmin
+        ? [{ id: 'remote-gateway', label: 'Remote Branch Gateway...', icon: 'transfer' as const, onSelect: () => navigateView('remote-access') }]
+        : []),
       ...(isSuperAdmin
-        ? [
-            { id: 'remote-gateway', label: 'Remote Branch Gateway...', icon: 'transfer' as const, onSelect: () => navigateView('remote-access') },
-            { id: 'telemetry', label: 'Server Telemetry', icon: 'activity' as const, onSelect: () => navigateView('server-telemetry') },
-          ]
+        ? [{ id: 'telemetry', label: 'Server Telemetry', icon: 'activity' as const, onSelect: () => navigateView('server-telemetry') }]
         : []),
       { id: 'reminders', label: 'Reminder Center', icon: 'clock', onSelect: () => navigateView('reminders') },
-      ...(isAdmin || hasPermission('USER_ACCESS.VIEW')
+      ...(canViewUsers
         ? [{ id: 'user-access', label: 'User Access', icon: 'userCheck' as const, onSelect: () => navigateView('access') }]
         : []),
       { id: 'data-import', label: 'Data Import', icon: 'import', onSelect: () => navigateView('import') },
@@ -316,7 +316,7 @@ function AuthenticatedShell({
       { id: 'logout', label: 'Logout', icon: 'logout', dividerBefore: true, onSelect: onLogout }
     );
     return items;
-  }, [isSuperAdmin, isAdmin, hasPermission, navigateView, onLogout]);
+  }, [isSuperAdmin, isAdmin, canViewUsers, navigateView, onLogout]);
 
   const shortcuts = useMemo(
     () => ({

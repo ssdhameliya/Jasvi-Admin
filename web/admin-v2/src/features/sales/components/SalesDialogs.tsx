@@ -35,7 +35,7 @@ interface MasterLookupItem {
 export interface EmailDispatchProps {
   open: boolean;
   onClose: () => void;
-  entityType: 'SALE' | 'PURCHASE' | 'QUOTATION' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'ENQUIRY';
+  entityType: 'SALE' | 'PURCHASE' | 'QUOTATION' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'ENQUIRY' | 'PAYMENT';
   entityId: number;
   referenceNo: string;
   defaultRecipient?: string;
@@ -1095,8 +1095,8 @@ export function PaymentHistoryList({
         },
       });
     },
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: 'Payment Updated' });
+    onSuccess: (res) => {
+      pushToast({ tone: res?.staged ? 'warning' : 'success', title: res?.staged ? 'Sent for Maker/Checker Approval' : 'Payment Updated', body: res?.staged?.userMessage });
       setEditing(null);
       void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });
@@ -1108,8 +1108,8 @@ export function PaymentHistoryList({
 
   const removeProofMut = useMutation({
     mutationFn: async (paymentId: number) => apiRequest(`/api/support/payments/${paymentId}/attachment-file`, { method: 'DELETE' }),
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: 'Proof Removed' });
+    onSuccess: (res) => {
+      pushToast({ tone: res.staged ? 'warning' : 'success', title: res.staged ? 'Sent for Maker/Checker Approval' : 'Proof Removed', body: res.staged?.userMessage });
       void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
       onRefresh?.();
     },
@@ -1174,6 +1174,8 @@ export function PaymentHistoryList({
               size="sm"
               roleVariant="edit"
               icon="edit"
+              disabled={(p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION'}
+              title={(p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION' ? 'Reverse bank match in Bank Statement to edit' : undefined}
               onClick={() => {
                 setEditing(p);
                 setEditDate(p.date ?? '');
@@ -1203,7 +1205,14 @@ export function PaymentHistoryList({
                 >
                   Proof
                 </ErpButton>
-                <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => removeProofMut.mutate(p.id)}>
+                <ErpButton
+                  size="sm"
+                  roleVariant="delete"
+                  icon="delete"
+                  disabled={(p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION'}
+                  title={(p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION' ? 'Reverse bank match in Bank Statement to modify proof' : undefined}
+                  onClick={() => removeProofMut.mutate(p.id)}
+                >
                   Remove Proof
                 </ErpButton>
               </>
@@ -1237,7 +1246,7 @@ export function PaymentHistoryList({
         <EmailDispatchModal
           open
           onClose={() => setEmailPay(null)}
-          entityType={documentType === 'PURCHASE' ? 'PURCHASE' : 'SALE'}
+          entityType="PAYMENT"
           entityId={emailPay.id}
           referenceNo={emailPay.paymentReference ?? documentNo}
           defaultRecipient={partyEmail}

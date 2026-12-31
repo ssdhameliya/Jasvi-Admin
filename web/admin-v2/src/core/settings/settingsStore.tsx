@@ -29,8 +29,8 @@ export const CORE_MODULE_FLAGS = [
   'module.bankRules.promptSaveOnAction',
   'module.einvoice.liveApi',
   'module.eway.automation',
-  'module.godown.perLineAllocation',
-  'module.sale.autoGodownSwitchPrompt',
+  'inventory.line_godown.enabled',
+  'inventory.sale.godown_transfer_prompt',
 ] as const;
 
 export const MAKER_CHECKER_FLAGS = [
@@ -76,8 +76,8 @@ const SettingsContext = createContext<SettingsContextValue | null>(null);
 function normalizeDatePattern(raw: string | undefined): ClockConfig['datePattern'] | undefined {
   if (!raw) return undefined;
   const up = raw.trim().toUpperCase();
-  if (up === 'DD-MM-YYYY' || up === 'DD/MM/YYYY' || up === 'YYYY-MM-DD' || up === 'MM/DD/YYYY') return up;
-  if (up.includes('DD MMM')) return 'DD-MM-YYYY';
+  if (up === 'DD-MM-YYYY' || up === 'DD/MM/YYYY' || up === 'YYYY-MM-DD' || up === 'MM/DD/YYYY' || up === 'DD MMM YYYY') return up;
+  if (up.includes('DD MMM')) return 'DD MMM YYYY';
   return undefined;
 }
 

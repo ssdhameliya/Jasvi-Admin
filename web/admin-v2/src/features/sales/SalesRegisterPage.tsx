@@ -981,7 +981,7 @@ export function SalesRegisterPage({
             ...(!isInactiveSale(detail) && !isApprovalLockedSale(detail) && saleDueAmount(detail) > 0.009
               ? [{ id: 'pay', label: 'Record Payment', icon: 'payment' as const, roleVariant: 'save' as const, onClick: () => setPaymentSale(detail) }]
               : []),
-            ...(canReturn && !isInactiveSale(detail) && !isApprovalLockedSale(detail)
+            ...(canReturn && isReturnEligibleSale(detail, settlementByInvoice.get(detail.invoiceNo))
               ? [{ id: 'ret', label: 'Sales Return', icon: 'return' as const, roleVariant: 'warning' as const, onClick: () => setReturnSale(detail) }]
               : []),
             { id: 'pdf', label: 'Tax Invoice PDF', icon: 'pdf', roleVariant: 'export', onClick: () => setPreviewDocNo(detail.invoiceNo) },

@@ -471,4 +471,45 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(bs).toContain('erp-w-search-md');
     expect(bs).toContain('erp-w-filter-md');
   });
+
+  it('Wave 1 P0 parity: exact server DTOs, canonical keys, cache invalidation, snooze, and deep links', () => {
+    const ss = readSrc('core/settings/settingsStore.tsx');
+    expect(ss).toContain("'inventory.line_godown.enabled'");
+    expect(ss).toContain("'inventory.sale.godown_transfer_prompt'");
+    expect(ss).toContain("return 'DD MMM YYYY'");
+
+    const pe = readSrc('features/purchases/PurchaseEditorPage.tsx');
+    expect(pe).toContain("useLookupValues('CHARGES')");
+    expect(pe).not.toContain("useLookupValues('CHARGE_TYPE')");
+
+    const md = readSrc('features/masters/MasterDataPage.tsx');
+    expect(md).toContain("queryKey: ['lookup']");
+    expect(md).toContain("queryKey: ['reference-formats']");
+
+    const app = readSrc('App.tsx');
+    expect(app).not.toContain("hasPermission('USER_ACCESS.VIEW')");
+
+    const sd = readSrc('features/sales/components/SalesDialogs.tsx');
+    expect(sd).toContain('entityType="PAYMENT"');
+    expect(sd).toContain('BANK_RECONCILIATION');
+
+    const hub = readSrc('features/superadmin/ClientRegistryHubs.tsx');
+    expect(hub).toContain("'SALES_PDF'");
+    expect(hub).toContain("'PURCHASE_EXCEL'");
+
+    const rem = readSrc('features/reminders/RemindersPage.tsx');
+    expect(rem).toContain('/status?status=SNOOZED&snoozedUntil=');
+    expect(rem).toContain('addDaysToIso');
+    expect(rem).not.toContain('window.confirm');
+
+    const fs = readSrc('features/finance/components/FinancialStatementsView.tsx');
+    expect(fs).toContain('a.amount ?? a.balance');
+    expect(fs).toContain('l.accountGroup ?? l.classification');
+
+    const comp = readSrc('features/compliance/ComplianceTallyPage.tsx');
+    expect(comp).toContain('g.outwardIgst');
+    expect(comp).toContain('o.toPartyName');
+    expect(comp).toContain('o.batchReference');
+    expect(comp).toContain("'documents'");
+  });
 });

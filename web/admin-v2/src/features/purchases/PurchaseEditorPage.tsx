@@ -97,7 +97,7 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
 
   const paymentTermsQ = useLookupValues('PAYMENT_TERMS');
   const gstTypesQ = useLookupValues('GST_TYPE');
-  const chargeTypesQ = useLookupValues('CHARGE_TYPE');
+  const chargeTypesQ = useLookupValues('CHARGES');
   const transportersQ = useLookupValues('TRANSPORTER');
 
   const resolvedNextNo =
@@ -382,22 +382,31 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
           pendingApprovalPaymentAmount: Number(initialPurchase?.pendingApprovalPaymentAmount ?? 0),
         },
       });
+      let attachmentWarning: string | undefined;
       if (pendingAttachment && saved.data?.id && saved.data.id > 0 && !saved.staged) {
-        await uploadBinary(
-          `/api/support/documents/PURCHASE/${saved.data.id}/attachment-file?rowVersion=${saved.data.rowVersion ?? 0}`,
-          pendingAttachment,
-          pendingAttachment.name
-        ).catch(() => undefined);
+        try {
+          await uploadBinary(
+            `/api/support/documents/PURCHASE/${saved.data.id}/attachment-file?rowVersion=${saved.data.rowVersion ?? 0}`,
+            pendingAttachment,
+            pendingAttachment.name
+          );
+        } catch (attErr) {
+          attachmentWarning = `Purchase saved, but attachment upload failed: ${attErr instanceof Error ? attErr.message : 'Error'}`;
+        }
+      } else if (pendingAttachment && saved.staged) {
+        attachmentWarning = 'Purchase staged for Maker/Checker approval. Attach file after approval.';
       }
-      return saved;
+      return { saved, attachmentWarning };
     },
-    onSuccess: (res) => {
+    onSuccess: ({ saved: res, attachmentWarning }) => {
       pushToast({
-        tone: res.staged ? 'warning' : 'success',
-        title: res.staged ? 'Staged (HTTP 202)' : isEdit ? 'Purchase Updated' : 'Purchase Saved',
-        body: res.staged?.userMessage ?? res.data?.invoiceNo,
+        tone: res.staged || attachmentWarning ? 'warning' : 'success',
+        title: res.staged ? 'Staged (HTTP 202)' : attachmentWarning ? 'Purchase Saved (Attachment Warning)' : isEdit ? 'Purchase Updated' : 'Purchase Saved',
+        body: attachmentWarning ?? res.staged?.userMessage ?? res.data?.invoiceNo,
       });
       void qc.invalidateQueries({ queryKey: ['operations', 'purchases'] });
+      void qc.invalidateQueries({ queryKey: ['supplier-360'] });
+      void qc.invalidateQueries({ queryKey: ['inventory'] });
       onDone();
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Save Failed', body: err instanceof Error ? err.message : 'Error' }),

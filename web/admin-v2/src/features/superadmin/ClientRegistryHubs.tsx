@@ -363,14 +363,14 @@ export function PlanActionHubModal({
 }
 
 const TEMPLATE_OPS = [
-  'SALE',
-  'PURCHASE',
-  'QUOTATION',
-  'SALES_RETURN',
-  'PURCHASE_RETURN',
-  'CREDIT_NOTE',
-  'DEBIT_NOTE',
-  'PAYMENT_RECEIPT',
+  'SALES_PDF',
+  'PURCHASE_PDF',
+  'QUOTATION_PDF',
+  'RETURNS_PDF',
+  'SALES_EXCEL',
+  'PURCHASE_EXCEL',
+  'QUOTATION_EXCEL',
+  'RETURNS_EXCEL',
 ] as const;
 
 export function LinkTemplatesModal({
