@@ -131,7 +131,7 @@ export function resolveDeepLinkTarget(input: {
   } else if (rawMod.includes('EXPENSE') || (rawMod === 'BANK' && upperRef === 'EXPENSE') || fxml.includes('bankexpense')) {
     view = 'expense-entry';
     canonical = 'EXPENSE';
-  } else if (rawMod === 'BANK_ENTRY') {
+  } else if (rawMod === 'BANK_ENTRY' || (rawMod === 'BANK' && upperRef === 'BANK_ENTRY')) {
     view = 'bank-entry';
     canonical = 'BANK_ENTRY';
   } else if (rawMod.includes('BANK') || fxml.includes('bankstatement')) {

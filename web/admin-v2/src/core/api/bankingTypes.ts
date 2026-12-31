@@ -376,6 +376,17 @@ export interface FinanceMetricsDto {
   pendingReconcileAmount?: number;
 }
 
+export interface BankLinkDto {
+  allocationId?: number;
+  statementTransactionId?: number;
+  bankTransactionDate?: string;
+  bankReference?: string;
+  allocatedAmount?: number;
+  financeEntryId?: number;
+  financeVoucherNo?: string;
+  createdAt?: string;
+}
+
 export interface PurchaseReconSupplierDto {
   id?: number;
   reference?: string;
@@ -390,6 +401,8 @@ export interface PurchaseReconSupplierDto {
   source?: string;
   reconCount?: number;
   rowVersion?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface PurchaseReconDto {
@@ -401,6 +414,7 @@ export interface PurchaseReconDto {
   supplierGstin?: string;
   supplierInvoiceNo?: string;
   invoiceDate?: string;
+  financialYear?: string;
   taxableValue?: number;
   cgst?: number;
   sgst?: number;
@@ -414,7 +428,13 @@ export interface PurchaseReconDto {
   status?: string;
   source?: string;
   notes?: string;
+  importBatchId?: number | null;
+  sourceSheet?: string;
+  sourceRow?: number | null;
   rowVersion?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  bankLinks?: BankLinkDto[];
 }
 
 export interface PurchaseReconPageDto {

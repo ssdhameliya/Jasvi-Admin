@@ -286,7 +286,7 @@ export function BankImportWizardModal({
             debit: r.debit,
             credit: r.credit,
             balance: r.balance,
-            transactionFingerprint: `${workbook.sha256.slice(0, 12)}-${r.rowNo}-${r.transactionDate}-${r.debit}-${r.credit}`,
+            transactionFingerprint: `${r.transactionDate}|${r.debit}|${r.credit}|${r.reference.trim().toUpperCase()}|${r.description.trim().toUpperCase().slice(0, 80)}`,
           })),
         },
       })).data ?? null;
@@ -397,7 +397,7 @@ export function BankImportWizardModal({
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <FormField label="Select Statement File (.xlsx / .xls / .csv)" htmlFor="biw-file">
-              <ErpInput id="biw-file" type="file" accept=".xlsx,.xls,.csv,.pdf" onChange={(e) => { void handleFilePick(e.target.files?.[0]); }} />
+              <ErpInput id="biw-file" type="file" accept=".xlsx,.xls,.csv" onChange={(e) => { void handleFilePick(e.target.files?.[0]); }} />
             </FormField>
             {workbook ? (
               <div className="flex flex-wrap items-center gap-2 pt-4">
