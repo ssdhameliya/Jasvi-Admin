@@ -400,7 +400,10 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(bnk).toContain('ReconSupplierView');
     expect(bnk).not.toContain('WorkspaceSplitTemplate');
 
-    const bs = readSrc('features/banking/components/BankStatementView.tsx');
+    const bs =
+      readSrc('features/banking/components/BankStatementView.tsx') +
+      readSrc('features/banking/components/BankActionModals.tsx') +
+      readSrc('features/banking/components/BankImportWizardModal.tsx');
     expect(bs).toContain('sourceFileName');
     expect(bs).toContain('/api/bank-statements/rules');
     expect(bs).toContain('/api/bank-statements/gl-mappings');

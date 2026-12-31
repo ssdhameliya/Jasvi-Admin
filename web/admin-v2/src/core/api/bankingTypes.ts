@@ -30,11 +30,24 @@ export interface BankBatchPageDto {
   totalPages: number;
 }
 
+export interface BankAllocationDto {
+  allocationId?: number;
+  targetType?: string;
+  targetId?: number;
+  documentNo?: string;
+  allocatedAmount?: number;
+  roundingAdjustment?: number;
+  paymentRecordId?: number;
+  paymentReference?: string;
+  financeEntryId?: number;
+}
+
 export interface BankTransactionDto {
   id: number;
   importId?: number;
   statementReference?: string;
   sourceRowNumber?: number;
+  transactionTimestamp?: string;
   transactionDate?: string;
   valueDate?: string;
   description?: string;
@@ -52,6 +65,7 @@ export interface BankTransactionDto {
   linkedTargetType?: string;
   linkedTargetId?: number | null;
   linkedDocumentNo?: string;
+  linkedAllocations?: BankAllocationDto[];
   rowVersion?: number;
   channel?: string;
   notes?: string;
@@ -139,6 +153,11 @@ export interface BankCandidateDto {
   outstanding?: number;
   confidence?: number;
   matchReason?: string;
+  taxableAmount?: number;
+  suggestedTdsAmount?: number;
+  suggestedTdsLabel?: string;
+  suggestedRounding?: number;
+  splitAllocations?: { targetType: string; targetId: number; amount: number }[];
 }
 
 export interface BankRuleDto {
@@ -158,6 +177,137 @@ export interface BankRuleDto {
   active?: boolean;
   hitCount?: number;
   lastMatchedAt?: string;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  minAmount?: number | null;
+  maxAmount?: number | null;
+  channelFilter?: string;
+  bankAccountFilter?: string;
+  targetPartyId?: number | null;
+  targetContraAccount?: string;
+}
+
+export interface BankSourceDto {
+  fileName?: string;
+  fingerprint?: string;
+  csvContent?: string;
+}
+
+export interface BankContinuityCheckResult {
+  hasPriorBatch?: boolean;
+  priorBatchId?: number;
+  priorBatchRef?: string;
+  priorFrom?: string;
+  priorTo?: string;
+  priorClosingBalance?: number;
+  gapDays?: number;
+  overlapDetected?: boolean;
+  balanceMismatch?: boolean;
+  balanceDifference?: number;
+  severity?: string;
+  warnings?: string[];
+}
+
+export interface BankImportResultDto {
+  batch?: BankBatchDto;
+  importedRows?: number;
+  duplicateRows?: number;
+  alreadyImported?: boolean;
+}
+
+export interface BankLinkageItemDto {
+  statementTransactionId?: number;
+  statementReference?: string;
+  bankName?: string;
+  bankAccount?: string;
+  transactionDate?: string;
+  originalReference?: string;
+  debitAmount?: number;
+  creditAmount?: number;
+  financeEntryId?: number;
+  financeVoucherNo?: string;
+  financeVoucherType?: string;
+  targetType?: string;
+  targetId?: number;
+  documentNo?: string;
+  paymentRecordId?: number;
+  paymentReference?: string;
+  settledBy?: string;
+  allocatedAmount?: number;
+  status?: string;
+}
+
+export interface BankDocumentLinkageDto {
+  linked?: boolean;
+  queryType?: string;
+  queryRef?: string;
+  linkages?: BankLinkageItemDto[];
+}
+
+export interface BankRulePreviewMatchDto {
+  transactionId?: number;
+  transactionDate?: string;
+  description?: string;
+  reference?: string;
+  amount?: number;
+  direction?: string;
+  matchedRuleName?: string;
+  actionType?: string;
+  targetSummary?: string;
+  executionMode?: string;
+}
+
+export interface BankRulePreviewResult {
+  enabled?: boolean;
+  totalOpenRows?: number;
+  matchedRows?: number;
+  matchedTotalAmount?: number;
+  matches?: BankRulePreviewMatchDto[];
+}
+
+export interface BankRuleSuggestionDto {
+  suggestedName?: string;
+  matchPattern?: string;
+  direction?: string;
+  actionType?: string;
+  targetCategory?: string;
+  targetAccountName?: string;
+  historyCount?: number;
+  totalAmount?: number;
+}
+
+export interface BankAutoMatchSuggestionDto {
+  tx: BankTransactionDto;
+  kind?: string;
+  candidate?: BankCandidateDto;
+  ruleId?: number;
+  ruleName?: string;
+  ruleActionType?: string;
+  ruleTargetCategory?: string;
+  ruleTargetAccountName?: string;
+  ruleTargetPaymentMode?: string;
+  ruleTargetNotes?: string;
+  ruleTargetPartyId?: number;
+  contraAccountName?: string;
+  contraPairTxId?: number;
+  varianceAmount?: number;
+  reasonSummary?: string;
+  confidence?: number;
+  autoSelectable?: boolean;
+}
+
+export interface BankAutoMatchPreviewDto {
+  scannedOpenCount?: number;
+  eligibleCount?: number;
+  eligibleTotalAmount?: number;
+  suggestions?: BankAutoMatchSuggestionDto[];
+}
+
+export interface BankRulePartyOptionDto {
+  id: number;
+  name: string;
+  partyType?: string;
 }
 
 export interface BankGlMappingDto {
@@ -314,8 +464,24 @@ export interface Gstr2bMetricsDto {
 }
 
 export interface Gstr3bSummaryDto {
-  taxHeads?: { taxHead?: string; outwardTaxLiability?: number; eligibleItcAvailable?: number; itcConsumed?: number; netCashPayable?: number }[];
-  totalOutwardTax?: number;
-  totalEligibleItc?: number;
+  returnPeriod?: string;
+  outwardTaxable?: number;
+  outwardIgst?: number;
+  outwardCgst?: number;
+  outwardSgst?: number;
+  itcAvailableIgst?: number;
+  itcAvailableCgst?: number;
+  itcAvailableSgst?: number;
+  netPayableIgst?: number;
+  netPayableCgst?: number;
+  netPayableSgst?: number;
   totalNetCashPayable?: number;
+  rcmTaxable?: number;
+  rcmTax?: number;
+  itcReversedIgst?: number;
+  itcReversedCgst?: number;
+  itcReversedSgst?: number;
+  itcSetOffIgst?: number;
+  itcSetOffCgst?: number;
+  itcSetOffSgst?: number;
 }
