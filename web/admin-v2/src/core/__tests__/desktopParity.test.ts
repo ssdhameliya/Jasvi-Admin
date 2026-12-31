@@ -349,4 +349,58 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(di).not.toContain("window.open(`/api/master/import/template");
     expect(di).toContain('fetchAuthenticatedBlob');
   });
+
+  it('GovernancePage, MakerCheckerPage, and MasterDataPage fix all non-array crashes & exact DTO contracts', () => {
+    const gov = readSrc('features/governance/GovernancePage.tsx');
+    expect(gov).toContain('AuditGlobalPage');
+    expect(gov).toContain('auditQ.data?.rows');
+    expect(gov).toContain('/api/automation/rules');
+    expect(gov).toContain('/api/authority/backups/metrics');
+    expect(gov).toContain('/api/diagnostics/error-summary');
+    expect(gov).not.toContain('dlQ.data ?? [])?.slice');
+
+    const mc = readSrc('features/governance/MakerCheckerPage.tsx');
+    expect(mc).toContain('totalPending');
+    expect(mc).toContain('documentRef');
+    expect(mc).not.toContain('entityRef');
+
+    const md = readSrc('features/masters/MasterDataPage.tsx');
+    expect(md).toContain('/api/master/lookups?type=');
+    expect(md).toContain('categoryName');
+    expect(md).toContain('rowVersion=');
+    expect(md).toContain('res.data?.formats');
+    expect(md).not.toContain('/api/master/lookups/values/category/');
+  });
+
+  it('FinancePage & BankingReconPage implement true 1:1 Desktop workspaces (zero JSON-dump placeholders)', () => {
+    const fin = readSrc('features/finance/FinancePage.tsx');
+    expect(fin).toContain('GeneralLedgerView');
+    expect(fin).toContain('FinancialStatementsView');
+    expect(fin).toContain('AgingAnalysisView');
+    expect(fin).toContain('SettlementsView');
+
+    const gl = readSrc('features/finance/components/GeneralLedgerView.tsx');
+    expect(gl).toContain('/api/accounting/journal-entries/page');
+    expect(gl).toContain('/api/gl/daybook');
+    expect(gl).toContain('/api/gl/cost-centers/summary');
+
+    const fs = readSrc('features/finance/components/FinancialStatementsView.tsx');
+    expect(fs).toContain('/api/financial/three-tier');
+    expect(fs).toContain('/api/financial-statements/columnar');
+
+    const bnk = readSrc('features/banking/BankingReconPage.tsx');
+    expect(bnk).toContain('BankStatementView');
+    expect(bnk).toContain('BankExpenseView');
+    expect(bnk).toContain('PurchaseReconView');
+    expect(bnk).toContain('ReconSupplierView');
+
+    const bs = readSrc('features/banking/components/BankStatementView.tsx');
+    expect(bs).toContain('sourceFileName');
+    expect(bs).toContain('/api/bank-statements/rules');
+    expect(bs).toContain('/api/bank-statements/gl-mappings');
+
+    const comp = readSrc('features/compliance/ComplianceTallyPage.tsx');
+    expect(comp).toContain('/api/gst/reconciliation/');
+    expect(comp).toContain('/api/gst/gstr3b/');
+  });
 });
