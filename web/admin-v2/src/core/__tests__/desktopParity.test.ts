@@ -634,4 +634,40 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(css).toContain('.erp-skel-card');
     expect(css).toContain('prefers-reduced-motion');
   });
+
+  it('BankStatement.fxml, Import Wizard & Quick Modals 1:1 Desktop parity locks', () => {
+    const bs = readSrc('features/banking/components/BankStatementView.tsx');
+    expect(bs).toContain('Statement / Bank Account');
+    expect(bs).toContain('Export Filtered Excel');
+    expect(bs).toContain('Export Filtered PDF');
+    expect(bs).toContain('Export CA BRS Report (PDF)');
+    expect(bs).toContain('Export CA BRS Workbook (Excel)');
+    expect(bs).toContain('Bank GL Sub-Accounts (102x)');
+    expect(bs).not.toContain('>CA BRS Export<');
+    expect(bs).not.toContain('>GL Mapping (102x)<');
+    expect(bs).toContain('Bank Statement History');
+    expect(bs).toContain('Open Statement');
+    expect(bs).toContain('Statement Deletion Blocked');
+    expect(bs).toContain('No Matching Invoice Found');
+    expect(bs).toContain('Document Residual');
+    expect(bs).toContain('Settlement Status');
+    expect(bs).toContain('Claim GST Input Credit on Bank Fee / Expense');
+
+    const bi = readSrc('features/banking/components/BankImportWizardModal.tsx');
+    expect(bi).toContain('DATA LOADER / DATA SHIPPING WIZARD - MODULE: BANK STATEMENT');
+    expect(bi).toContain('Download All 3 Formats (.xlsx + .xls + .csv)');
+    expect(bi).toContain('Drag &amp; Drop statement file here');
+    expect(bi).toContain('3. PREFLIGHT COLOR-CODED VALIDATION TABLE');
+    expect(bi).toContain('Remember this column layout');
+    expect(bi).toContain('Reset Auto-Map');
+
+    const ba = readSrc('features/banking/components/BankActionModals.tsx');
+    expect(ba).not.toContain('lines.slice(0, 500)');
+    expect(ba).toContain('Statement Period');
+    expect(ba).toContain('accountSubtype');
+    expect(ba).toContain('isContraMode');
+    expect(ba).toContain('Avg Confidence');
+    expect(ba).toContain('Create Selected Rules');
+    expect(ba).toContain('Test Pattern');
+  });
 });

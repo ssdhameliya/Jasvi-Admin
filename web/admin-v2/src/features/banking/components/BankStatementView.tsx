@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../../components/erp/ActionMenu';
@@ -14,7 +14,6 @@ import {
   StatusBadge,
 } from '../../../components/erp/ErpControls';
 import { ErpDataTable } from '../../../components/erp/ErpDataTable';
-import { ExportMenu } from '../../../components/erp/ExportMenu';
 import { KpiCardRow } from '../../../components/erp/KpiCardRow';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { AuditTimelineDrawer, ModalFrame } from '../../../components/erp/dialogs/ErpModals';
@@ -30,7 +29,7 @@ import type {
   BrsSummaryDto,
 } from '../../../core/api/bankingTypes';
 import { useAuth } from '../../../core/auth/permissions';
-import { formatBusinessDate, formatBusinessDateTime, formatInr } from '../../../core/clock/businessClock';
+import { formatBusinessDate, formatBusinessDateTime, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
 import { triggerCsvDownload } from '../../../core/export/exportCsv';
 import { fetchAllFilteredPages, openPrintableRegisterPdf } from '../../../core/export/exportRegister';
 import { useLookupValues } from '../../../core/lookups/useLookups';
@@ -53,12 +52,30 @@ function isPendingApprovalPayload(data: unknown): boolean {
   return s === 'PENDING_APPROVAL';
 }
 
+function maskAccountNo(acct?: string): string {
+  const s = (acct ?? '').trim();
+  if (!s) return 'General';
+  if (s.length <= 4) return s;
+  return `****${s.slice(-4)}`;
+}
+
+function startOfCurrentFyIso(): string {
+  const today = todayBusinessIso();
+  const [yStr = '2026', mStr = '04'] = today.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const fyYear = m >= 4 ? y : y - 1;
+  return `${fyYear}-04-01`;
+}
+
 export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
-  // Scope: '' = all, 'BATCH:<id>' = single batch, 'ACCT:<account>' = per-account consolidated
+  // Scope: '' = all consolidated, 'BATCH:<id>' = single batch, 'ACCT:<account>' = per-account consolidated
   const [scopeKey, setScopeKey] = useState<string>('');
+  const [scopeInitialized, setScopeInitialized] = useState(false);
   const [statusFilter, setStatusFilter] = useState('');
   const [dirFilter, setDirFilter] = useState('');
   const [channelFilter, setChannelFilter] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -67,28 +84,34 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [exporting, setExporting] = useState(false);
 
-  // History modal filters & pagination
+  // History modal (Desktop BankStatementHistory drawer parity)
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [histSearchInput, setHistSearchInput] = useState('');
   const [histSearch, setHistSearch] = useState('');
   const [histStatus, setHistStatus] = useState('');
   const [histAccount, setHistAccount] = useState('');
-  const [histFrom, setHistFrom] = useState('');
-  const [histTo, setHistTo] = useState('');
+  const [histFrom, setHistFrom] = useState(() => startOfCurrentFyIso());
+  const [histTo, setHistTo] = useState(() => todayBusinessIso());
   const [histPage, setHistPage] = useState(1);
-  const [histPageSize, setHistPageSize] = useState(25);
+  const [histPageSize, setHistPageSize] = useState(50);
+  const [histSelected, setHistSelected] = useState<BankBatchDto | null>(null);
 
   // Dialog states
   const [importOpen, setImportOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [glMapOpen, setGlMapOpen] = useState(false);
-  const [sourceOpen, setSourceOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [sourceCtx, setSourceCtx] = useState<{ importId: string; batch?: BankBatchDto | null } | null>(null);
   const [autoMatchOpen, setAutoMatchOpen] = useState(false);
-  const [linkageTxId, setLinkageTxId] = useState<number | null>(null);
+  const [linkageCtx, setLinkageCtx] = useState<{ txId: number; bankRef?: string; bankAmount?: number } | null>(null);
   const [auditTxId, setAuditTxId] = useState<number | null>(null);
+  const [confirmRunRulesOpen, setConfirmRunRulesOpen] = useState(false);
 
-  // Manual Match modal (Desktop default: showAllCandidates = false)
+  // Manual Match + No-Match Fallback modal
   const [matchTx, setMatchTx] = useState<BankTransactionDto | null>(null);
+  const [noMatchTx, setNoMatchTx] = useState<BankTransactionDto | null>(null);
   const [showAllCandidates, setShowAllCandidates] = useState(false);
+  const [autoSelectedForTx, setAutoSelectedForTx] = useState<number | null>(null);
   const [selectedMatchMap, setSelectedMatchMap] = useState<Record<string, { type: string; id: number; amount: string; tds?: number; rounding?: number }>>({});
   const [partialConfirmOpen, setPartialConfirmOpen] = useState(false);
 
@@ -101,19 +124,23 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
   const [expAccount, setExpAccount] = useState('');
   const [expMode, setExpMode] = useState('');
   const [expNotes, setExpNotes] = useState('');
-  const [expGstRate, setExpGstRate] = useState('0');
+  const [expClaimGst, setExpClaimGst] = useState(false);
+  const [expGstRate, setExpGstRate] = useState('18');
   const [expInterState, setExpInterState] = useState(false);
   const [expVendorGstin, setExpVendorGstin] = useState('');
+  const [expRememberRule, setExpRememberRule] = useState(false);
 
-  // Styled Reason / Bulk / Confirm modals (zero window.prompt / window.confirm)
+  // Styled Reason / Bulk / Confirm modals
   const [reasonModal, setReasonModal] = useState<{ kind: 'REVIEW' | 'IGNORE' | 'BULK_REVIEW' | 'BULK_IGNORE'; tx?: BankTransactionDto } | null>(null);
   const [reasonText, setReasonText] = useState('');
+  const [bulkRememberIgnore, setBulkRememberIgnore] = useState(false);
   const [bulkExpOpen, setBulkExpOpen] = useState(false);
   const [bulkBankOpen, setBulkBankOpen] = useState(false);
   const [bulkCat, setBulkCat] = useState('');
   const [bulkAcct, setBulkAcct] = useState('');
   const [bulkMode, setBulkMode] = useState('');
   const [bulkNotes, setBulkNotes] = useState('');
+  const [bulkRememberRule, setBulkRememberRule] = useState(false);
   const [deleteBatchModal, setDeleteBatchModal] = useState<BankBatchDto | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [reverseConfirmTx, setReverseConfirmTx] = useState<BankTransactionDto | null>(null);
@@ -125,14 +152,15 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
   const { openDeepLink } = useDeepLink();
   const actor = session?.username ?? 'Admin';
 
-  // RBAC aligned to PermissionCatalog.java + Desktop BankStatementController
+  // RBAC aligned to Desktop BankStatementController + PermissionCatalog.java
   const canEntry = hasPermission('BANK_EXPENSE.ENTRY') || hasPermission('BANK_ENTRY.CREATE') || hasPermission('BANK_STATEMENT.EDIT');
   const canExpense = hasPermission('BANK_EXPENSE.EXPENSE') || hasPermission('EXPENSE_ENTRY.CREATE') || hasPermission('BANK_STATEMENT.EDIT');
   const canReconcile = hasPermission('BANK_EXPENSE.RECONCILE') || hasPermission('BANK_STATEMENT.EDIT') || hasPermission('BANK_STATEMENT.CREATE');
   const canDelete = hasPermission('BANK_EXPENSE.DELETE') || hasPermission('BANK_STATEMENT.DELETE');
 
-  // Settings-driven feature flags & tolerance
+  // Settings flags
   const bankRulesEnabled = isFlagEnabled('module.bankRules.enabled', true);
+  const promptRuleEnabled = bankRulesEnabled && isFlagEnabled('module.bankRules.promptSaveOnAction', true);
   const matchRoundingTolerance = useMemo(() => {
     const raw = Number(getSetting('payment.bankMatchRoundingTolerance', '1.00'));
     if (!Number.isFinite(raw)) return 1.0;
@@ -156,9 +184,22 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
     return list;
   }, [bankAcctsQ.data, getSetting]);
 
-  const selectedImportId = scopeKey.startsWith('BATCH:') ? scopeKey.slice(6) : '';
-  const selectedAccount = scopeKey.startsWith('ACCT:') ? scopeKey.slice(5) : '';
-  const baseScope = selectedImportId ? `/api/bank-statements/imports/${selectedImportId}` : '/api/bank-statements/accounts';
+  // Debounce search (Desktop RealtimeSearchSupport parity)
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setSearch(searchInput);
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setHistSearch(histSearchInput);
+      setHistPage(1);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [histSearchInput]);
 
   const batchesQ = useQuery({
     queryKey: ['bank', 'batches'],
@@ -167,6 +208,42 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       return res.data?.rows ?? [];
     },
   });
+
+  // Desktop default: select first real batch and apply its statement period
+  useEffect(() => {
+    if (scopeInitialized || !batchesQ.data) return;
+    setScopeInitialized(true);
+    const first = batchesQ.data[0];
+    if (first?.id) {
+      setScopeKey(`BATCH:${first.id}`);
+      if (first.statementFrom) setFromDate(first.statementFrom);
+      if (first.statementTo) setToDate(first.statementTo);
+    }
+  }, [scopeInitialized, batchesQ.data]);
+
+  const selectedImportId = scopeKey.startsWith('BATCH:') ? scopeKey.slice(6) : '';
+  const selectedAccount = scopeKey.startsWith('ACCT:') ? scopeKey.slice(5) : '';
+  const baseScope = selectedImportId ? `/api/bank-statements/imports/${selectedImportId}` : '/api/bank-statements/accounts';
+
+  const activeBatch = useMemo(
+    () => (batchesQ.data ?? []).find((b) => String(b.id) === selectedImportId) ?? null,
+    [batchesQ.data, selectedImportId]
+  );
+
+  const applyScopeChange = (nextKey: string) => {
+    setScopeKey(nextKey);
+    setPage(1);
+    setSelectedIds([]);
+    if (nextKey.startsWith('BATCH:')) {
+      const id = nextKey.slice(6);
+      const found = (batchesQ.data ?? []).find((b) => String(b.id) === id);
+      setFromDate(found?.statementFrom ?? '');
+      setToDate(found?.statementTo ?? '');
+    } else {
+      setFromDate('');
+      setToDate('');
+    }
+  };
 
   const histQ = useQuery({
     queryKey: ['bank', 'batches', 'history', histSearch, histStatus, histAccount, histFrom, histTo, histPage, histPageSize],
@@ -192,12 +269,16 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
 
   const uniqueAccounts = useMemo(() => {
     const map = new Map<string, string>();
+    for (const a of bankAcctsQ.data ?? []) {
+      const key = a.trim();
+      if (key && !map.has(key)) map.set(key, key);
+    }
     for (const b of batchesQ.data ?? []) {
       const key = (b.bankAccount ?? '').trim();
-      if (key && !map.has(key)) map.set(key, `${b.bankName ?? 'Bank'} (${key})`);
+      if (key && !map.has(key)) map.set(key, `${b.bankName ?? 'Bank'} • ${maskAccountNo(key)}`);
     }
     return Array.from(map.entries());
-  }, [batchesQ.data]);
+  }, [batchesQ.data, bankAcctsQ.data]);
 
   const metricsQ = useQuery({
     queryKey: ['bank', 'metrics', scopeKey, fromDate, toDate],
@@ -252,6 +333,33 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
     },
   });
 
+  // Auto-select first >=75% exact match OR open No-Match Fallback dialog when 0 strict candidates
+  useEffect(() => {
+    if (!matchTx || candidatesQ.isLoading || !candidatesQ.data) return;
+    if (candidatesQ.data.length === 0 && !showAllCandidates) {
+      setNoMatchTx(matchTx);
+      setMatchTx(null);
+      return;
+    }
+    if (autoSelectedForTx !== matchTx.id && candidatesQ.data.length > 0) {
+      const best = candidatesQ.data.find((c) => Number(c.confidence ?? 0) >= 75 && c.type !== 'MULTI_SPLIT');
+      if (best) {
+        const key = `${best.type}:${best.id}`;
+        const bankAmtLocal = Number(matchTx.credit || matchTx.debit || 0);
+        setSelectedMatchMap({
+          [key]: {
+            type: best.type ?? 'SALE',
+            id: Number(best.id),
+            amount: String(Math.min(Number(best.outstanding ?? bankAmtLocal), bankAmtLocal)),
+            tds: Number(best.suggestedTdsAmount ?? 0),
+            rounding: Number(best.suggestedRounding ?? 0),
+          },
+        });
+      }
+      setAutoSelectedForTx(matchTx.id);
+    }
+  }, [matchTx, candidatesQ.isLoading, candidatesQ.data, showAllCandidates, autoSelectedForTx]);
+
   const auditQ = useQuery({
     queryKey: ['bank', 'audit', auditTxId],
     enabled: Boolean(auditTxId),
@@ -294,6 +402,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       }
       setMatchTx(null);
       setSelectedMatchMap({});
+      setAutoSelectedForTx(null);
       setPartialConfirmOpen(false);
       setQuickExpTx(null);
       setDetailTx(null);
@@ -302,6 +411,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       setReasonModal(null);
       setReasonText('');
       setReverseConfirmTx(null);
+      setConfirmRunRulesOpen(false);
       setSelectedIds([]);
       invalidateAll();
     },
@@ -310,18 +420,22 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
 
   const deleteBatchMut = useMutation({
     mutationFn: async (batch: BankBatchDto) =>
-      apiRequest(`/api/bank-statements/imports/${batch.id}?confirmation=DELETE&user=${encodeURIComponent(actor)}`, {
+      apiRequest<Record<string, unknown>>(`/api/bank-statements/imports/${batch.id}?confirmation=DELETE&user=${encodeURIComponent(actor)}`, {
         method: 'DELETE',
       }),
     onSuccess: (res) => {
       const pending = Boolean(res.staged) || isPendingApprovalPayload(res.data);
+      const removed = res.data?.deletedTransactions ?? res.data?.removedRows;
       pushToast({
         tone: pending ? 'warning' : 'info',
         title: pending ? 'Delete Staged for Approval' : 'Statement Deleted',
+        body: removed !== undefined ? `Transactions removed: ${String(removed)}` : undefined,
       });
       setDeleteBatchModal(null);
       setDeleteConfirmText('');
+      setHistSelected(null);
       setScopeKey('');
+      setScopeInitialized(false);
       invalidateAll();
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
@@ -329,10 +443,6 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
 
   const rows = useMemo(() => txQ.data?.rows ?? [], [txQ.data]);
   const m = metricsQ.data;
-  const activeBatch = useMemo(
-    () => (batchesQ.data ?? []).find((b) => String(b.id) === selectedImportId) ?? null,
-    [batchesQ.data, selectedImportId]
-  );
 
   const selectedRows = useMemo(() => rows.filter((r) => selectedIds.includes(r.id)), [rows, selectedIds]);
   const allSelectedOpen = useMemo(
@@ -352,22 +462,27 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
     setStatusFilter('');
     setDirFilter('');
     setChannelFilter('');
+    setSearchInput('');
     setSearch('');
-    setFromDate('');
-    setToDate('');
+    setFromDate(activeBatch?.statementFrom ?? '');
+    setToDate(activeBatch?.statementTo ?? '');
     setPage(1);
     setSelectedIds([]);
   };
 
   const openQuickExpense = (tx: BankTransactionDto) => {
     setQuickExpTx(tx);
-    setExpCategory(expCategoryOptions[0] ?? 'Bank Charges');
+    const ch = (tx.channel ?? '').toUpperCase();
+    const autoChargeCat = ch === 'CHARGES' ? expCategoryOptions.find((c) => c.toLowerCase().includes('bank') || c.toLowerCase().includes('charge')) : undefined;
+    setExpCategory(autoChargeCat ?? expCategoryOptions[0] ?? 'Bank Charges');
     setExpAccount(activeBatch?.bankName ?? bankAcctOptions[0] ?? '');
-    setExpMode(payModeOptions[0] ?? 'NEFT');
+    setExpMode(tx.channel && payModeOptions.includes(tx.channel) ? tx.channel : (payModeOptions[0] ?? 'NEFT'));
     setExpNotes(tx.description ?? '');
-    setExpGstRate('0');
+    setExpClaimGst(false);
+    setExpGstRate('18');
     setExpInterState(false);
     setExpVendorGstin('');
+    setExpRememberRule(false);
   };
 
   const openBulkExpense = () => {
@@ -375,6 +490,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
     setBulkAcct(activeBatch?.bankName ?? bankAcctOptions[0] ?? '');
     setBulkMode(payModeOptions[0] ?? 'NEFT');
     setBulkNotes('');
+    setBulkRememberRule(false);
     setBulkExpOpen(true);
   };
 
@@ -382,6 +498,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
     setBulkAcct(activeBatch?.bankName ?? bankAcctOptions[0] ?? '');
     setBulkMode(payModeOptions[0] ?? 'NEFT');
     setBulkNotes('');
+    setBulkRememberRule(false);
     setBulkBankOpen(true);
   };
 
@@ -400,58 +517,87 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       });
     } else if (reasonModal.kind === 'BULK_REVIEW' || reasonModal.kind === 'BULK_IGNORE') {
       const endpoint = reasonModal.kind === 'BULK_REVIEW' ? 'review' : 'ignore';
-      const picks = rows.filter((r) => selectedIds.includes(r.id));
+      const picks = rows.filter((r) => selectedIds.includes(r.id) && ['UNMATCHED', 'SUGGESTED', 'REVIEW'].includes((r.status ?? '').toUpperCase()));
+      let updated = 0;
       let pendingCount = 0;
-      try {
-        for (const tx of picks) {
+      let failed = 0;
+      for (const tx of picks) {
+        try {
           const res = await apiRequest<Record<string, unknown>>(`/api/bank-statements/transactions/${tx.id}/${endpoint}`, {
             method: 'POST',
             body: endpoint === 'review' ? { note, user: actor, rowVersion: Number(tx.rowVersion ?? 0) } : { note, user: actor },
           });
           if (res.staged || isPendingApprovalPayload(res.data)) pendingCount += 1;
+          else updated += 1;
+        } catch {
+          failed += 1;
         }
-        pushToast({
-          tone: pendingCount > 0 ? 'warning' : 'success',
-          title:
-            pendingCount > 0
-              ? `${picks.length - pendingCount} updated • ${pendingCount} pending approval`
-              : `${picks.length} row(s) marked ${endpoint === 'review' ? 'for Review' : 'Ignored'}`,
-        });
-        setReasonModal(null);
-        setReasonText('');
-        setSelectedIds([]);
-        invalidateAll();
-      } catch (err) {
-        pushToast({ tone: 'danger', title: 'Bulk Update Failed', body: err instanceof Error ? err.message : 'Error' });
       }
+      if (reasonModal.kind === 'BULK_IGNORE' && bulkRememberIgnore && picks[0]) {
+        const pattern = (picks[0].description ?? '').slice(0, 32).trim();
+        if (pattern) {
+          void apiRequest('/api/bank-statements/rules', {
+            method: 'POST',
+            body: {
+              ruleName: `Auto-Ignore: ${pattern}`,
+              matchField: 'NARRATION',
+              matchOperator: 'CONTAINS',
+              matchPattern: pattern,
+              direction: 'BOTH',
+              actionType: 'IGNORE',
+              targetNotes: note,
+              executionMode: 'SUGGEST',
+              priority: 100,
+              active: true,
+            },
+          }).catch(() => undefined);
+        }
+      }
+      pushToast({
+        tone: failed > 0 || pendingCount > 0 ? 'warning' : 'success',
+        title: `Bulk ${endpoint === 'review' ? 'Review' : 'Ignore'} Complete`,
+        body: `Updated: ${updated} • Skipped: ${selectedRows.length - picks.length}${pendingCount > 0 ? ` • Pending: ${pendingCount}` : ''}${failed > 0 ? ` • Failed: ${failed}` : ''}`,
+      });
+      setReasonModal(null);
+      setReasonText('');
+      setBulkRememberIgnore(false);
+      setSelectedIds([]);
+      invalidateAll();
     }
   };
 
-  // Manual match math (exact sum / tolerance / TDS / round-off / residual)
+  // Manual match math (6 exact Desktop KPIs incl. Document Residual & Settlement Status)
   const bankAmt = Number(matchTx?.credit || matchTx?.debit || 0);
   const selectedMatchList = useMemo(() => Object.values(selectedMatchMap), [selectedMatchMap]);
-  const allocatedAmt = useMemo(
-    () => selectedMatchList.reduce((s, a) => s + (Number(a.amount) || 0), 0),
-    [selectedMatchList]
-  );
-  const totalTdsAmt = useMemo(
-    () => selectedMatchList.reduce((s, a) => s + (Number(a.tds) || 0), 0),
-    [selectedMatchList]
-  );
-  const totalRoundingAmt = useMemo(
-    () => selectedMatchList.reduce((s, a) => s + (Number(a.rounding) || 0), 0),
-    [selectedMatchList]
-  );
-  const residualAmt = bankAmt - allocatedAmt;
+  const allocatedAmt = useMemo(() => selectedMatchList.reduce((s, a) => s + (Number(a.amount) || 0), 0), [selectedMatchList]);
+  const totalTdsAmt = useMemo(() => selectedMatchList.reduce((s, a) => s + (Number(a.tds) || 0), 0), [selectedMatchList]);
+  const totalRoundingAmt = useMemo(() => selectedMatchList.reduce((s, a) => s + (Number(a.rounding) || 0), 0), [selectedMatchList]);
+  const bankRemaining = bankAmt - allocatedAmt;
+  const docOutstandingSum = useMemo(() => {
+    const cands = candidatesQ.data ?? [];
+    return selectedMatchList.reduce((s, a) => {
+      const c = cands.find((x) => x.type === a.type && Number(x.id) === a.id);
+      return s + Number(c?.outstanding ?? 0);
+    }, 0);
+  }, [candidatesQ.data, selectedMatchList]);
+  const documentResidual = Math.max(0, docOutstandingSum - allocatedAmt - totalTdsAmt - totalRoundingAmt);
+  const settlementStatus =
+    selectedMatchList.length === 0
+      ? 'Select Document'
+      : Math.abs(bankRemaining) > matchRoundingTolerance
+        ? (bankRemaining > 0 ? 'Bank Not Fully Allocated' : 'Over-Allocated')
+        : totalTdsAmt > 0
+          ? 'Full Match + TDS'
+          : totalRoundingAmt > 0
+            ? 'Full Match + Round-off'
+            : documentResidual > 0.01
+              ? 'Document Remains Partial'
+              : 'Full Match';
 
   const executeMatchPost = () => {
     if (!matchTx) return;
     const allocations = selectedMatchList
-      .map((a) => ({
-        targetType: a.type,
-        targetId: a.id,
-        amount: Number(a.amount),
-      }))
+      .map((a) => ({ targetType: a.type, targetId: a.id, amount: Number(a.amount) }))
       .filter((a) => Number.isFinite(a.amount) && a.amount > 0);
     if (allocations.length === 0) {
       pushToast({ tone: 'warning', title: 'Select at least one document with amount > 0.' });
@@ -471,6 +617,18 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       pushToast({ tone: 'warning', title: 'Select at least one document with amount > 0.' });
       return;
     }
+    const cands = candidatesQ.data ?? [];
+    for (const a of allocations) {
+      const c = cands.find((x) => x.type === a.type && Number(x.id) === a.id);
+      if (c && Number(a.amount) > Number(c.outstanding ?? 0) + matchRoundingTolerance) {
+        pushToast({
+          tone: 'danger',
+          title: 'Row Overpayment Blocked',
+          body: `${c.documentNo ?? a.id}: Allocation ${formatInr(Number(a.amount))} exceeds outstanding ${formatInr(Number(c.outstanding ?? 0))}.`,
+        });
+        return;
+      }
+    }
     if (allocatedAmt > bankAmt + matchRoundingTolerance) {
       pushToast({
         tone: 'danger',
@@ -479,7 +637,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       });
       return;
     }
-    if (bankAmt - allocatedAmt > matchRoundingTolerance) {
+    if (documentResidual > 0.01) {
       setPartialConfirmOpen(true);
       return;
     }
@@ -491,17 +649,10 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       const splitKeys = cand.splitAllocations.map((sa) => `${sa.targetType}:${sa.targetId}`);
       setSelectedMatchMap((prev) => {
         const allPicked = splitKeys.every((k) => Object.prototype.hasOwnProperty.call(prev, k));
-        if (allPicked) {
-          return Object.fromEntries(Object.entries(prev).filter(([k]) => !splitKeys.includes(k)));
-        }
+        if (allPicked) return Object.fromEntries(Object.entries(prev).filter(([k]) => !splitKeys.includes(k)));
         const next = { ...prev };
         for (const sa of cand.splitAllocations ?? []) {
-          const k = `${sa.targetType}:${sa.targetId}`;
-          next[k] = {
-            type: sa.targetType,
-            id: Number(sa.targetId),
-            amount: String(sa.amount),
-          };
+          next[`${sa.targetType}:${sa.targetId}`] = { type: sa.targetType, id: Number(sa.targetId), amount: String(sa.amount) };
         }
         return next;
       });
@@ -539,7 +690,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
     });
   };
 
-  const exportBrsReport = async (kind: 'CSV' | 'PDF') => {
+  const exportBrsReport = async (kind: 'EXCEL' | 'PDF') => {
     setExporting(true);
     try {
       const p = new URLSearchParams();
@@ -548,12 +699,18 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       if (toDate) p.set('toDate', toDate);
       const qs = p.toString();
       const b = (await apiRequest<BrsSummaryDto>(`${baseScope}/brs${qs ? `?${qs}` : ''}`)).data;
-      if (kind === 'CSV') {
+      if (kind === 'EXCEL') {
         const brsRows = [
-          ...(b?.unclearedCredits ?? []).map((r) => ['CREDIT', r.transactionDate, r.reference, r.description, 0, r.credit]),
-          ...(b?.unclearedDebits ?? []).map((r) => ['DEBIT', r.transactionDate, r.reference, r.description, r.debit, 0]),
+          ['Opening Balance', '', '', '', '', b?.openingBalance ?? 0],
+          ['Statement Closing Balance', '', '', '', '', b?.statementClosingBalance ?? 0],
+          ['Implied Books Balance', '', '', '', '', b?.impliedBooksBalance ?? 0],
+          ['GL Ledger Balance', b?.glAccountCode ?? '102x', '', '', '', b?.glLedgerBalance ?? 0],
+          ['Recon Difference', '', '', '', '', b?.netReconciliationDiff ?? 0],
+          ...(b?.unclearedCredits ?? []).map((r) => ['UNCLEARED CREDIT', r.transactionDate, r.reference, r.description, 0, r.credit]),
+          ...(b?.unclearedDebits ?? []).map((r) => ['UNCLEARED DEBIT', r.transactionDate, r.reference, r.description, r.debit, 0]),
         ];
-        triggerCsvDownload('bank-brs-report.csv', ['Type', 'Date', 'Reference', 'Narration', 'Debit', 'Credit'], brsRows);
+        triggerCsvDownload('bank-brs-workbook.csv', ['Type', 'Date', 'Reference', 'Narration', 'Debit', 'Credit / Value'], brsRows);
+        pushToast({ tone: 'success', title: 'CA BRS Workbook Exported' });
       } else {
         const brsRows = [
           ...(b?.unclearedCredits ?? []).map((r) => ['CREDIT', formatBusinessDate(r.transactionDate), r.reference ?? '', r.description ?? '', '—', formatInr(r.credit ?? 0)]),
@@ -577,7 +734,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
 
   const exportCsv = async () => {
     if (mode === 'BRS') {
-      await exportBrsReport('CSV');
+      await exportBrsReport('EXCEL');
       return;
     }
     setExporting(true);
@@ -641,13 +798,36 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       accessorKey: 'statementReference',
       header: 'Line Ref',
       cell: ({ row }) => (
-        <span className="erp-mono erp-fg-indigo font-bold">
-          {row.original.statementReference || `#${row.original.sourceRowNumber ?? row.original.id}`}
-        </span>
+        <StatusBadge
+          status={row.original.statementReference || `#${row.original.sourceRowNumber ?? row.original.id}`}
+          tone="indigo"
+        />
       ),
     },
     { accessorKey: 'transactionDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.transactionDate) },
-    { accessorKey: 'reference', header: 'Ref / Chq No.', cell: ({ row }) => <span className="erp-mono">{row.original.reference || '—'}</span> },
+    {
+      accessorKey: 'reference',
+      header: 'Ref / Chq No.',
+      cell: ({ row }) => {
+        const ref = row.original.reference;
+        if (!ref) return <span>—</span>;
+        return (
+          <div className="flex items-center gap-1">
+            <span className="erp-mono">{ref}</span>
+            <ErpButton
+              size="sm"
+              roleVariant="ghost"
+              icon="duplicate"
+              aria-label={`Copy ${ref}`}
+              onClick={() => {
+                void navigator.clipboard?.writeText(ref);
+                pushToast({ tone: 'info', title: 'Reference Copied', body: ref });
+              }}
+            />
+          </div>
+        );
+      },
+    },
     {
       accessorKey: 'description',
       header: 'Description / Narration',
@@ -657,7 +837,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
           <div className="flex flex-wrap items-center gap-1.5">
             {ch ? (
               <ErpButton size="sm" roleVariant="ghost" onClick={() => { setChannelFilter(ch); setPage(1); }}>
-                <span className="erp-badge erp-tone-indigo">{ch}</span>
+                <StatusBadge status={ch} tone={ch === 'UPI' ? 'teal' : ch === 'CHARGES' ? 'danger' : 'indigo'} />
               </ErpButton>
             ) : null}
             <span>{row.original.description || '—'}</span>
@@ -674,22 +854,26 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       header: 'Match / Link',
       cell: ({ row }) => {
         const tx = row.original;
-        const ref = tx.linkedDocumentNo || tx.financeVoucherNo || tx.matchLink;
-        const extraLinks = (tx.linkedAllocations ?? []).length;
-        if ((tx.status ?? '').toUpperCase() === 'PENDING_APPROVAL') {
+        const st = (tx.status ?? '').toUpperCase();
+        if (tx.suggestedMatchType?.startsWith('RULE:') && (st === 'UNMATCHED' || st === 'SUGGESTED')) {
+          return <StatusBadge status={`Rule: ${tx.suggestedMatchType.slice(5)}`} tone="purple" />;
+        }
+        if (st === 'PENDING_APPROVAL') {
           return (
             <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: 'MAKER_CHECKER', reference: '', source: 'Bank Statement' })}>
               <StatusBadge status="APPROVAL INBOX" tone="warning" />
             </ErpButton>
           );
         }
+        const ref = tx.linkedDocumentNo || tx.financeVoucherNo || tx.matchLink;
+        const extraLinks = (tx.linkedAllocations ?? []).length;
         return ref ? (
           <div className="flex items-center gap-1">
             <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ reference: ref, source: 'Bank Statement' })}>
               <span className="erp-mono erp-fg-primary font-semibold">{ref}</span>
             </ErpButton>
             {extraLinks > 1 ? (
-              <ErpButton size="sm" roleVariant="ghost" onClick={() => setLinkageTxId(tx.id)}>
+              <ErpButton size="sm" roleVariant="ghost" onClick={() => setLinkageCtx({ txId: tx.id, bankRef: tx.statementReference || tx.reference, bankAmount: Number(tx.credit || tx.debit || 0) })}>
                 <StatusBadge status={`+${extraLinks - 1}`} tone="indigo" />
               </ErpButton>
             ) : null}
@@ -708,69 +892,87 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
         const isIgnored = st === 'IGNORED';
         const isDebit = Number(tx.debit ?? 0) > 0;
         const batchId = selectedImportId || (tx.importId ? String(tx.importId) : '');
+        const batchMeta = (batchesQ.data ?? []).find((b) => String(b.id) === batchId) ?? activeBatch;
         const items: ActionMenuItem[] = [
-          { id: 'view', label: 'View Transaction Details', icon: 'view', tone: 'info', onSelect: () => { setDetailTx(tx); setDetailNote(tx.notes ?? ''); } },
-          { id: 'src', label: 'View Imported Statement', icon: 'folder', tone: 'indigo', disabled: !batchId, onSelect: () => { if (!selectedImportId && tx.importId) setScopeKey(`BATCH:${tx.importId}`); setSourceOpen(true); } },
+          { id: 'view', sectionLabel: 'VIEW', label: 'View Transaction Details', icon: 'view', tone: 'info', onSelect: () => { setDetailTx(tx); setDetailNote(tx.notes ?? ''); } },
+          { id: 'src', label: 'View Imported Statement', icon: 'folder', tone: 'indigo', onSelect: () => { if (!batchId) { pushToast({ tone: 'info', title: 'No Batch Linked', body: 'This line has no associated statement import batch.' }); return; } setSourceCtx({ importId: batchId, batch: batchMeta }); } },
           { id: 'aud', label: 'View Audit History', icon: 'audit', tone: 'purple', onSelect: () => setAuditTxId(tx.id) },
           ...(isOpen
             ? [
-                { id: 'mat', label: st === 'SUGGESTED' ? 'Review Suggested Match' : 'Match Transaction', icon: 'reconcile' as const, tone: 'primary' as const, dividerBefore: true, disabled: !canReconcile, onSelect: () => { setSelectedMatchMap({}); setShowAllCandidates(false); setMatchTx(tx); } },
-                ...(isDebit ? [{ id: 'exp', label: 'Quick Move to Expense', icon: 'payment' as const, tone: 'orange' as const, disabled: !canExpense, onSelect: () => openQuickExpense(tx) }] : []),
-                ...(isDebit ? [{ id: 'exp-full', label: 'Open Full Expense Screen', icon: 'payment' as const, tone: 'purple' as const, onSelect: () => openDeepLink({ moduleKey: 'BANK', reference: 'EXPENSE', source: 'Bank Statement' }) }] : []),
-                { id: 'bnk', label: 'Quick Bank Entry', icon: 'bank' as const, tone: 'teal' as const, disabled: !canEntry, onSelect: () => setQuickBankCtx({ tx, kind: 'BANK' }) },
-                { id: 'contra', label: 'Internal Transfer (Contra)', icon: 'transfer' as const, tone: 'info' as const, disabled: !canEntry, onSelect: () => setQuickBankCtx({ tx, kind: 'CONTRA' }) },
-                { id: 'adv', label: isDebit ? 'Record Supplier Advance' : 'Record Customer Advance', icon: 'wallet' as const, tone: 'success' as const, disabled: !canEntry, onSelect: () => setQuickBankCtx({ tx, kind: 'ADVANCE' }) },
-                ...(st !== 'REVIEW' ? [{ id: 'rev', label: 'Mark for Review', icon: 'warning' as const, tone: 'warning' as const, dividerBefore: true, disabled: !canReconcile, onSelect: () => { setReasonModal({ kind: 'REVIEW', tx }); setReasonText(''); } }] : []),
-                { id: 'ign', label: 'Mark as Ignored', icon: 'cancel' as const, tone: 'danger' as const, dividerBefore: st === 'REVIEW', disabled: !canReconcile, onSelect: () => { setReasonModal({ kind: 'IGNORE', tx }); setReasonText(''); } },
+                ...(canReconcile ? [{ id: 'mat', sectionLabel: 'RECONCILIATION', dividerBefore: true, label: st === 'SUGGESTED' ? 'Review Suggested Match' : 'Match Transaction', icon: 'link' as const, tone: 'primary' as const, onSelect: () => { setSelectedMatchMap({}); setAutoSelectedForTx(null); setShowAllCandidates(false); setMatchTx(tx); } }] : []),
+                ...(isDebit && canExpense ? [{ id: 'exp', label: 'Quick Move to Expense', icon: 'wallet' as const, tone: 'orange' as const, onSelect: () => openQuickExpense(tx) }] : []),
+                ...(isDebit && canExpense ? [{ id: 'exp-full', label: 'Open Full Expense Screen', icon: 'payment' as const, tone: 'purple' as const, onSelect: () => openDeepLink({ moduleKey: 'BANK', reference: 'EXPENSE', source: 'Bank Statement' }) }] : []),
+                ...(canEntry ? [{ id: 'bnk', label: 'Quick Bank Entry', icon: 'bank' as const, tone: 'teal' as const, onSelect: () => setQuickBankCtx({ tx, kind: 'BANK' }) }] : []),
+                ...(canEntry ? [{ id: 'contra', label: 'Internal Transfer (Contra)', icon: 'reconcile' as const, tone: 'info' as const, onSelect: () => setQuickBankCtx({ tx, kind: 'CONTRA' }) }] : []),
+                ...(canReconcile || canEntry ? [{ id: 'adv', label: isDebit ? 'Record Supplier Advance' : 'Record Customer Advance', icon: 'customer' as const, tone: 'success' as const, onSelect: () => setQuickBankCtx({ tx, kind: 'ADVANCE' }) }] : []),
+                ...(st !== 'REVIEW' ? [{ id: 'rev', sectionLabel: 'STATUS', dividerBefore: true, label: 'Mark for Review', icon: 'warning' as const, tone: 'warning' as const, onSelect: () => { setReasonModal({ kind: 'REVIEW', tx }); setReasonText(''); } }] : []),
+                { id: 'ign', sectionLabel: st === 'REVIEW' ? 'STATUS' : undefined, dividerBefore: st === 'REVIEW', label: 'Mark as Ignored', icon: 'cancel' as const, tone: 'danger' as const, onSelect: () => { setReasonModal({ kind: 'IGNORE', tx }); setReasonText(''); } },
               ]
             : isPendingApproval
               ? [
-                  { id: 'mc', label: 'Open Approval Inbox...', icon: 'makerChecker' as const, tone: 'warning' as const, dividerBefore: true, onSelect: () => openDeepLink({ moduleKey: 'MAKER_CHECKER', reference: '', source: 'Bank Statement' }) },
+                  { id: 'mc', sectionLabel: 'MAKER / CHECKER', dividerBefore: true, label: 'Open Approval Inbox...', icon: 'makerChecker' as const, tone: 'warning' as const, onSelect: () => openDeepLink({ moduleKey: 'MAKER_CHECKER', reference: '', source: 'Bank Statement' }) },
                 ]
               : isIgnored
-                ? [
-                    { id: 'ret', label: 'Return to Unmatched', icon: 'return' as const, tone: 'info' as const, dividerBefore: true, disabled: !canReconcile, onSelect: () => setReverseConfirmTx(tx) },
-                  ]
-                : [
-                    { id: 'lnk', label: 'View Match / Linked Record', icon: 'link' as const, tone: 'info' as const, dividerBefore: true, onSelect: () => setLinkageTxId(tx.id) },
-                    ...(tx.financeEntryId ? [{ id: 'vbnk', label: st === 'EXPENSE' ? 'View Expense' : 'View Bank Entry', icon: 'bank' as const, tone: 'teal' as const, onSelect: () => openDeepLink({ moduleKey: st === 'EXPENSE' ? 'EXPENSE' : 'BANK_ENTRY', reference: tx.financeVoucherNo || '', source: 'Bank Statement' }) }] : []),
-                    { id: 'unm', label: 'Unmatch / Reverse', icon: 'return' as const, tone: 'danger' as const, dividerBefore: true, disabled: !canReconcile, onSelect: () => setReverseConfirmTx(tx) },
-                  ]),
-          { id: 'inbox', label: 'Maker / Checker Inbox', icon: 'makerChecker', tone: 'warning', dividerBefore: true, onSelect: () => openDeepLink({ moduleKey: 'MAKER_CHECKER', reference: '', source: 'Bank Statement' }) },
+                ? (canReconcile ? [{ id: 'ret', sectionLabel: 'STATUS', dividerBefore: true, label: 'Return to Unmatched', icon: 'return' as const, tone: 'info' as const, onSelect: () => setReverseConfirmTx(tx) }] : [])
+                : st === 'EXPENSE'
+                  ? [
+                      ...(canExpense ? [{ id: 'vexp', sectionLabel: 'RECONCILIATION', dividerBefore: true, label: 'View Expense', icon: 'payment' as const, tone: 'purple' as const, onSelect: () => openDeepLink({ moduleKey: 'EXPENSE', reference: tx.financeVoucherNo || '', source: 'Bank Statement' }) }] : []),
+                      ...(canReconcile ? [{ id: 'unm', sectionLabel: 'REVERSAL', dividerBefore: true, label: 'Unmatch / Reverse', icon: 'return' as const, tone: 'danger' as const, onSelect: () => setReverseConfirmTx(tx) }] : []),
+                    ]
+                  : [
+                      { id: 'lnk', sectionLabel: 'RECONCILIATION', dividerBefore: true, label: 'View Match / Linked Record', icon: 'link' as const, tone: 'info' as const, onSelect: () => setLinkageCtx({ txId: tx.id, bankRef: tx.statementReference || tx.reference, bankAmount: Number(tx.credit || tx.debit || 0) }) },
+                      ...((tx.financeEntryId || tx.linkedTargetType === 'BANK_ENTRY') && canEntry ? [{ id: 'vbnk', label: 'View Bank Entry', icon: 'bank' as const, tone: 'teal' as const, onSelect: () => openDeepLink({ moduleKey: 'BANK_ENTRY', reference: tx.financeVoucherNo || '', source: 'Bank Statement' }) }] : []),
+                      ...(canReconcile ? [{ id: 'unm', sectionLabel: 'REVERSAL', dividerBefore: true, label: 'Unmatch / Reverse', icon: 'return' as const, tone: 'danger' as const, onSelect: () => setReverseConfirmTx(tx) }] : []),
+                    ]),
+          { id: 'inbox', sectionLabel: 'APPROVALS', dividerBefore: true, label: 'Maker / Checker Inbox', icon: 'makerChecker', tone: 'warning', onSelect: () => openDeepLink({ moduleKey: 'MAKER_CHECKER', reference: '', source: 'Bank Statement' }) },
         ];
         return <ActionMenu items={items} />;
       },
       meta: { align: 'center' },
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [allVisibleSelected, selectedIds, selectedImportId, canReconcile, canEntry, canExpense]);
+  ], [allVisibleSelected, selectedIds, selectedImportId, canReconcile, canEntry, canExpense, batchesQ.data, activeBatch]);
 
   const scopeSelector = (
-    <ErpSelect className="erp-w-batch" value={scopeKey} onChange={(e) => { setScopeKey(e.target.value); setPage(1); setSelectedIds([]); }}>
+    <ErpSelect className="erp-w-batch" value={scopeKey} onChange={(e) => applyScopeChange(e.target.value)}>
       <option value="">All Statements (Consolidated)</option>
-      {uniqueAccounts.map(([acct, label]) => (
-        <option key={`ACCT:${acct}`} value={`ACCT:${acct}`}>[CONSOLIDATED] {label}</option>
-      ))}
       {(batchesQ.data ?? []).map((bt) => (
         <option key={`BATCH:${bt.id}`} value={`BATCH:${bt.id}`}>
-          [{bt.statementReference || `#${bt.id}`}] {bt.bankName ?? 'Bank'} • {bt.bankAccount ?? ''} • {bt.status ?? 'IMPORTED'}
+          [{bt.statementReference || `#${bt.id}`}] {bt.bankName ?? 'Bank'} • {maskAccountNo(bt.bankAccount)} • {formatBusinessDate(bt.statementFrom)} to {formatBusinessDate(bt.statementTo)} • {bt.status ?? 'IMPORTED'}
         </option>
       ))}
+      {uniqueAccounts.map(([acct, label]) => (
+        <option key={`ACCT:${acct}`} value={`ACCT:${acct}`}>[ALL DATES / CONSOLIDATED] {label}</option>
+      ))}
     </ErpSelect>
+  );
+
+  // Exact Desktop Export MenuButton (5 items + 2 separators — ZERO extra GL/BRS top buttons!)
+  const exportMenuButton = (
+    <ActionMenu
+      label="Export"
+      items={[
+        { id: 'ex-xl', label: exporting ? 'Exporting...' : 'Export Filtered Excel', icon: 'excel', tone: 'success', disabled: exporting, onSelect: () => void exportCsv() },
+        { id: 'ex-pdf', label: exporting ? 'Generating...' : 'Export Filtered PDF', icon: 'pdf', tone: 'danger', disabled: exporting, onSelect: () => void exportPdf() },
+        { id: 'brs-pdf', dividerBefore: true, label: 'Export CA BRS Report (PDF)', icon: 'reconcile', tone: 'indigo', disabled: exporting, onSelect: () => void exportBrsReport('PDF') },
+        { id: 'brs-xl', label: 'Export CA BRS Workbook (Excel)', icon: 'excel', tone: 'teal', disabled: exporting, onSelect: () => void exportBrsReport('EXCEL') },
+        { id: 'gl-map', dividerBefore: true, label: 'Bank GL Sub-Accounts (102x)', icon: 'settings', tone: 'purple', onSelect: () => setGlMapOpen(true) },
+      ]}
+    />
   );
 
   if (mode === 'BRS') {
     const b = brsQ.data;
     return (
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-2 items-center">
-            {scopeSelector}
-            <ErpDatePicker value={fromDate} onChange={setFromDate} />
-            <ErpDatePicker value={toDate} onChange={setToDate} />
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div className="flex flex-wrap gap-2 items-end">
+            <FormField label="Statement / Bank Account" htmlFor="brs-scope">{scopeSelector}</FormField>
+            <FormField label="From Date" htmlFor="brs-fd"><ErpDatePicker value={fromDate} onChange={setFromDate} /></FormField>
+            <FormField label="To Date" htmlFor="brs-td"><ErpDatePicker value={toDate} onChange={setToDate} /></FormField>
             <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void brsQ.refetch()}>Refresh</ErpButton>
           </div>
-          <ExportMenu exporting={exporting} onExportExcel={() => void exportCsv()} onExportPdf={() => void exportPdf()} />
+          {exportMenuButton}
         </div>
         <KpiCardRow items={[
           { id: 'op', label: 'Opening Balance', value: formatInr(b?.openingBalance ?? 0), icon: 'wallet', tone: 'primary' },
@@ -782,7 +984,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           <div className="space-y-2">
             <div className="font-bold text-xs">Uncleared Credits ({b?.unclearedCredits?.length ?? 0})</div>
-            <ErpDataTable data={b?.unclearedCredits ?? []} isLoading={brsQ.isLoading} columns={[
+            <ErpDataTable data={b?.unclearedCredits ?? []} isLoading={brsQ.isLoading} hideCsvButton columns={[
               { accessorKey: 'transactionDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.transactionDate) },
               { accessorKey: 'reference', header: 'Reference' },
               { accessorKey: 'description', header: 'Narration' },
@@ -791,7 +993,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
           </div>
           <div className="space-y-2">
             <div className="font-bold text-xs">Uncleared Debits ({b?.unclearedDebits?.length ?? 0})</div>
-            <ErpDataTable data={b?.unclearedDebits ?? []} isLoading={brsQ.isLoading} columns={[
+            <ErpDataTable data={b?.unclearedDebits ?? []} isLoading={brsQ.isLoading} hideCsvButton columns={[
               { accessorKey: 'transactionDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.transactionDate) },
               { accessorKey: 'reference', header: 'Reference' },
               { accessorKey: 'description', header: 'Narration' },
@@ -799,6 +1001,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
             ]} />
           </div>
         </div>
+        <GlMappingModal open={glMapOpen} onClose={() => setGlMapOpen(false)} />
       </div>
     );
   }
@@ -806,95 +1009,144 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
   const totalCount = m?.total ?? 0;
   const reconciledCount = m?.reconciled ?? ((m?.matched ?? 0) + (m?.expenses ?? 0) + (m?.ignored ?? 0));
   const progressPct = totalCount > 0 ? Math.round(m?.reconciledPercent ?? (reconciledCount / totalCount) * 100) : 0;
+  const batchStatusText = activeBatch ? (activeBatch.status ?? 'IMPORTED') : (totalCount > 0 ? 'CONSOLIDATED' : 'No statement selected');
+  const batchStatusTone = batchStatusText.toUpperCase().includes('FULL') ? 'success' : batchStatusText.toUpperCase().includes('PART') ? 'warning' : 'info';
+  const openBal = Number(m?.openingBalance ?? 0);
+  const bankClosing = Number(m?.bankClosingBalance ?? 0);
+  const calcClosing = Number(m?.calculatedClosingBalance ?? 0);
+  const balanceStatusLabel =
+    totalCount === 0 && Math.abs(bankClosing) < 0.005
+      ? 'No statement loaded'
+      : m?.balanceVerified
+        ? 'Balanced • 0.00 Variance'
+        : Math.abs(openBal) < 0.005 && Math.abs(bankClosing) < 0.005
+          ? `Net Movement: ${formatInr(calcClosing)}`
+          : `Variance: ${formatInr(m?.balanceVariance ?? 0)}`;
+  const balanceStatusTone =
+    m?.balanceVerified ? 'success' : (totalCount === 0 && Math.abs(bankClosing) < 0.005) || (Math.abs(openBal) < 0.005 && Math.abs(bankClosing) < 0.005) ? 'neutral' : 'warning';
+
+  const expBase = Number(quickExpTx?.debit ?? 0);
+  const expRateNum = Number(expGstRate) || 0;
+  const expBaseTaxable = expClaimGst && expRateNum > 0 ? expBase / (1 + expRateNum / 100) : expBase;
+  const expTaxAmt = expBase - expBaseTaxable;
+  const deleteBlockedByMatched = Number(deleteMetricsQ.data?.matched ?? 0) > 0;
 
   return (
     <div className="space-y-3">
-      {/* Header matching BankStatement.fxml */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2 items-center">
-          {scopeSelector}
-          <ErpButton size="sm" roleVariant="secondary" icon="folder" onClick={() => setHistoryOpen(true)}>Browse Statements</ErpButton>
-          {activeBatch && canDelete ? (
-            <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => { setDeleteBatchModal(activeBatch); setDeleteConfirmText(''); }}>
+      {/* 1. EXACT Desktop BankStatement.fxml Top Header Toolbar */}
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="flex flex-wrap items-end gap-2">
+          <FormField label="Statement / Bank Account" htmlFor="bs-scope">
+            {scopeSelector}
+          </FormField>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <ErpButton size="sm" roleVariant="secondary" icon="audit" onClick={() => setHistoryOpen(true)}>Browse Statements</ErpButton>
+          {exportMenuButton}
+          {canDelete ? (
+            <ErpButton
+              size="sm"
+              roleVariant="delete"
+              icon="delete"
+              disabled={!activeBatch}
+              onClick={() => { if (activeBatch) { setDeleteBatchModal(activeBatch); setDeleteConfirmText(''); } }}
+            >
               Delete Statement
             </ErpButton>
           ) : null}
           {canEntry ? (
-            <ErpButton size="sm" roleVariant="create" icon="import" onClick={() => setImportOpen(true)}>
+            <ErpButton size="sm" roleVariant="primary" icon="import" onClick={() => setImportOpen(true)}>
               Import Statement
             </ErpButton>
           ) : null}
-        </div>
-        <div className="flex flex-wrap gap-2 items-center">
-          <ErpButton size="sm" roleVariant="secondary" icon="pdf" disabled={exporting} onClick={() => void exportBrsReport('PDF')}>
-            CA BRS Export
-          </ErpButton>
-          <ErpButton size="sm" roleVariant="secondary" icon="ledger" onClick={() => setGlMapOpen(true)}>GL Mapping (102x)</ErpButton>
-          <ExportMenu exporting={exporting} onExportExcel={() => void exportCsv()} onExportPdf={() => void exportPdf()} />
+          <ErpButton size="sm" roleVariant="secondary" icon="ledger" aria-label="Bank Statement Reconciliation Guide" onClick={() => setGuideOpen(true)} />
         </div>
       </div>
 
-      {/* Clickable KPI Cards */}
+      {/* 2. EXACT 7 Desktop Clickable KPI Cards */}
       <KpiCardRow items={[
-        { id: 'tot', label: 'Total Transactions', value: String(m?.total ?? 0), icon: 'bank', tone: 'primary', sublabel: 'Click to show all', active: statusFilter === '', onClick: () => { setStatusFilter(''); setPage(1); } },
+        { id: 'tot', label: 'Total Transactions', value: String(m?.total ?? 0), icon: 'ledger', tone: 'primary', sublabel: 'Rows', active: statusFilter === '', onClick: () => { setStatusFilter(''); setPage(1); } },
         { id: 'unm', label: 'Unmatched', value: String(m?.unmatched ?? 0), icon: 'warning', tone: 'danger', sublabel: 'Open', active: statusFilter === 'UNMATCHED', onClick: () => { setStatusFilter('UNMATCHED'); setPage(1); } },
-        { id: 'sug', label: 'Suggested', value: String(m?.suggested ?? 0), icon: 'ai', tone: 'orange', sublabel: 'Hints', active: statusFilter === 'SUGGESTED', onClick: () => { setStatusFilter('SUGGESTED'); setPage(1); } },
+        { id: 'sug', label: 'Suggested', value: String(m?.suggested ?? 0), icon: 'link', tone: 'orange', sublabel: 'Hints', active: statusFilter === 'SUGGESTED', onClick: () => { setStatusFilter('SUGGESTED'); setPage(1); } },
         { id: 'mat', label: 'Matched', value: String(m?.matched ?? 0), icon: 'approve', tone: 'success', sublabel: 'Linked', active: statusFilter === 'MATCHED', onClick: () => { setStatusFilter('MATCHED'); setPage(1); } },
         { id: 'exp', label: 'Expenses', value: String(m?.expenses ?? 0), icon: 'payment', tone: 'purple', sublabel: 'Posted', active: statusFilter === 'EXPENSE', onClick: () => { setStatusFilter('EXPENSE'); setPage(1); } },
-        { id: 'cr', label: 'Total Credits', value: formatInr(m?.totalCredits ?? 0), icon: 'amount', tone: 'success', sublabel: 'In' },
-        { id: 'dr', label: 'Total Debits', value: formatInr(m?.totalDebits ?? 0), icon: 'wallet', tone: 'danger', sublabel: 'Out' },
+        { id: 'cr', label: 'Total Credits', value: formatInr(m?.totalCredits ?? 0), icon: 'payment', tone: 'success', sublabel: 'In' },
+        { id: 'dr', label: 'Total Debits', value: formatInr(m?.totalDebits ?? 0), icon: 'payment', tone: 'danger', sublabel: 'Out' },
       ]} />
 
-      {/* Balance & Progress Strip */}
-      <div className="erp-card p-2.5 space-y-2 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-3">
-            <StatusBadge status={selectedImportId ? 'Single Statement' : selectedAccount ? `Consolidated • ${selectedAccount}` : 'All Statements'} tone="indigo" />
-            {activeBatch ? <StatusBadge status={activeBatch.status ?? 'IMPORTED'} tone="primary" /> : null}
-            <span>Opening: <strong className="erp-mono">{formatInr(m?.openingBalance ?? 0)}</strong></span>
-            <span>Calculated Closing: <strong className="erp-mono">{formatInr(m?.calculatedClosingBalance ?? 0)}</strong></span>
-            <span>Bank Closing: <strong className="erp-mono">{formatInr(m?.bankClosingBalance ?? 0)}</strong></span>
+      {/* 3. EXACT Desktop Balance Verification Strip (no progress bar here) */}
+      <div className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <StatusBadge
+            status={
+              activeBatch
+                ? `${activeBatch.statementReference || `#${activeBatch.id}`} • Single Batch`
+                : selectedAccount
+                  ? `Consolidated • ${maskAccountNo(selectedAccount)}`
+                  : 'All Statements'
+            }
+            tone="neutral"
+          />
+          <span>Opening: <strong className="erp-mono">{formatInr(openBal)}</strong></span>
+          <span>Calculated Closing: <strong className="erp-mono">{formatInr(calcClosing)}</strong></span>
+          <span>Bank Closing: <strong className="erp-mono">{formatInr(bankClosing)}</strong></span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={batchStatusText} tone={batchStatusTone} />
+          <StatusBadge status={balanceStatusLabel} tone={balanceStatusTone} />
+        </div>
+      </div>
+
+      {/* 4. EXACT Desktop Labeled Filter Row + Inline Batch Progress Bar */}
+      <div className="erp-card p-2.5 flex flex-wrap items-end gap-2 text-xs">
+        <div className="erp-w-search-md">
+          <FormField label="Search" htmlFor="bs-q">
+            <ErpInput id="bs-q" placeholder="Search narration, reference, amount..." value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
+          </FormField>
+        </div>
+        <FormField label="From Date" htmlFor="bs-fd">
+          <ErpDatePicker value={fromDate} onChange={(v) => { setFromDate(v); setPage(1); }} />
+        </FormField>
+        <FormField label="To Date" htmlFor="bs-td">
+          <ErpDatePicker value={toDate} onChange={(v) => { setToDate(v); setPage(1); }} />
+        </FormField>
+        <FormField label="Reconciliation Status" htmlFor="bs-st">
+          <ErpSelect id="bs-st" className="erp-w-filter-md" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+            <option value="">All Status</option>
+            {['UNMATCHED', 'SUGGESTED', 'PENDING_APPROVAL', 'MATCHED', 'EXPENSE', 'REVIEW', 'IGNORED'].map((s) => <option key={s} value={s}>{s}</option>)}
+          </ErpSelect>
+        </FormField>
+        <FormField label="Transaction Type" htmlFor="bs-dir">
+          <ErpSelect id="bs-dir" className="erp-w-filter-xs" value={dirFilter} onChange={(e) => { setDirFilter(e.target.value); setPage(1); }}>
+            <option value="">All</option>
+            <option value="CREDIT">Credit</option>
+            <option value="DEBIT">Debit</option>
+          </ErpSelect>
+        </FormField>
+        <FormField label="Channel" htmlFor="bs-ch">
+          <ErpSelect id="bs-ch" className="erp-w-filter-sm" value={channelFilter} onChange={(e) => { setChannelFilter(e.target.value); setPage(1); }}>
+            <option value="">All Channels</option>
+            {['UPI', 'NEFT', 'IMPS', 'RTGS', 'CHQ', 'ACH', 'POS', 'CHARGES'].map((c) => <option key={c} value={c}>{c}</option>)}
+          </ErpSelect>
+        </FormField>
+        <div className="flex-1 min-w-40 space-y-1">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold erp-fg-neutral">Batch Progress</span>
+            <span className="erp-mono font-bold">{reconciledCount} / {totalCount}</span>
           </div>
-          {totalCount === 0 ? (
-            <StatusBadge status="NO DATA" tone="neutral" />
-          ) : (
-            <StatusBadge status={m?.balanceVerified ? 'BALANCE VERIFIED' : `VARIANCE: ${formatInr(m?.balanceVariance ?? 0)}`} tone={m?.balanceVerified ? 'success' : 'warning'} />
-          )}
+          <ErpProgressBar value={progressPct} tone="success" />
         </div>
-        <div className="flex items-center gap-3">
-          <span className="erp-fg-neutral font-semibold">Batch Progress (incl. Ignored):</span>
-          <div className="flex-1"><ErpProgressBar value={progressPct} tone="success" /></div>
-          <span className="erp-mono font-bold">{reconciledCount} / {totalCount} ({progressPct}%)</span>
+        <div className="flex items-center gap-1.5">
+          <ErpButton size="sm" roleVariant="secondary" icon="return" onClick={resetFilters}>Reset</ErpButton>
+          <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { void batchesQ.refetch(); void txQ.refetch(); void metricsQ.refetch(); }}>Refresh</ErpButton>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="erp-w-search-md"><ErpInput placeholder="Search narration, ref, amount..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
-        <ErpSelect className="erp-w-filter-md" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
-          <option value="">All Status</option>
-          {['UNMATCHED', 'SUGGESTED', 'PENDING_APPROVAL', 'MATCHED', 'EXPENSE', 'REVIEW', 'IGNORED'].map((s) => <option key={s} value={s}>{s}</option>)}
-        </ErpSelect>
-        <ErpSelect className="erp-w-filter-xs" value={dirFilter} onChange={(e) => { setDirFilter(e.target.value); setPage(1); }}>
-          <option value="">All Types</option>
-          <option value="CREDIT">Credit</option>
-          <option value="DEBIT">Debit</option>
-        </ErpSelect>
-        <ErpSelect className="erp-w-filter-sm" value={channelFilter} onChange={(e) => { setChannelFilter(e.target.value); setPage(1); }}>
-          <option value="">All Channels</option>
-          {['UPI', 'NEFT', 'IMPS', 'RTGS', 'CHQ', 'ACH', 'POS', 'CHARGES'].map((c) => <option key={c} value={c}>{c}</option>)}
-        </ErpSelect>
-        <ErpDatePicker value={fromDate} onChange={(v) => { setFromDate(v); setPage(1); }} />
-        <ErpDatePicker value={toDate} onChange={(v) => { setToDate(v); setPage(1); }} />
-        <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={resetFilters}>Reset</ErpButton>
-        <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { void txQ.refetch(); void metricsQ.refetch(); }}>Refresh</ErpButton>
-      </div>
-
+      {/* 5. Main Table (Desktop: selection only — open details via Actions menu) */}
       <ErpDataTable
         data={rows}
         columns={txCols}
         isLoading={txQ.isLoading}
-        onRowClick={(tx) => { setDetailTx(tx); setDetailNote(tx.notes ?? ''); }}
         page={page}
         pageSize={pageSize}
         pageSizeOptions={[25, 50, 100]}
@@ -902,88 +1154,139 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
         totalRows={txQ.data?.totalRows ?? rows.length}
         onPageChange={setPage}
         hideCsvButton
-        onExportCsv={() => void exportCsv()}
+        emptyMessage="No bank statement transactions to display"
       />
 
-      {/* Footer Bulk & Smart Rules Action Bar */}
-      <div className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge status={`${selectedIds.length} Selected`} tone={selectedIds.length > 0 ? 'primary' : 'neutral'} />
-          {canExpense ? (
-            <ErpButton size="sm" roleVariant="secondary" icon="payment" disabled={!allSelectedOpenDebits} onClick={openBulkExpense}>
-              Move to Expense
-            </ErpButton>
-          ) : null}
-          {canEntry ? (
-            <ErpButton size="sm" roleVariant="secondary" icon="bank" disabled={!allSelectedOpen} onClick={openBulkBank}>
-              Move to Bank Entry
-            </ErpButton>
-          ) : null}
-          {canReconcile ? (
-            <>
-              <ErpButton size="sm" roleVariant="secondary" icon="warning" disabled={!allSelectedOpen} onClick={() => { setReasonModal({ kind: 'BULK_REVIEW' }); setReasonText(''); }}>
-                Reviewed
-              </ErpButton>
-              <ErpButton size="sm" roleVariant="delete" icon="cancel" disabled={!allSelectedOpen} onClick={() => { setReasonModal({ kind: 'BULK_IGNORE' }); setReasonText(''); }}>
-                Ignore
-              </ErpButton>
-              <ErpButton size="sm" roleVariant="primary" icon="ai" onClick={() => setAutoMatchOpen(true)}>Auto Match Suggestions</ErpButton>
-            </>
-          ) : null}
-          {bankRulesEnabled ? (
-            <>
-              <ErpButton size="sm" roleVariant="secondary" icon="settings" onClick={() => setRulesOpen(true)}>Smart Rules</ErpButton>
-              {selectedImportId && canReconcile ? (
-                <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => actionMut.mutate({ url: `/api/bank-statements/imports/${selectedImportId}/rules/apply?user=${encodeURIComponent(actor)}` })}>
-                  Run Rules
-                </ErpButton>
-              ) : null}
-            </>
-          ) : null}
-        </div>
-        <span className="erp-fg-neutral">Tip: Bulk Expense requires open debit rows only. Tolerance: ±{formatInr(matchRoundingTolerance)}.</span>
+      {/* 6. EXACT Desktop Footer Bulk & Smart Rules Action Bar */}
+      <div className="erp-card p-2.5 flex flex-wrap items-center gap-2 text-xs">
+        <StatusBadge status={`${selectedIds.length} Selected`} tone={selectedIds.length > 0 ? 'primary' : 'neutral'} />
+        <ErpButton size="sm" roleVariant="secondary" icon="payment" disabled={!canExpense || !allSelectedOpenDebits} onClick={openBulkExpense}>Move to Expense</ErpButton>
+        <ErpButton size="sm" roleVariant="secondary" icon="bank" disabled={!canEntry || !allSelectedOpen} onClick={openBulkBank}>Move to Bank Entry</ErpButton>
+        <ErpButton size="sm" roleVariant="secondary" icon="warning" disabled={!canReconcile || selectedIds.length === 0} onClick={() => { setReasonModal({ kind: 'BULK_REVIEW' }); setReasonText(''); }}>Reviewed</ErpButton>
+        <ErpButton size="sm" roleVariant="secondary" icon="cancel" disabled={!canReconcile || selectedIds.length === 0} onClick={() => { setReasonModal({ kind: 'BULK_IGNORE' }); setReasonText(''); setBulkRememberIgnore(false); }}>Ignore</ErpButton>
+        <ErpButton size="sm" roleVariant="primary" icon="link" disabled={!canReconcile} onClick={() => setAutoMatchOpen(true)}>Auto Match Suggestions</ErpButton>
+        {bankRulesEnabled ? (
+          <>
+            <ErpButton size="sm" roleVariant="secondary" icon="settings" onClick={() => setRulesOpen(true)}>Rules</ErpButton>
+            <ErpButton size="sm" roleVariant="secondary" icon="reconcile" disabled={!canReconcile} onClick={() => setConfirmRunRulesOpen(true)}>Run Rules</ErpButton>
+          </>
+        ) : null}
       </div>
 
+      {/* Modals */}
       <BankImportWizardModal
         open={importOpen}
         onClose={() => setImportOpen(false)}
+        onOpenGuide={() => setGuideOpen(true)}
         onImported={(batchId) => {
           invalidateAll();
-          if (batchId) setScopeKey(`BATCH:${batchId}`);
+          if (batchId) {
+            setScopeKey(`BATCH:${batchId}`);
+            setScopeInitialized(true);
+          }
         }}
       />
 
-      <SourceEvidenceModal open={sourceOpen} importId={selectedImportId} onClose={() => setSourceOpen(false)} />
+      <SourceEvidenceModal
+        open={Boolean(sourceCtx)}
+        importId={sourceCtx?.importId ?? ''}
+        batch={sourceCtx?.batch}
+        onClose={() => setSourceCtx(null)}
+      />
 
-      <AutoMatchSuggestionsModal open={autoMatchOpen} baseScope={baseScope} actor={actor} onClose={() => setAutoMatchOpen(false)} onApplied={invalidateAll} />
+      <AutoMatchSuggestionsModal
+        open={autoMatchOpen}
+        baseScope={baseScope}
+        actor={actor}
+        batchAccountName={activeBatch?.bankName}
+        selectedTxIds={selectedIds}
+        onClose={() => setAutoMatchOpen(false)}
+        onApplied={invalidateAll}
+      />
 
       <SmartRulesManagerModal open={rulesOpen} selectedImportId={selectedImportId} actor={actor} onClose={() => setRulesOpen(false)} onChanged={invalidateAll} />
 
       <GlMappingModal open={glMapOpen} onClose={() => setGlMapOpen(false)} />
 
-      <QuickBankEntryModal tx={quickBankCtx?.tx ?? null} kind={quickBankCtx?.kind ?? null} actor={actor} onClose={() => setQuickBankCtx(null)} onSaved={invalidateAll} />
+      <QuickBankEntryModal
+        tx={quickBankCtx?.tx ?? null}
+        kind={quickBankCtx?.kind ?? null}
+        actor={actor}
+        batchAccountName={activeBatch?.bankName}
+        onClose={() => setQuickBankCtx(null)}
+        onSaved={invalidateAll}
+      />
 
-      <LinkedRecordsModal txId={linkageTxId} onClose={() => setLinkageTxId(null)} />
+      <LinkedRecordsModal
+        txId={linkageCtx?.txId ?? null}
+        bankRef={linkageCtx?.bankRef}
+        bankAmount={linkageCtx?.bankAmount}
+        onClose={() => setLinkageCtx(null)}
+      />
 
-      {/* Statement History Browser w/ Filters, Credits/Debits & Pagination */}
-      <ModalFrame open={historyOpen} size="xl" title="Imported Bank Statements History" icon="folder" onClose={() => setHistoryOpen(false)}>
+      {/* EXACT Desktop Bank Statement History Popup */}
+      <ModalFrame
+        open={historyOpen}
+        size="xl"
+        title="Bank Statement History"
+        subtitle="Search and open any previous import without loading the full history into the selector."
+        icon="audit"
+        onClose={() => setHistoryOpen(false)}
+      >
         <div className="space-y-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="erp-w-search-md"><ErpInput placeholder="Search batch ref, bank, file..." value={histSearch} onChange={(e) => { setHistSearch(e.target.value); setHistPage(1); }} /></div>
-            <ErpSelect className="erp-w-filter-md" value={histAccount} onChange={(e) => { setHistAccount(e.target.value); setHistPage(1); }}>
-              <option value="">All Accounts</option>
-              {uniqueAccounts.map(([acct, lbl]) => <option key={acct} value={acct}>{lbl}</option>)}
-            </ErpSelect>
-            <ErpSelect className="erp-w-filter-sm" value={histStatus} onChange={(e) => { setHistStatus(e.target.value); setHistPage(1); }}>
-              <option value="">All Statuses</option>
-              <option value="IMPORTED">IMPORTED</option>
-              <option value="PARTIALLY RECONCILED">PARTIALLY RECONCILED</option>
-              <option value="FULLY RECONCILED">FULLY RECONCILED</option>
-            </ErpSelect>
-            <ErpDatePicker value={histFrom} onChange={(v) => { setHistFrom(v); setHistPage(1); }} />
-            <ErpDatePicker value={histTo} onChange={(v) => { setHistTo(v); setHistPage(1); }} />
-            <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setHistSearch(''); setHistAccount(''); setHistStatus(''); setHistFrom(''); setHistTo(''); setHistPage(1); }}>Reset</ErpButton>
+            <div className="flex-1 min-w-56">
+              <ErpInput
+                placeholder="Search bank, account, filename or imported by..."
+                value={histSearchInput}
+                onChange={(e) => setHistSearchInput(e.target.value)}
+              />
+            </div>
+            <ErpButton
+              size="sm"
+              roleVariant="secondary"
+              icon="return"
+              onClick={() => {
+                setHistSearchInput('');
+                setHistSearch('');
+                setHistAccount('');
+                setHistStatus('');
+                setHistFrom(startOfCurrentFyIso());
+                setHistTo(todayBusinessIso());
+                setHistPage(1);
+                setHistSelected(null);
+              }}
+            >
+              Reset
+            </ErpButton>
+            <ErpButton size="sm" roleVariant="primary" icon="search" onClick={() => { setHistSearch(histSearchInput); setHistPage(1); void histQ.refetch(); }}>
+              Search
+            </ErpButton>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            <FormField label="Bank / Account" htmlFor="hist-acc">
+              <ErpSelect id="hist-acc" value={histAccount} onChange={(e) => { setHistAccount(e.target.value); setHistPage(1); }}>
+                <option value="">All Bank Accounts</option>
+                {uniqueAccounts.map(([acct, lbl]) => <option key={acct} value={acct}>{lbl}</option>)}
+              </ErpSelect>
+            </FormField>
+            <FormField label="Status" htmlFor="hist-st">
+              <ErpSelect id="hist-st" value={histStatus} onChange={(e) => { setHistStatus(e.target.value); setHistPage(1); }}>
+                <option value="">All Status</option>
+                <option value="IMPORTED">IMPORTED</option>
+                <option value="PARTIALLY RECONCILED">PARTIALLY RECONCILED</option>
+                <option value="FULLY RECONCILED">FULLY RECONCILED</option>
+              </ErpSelect>
+            </FormField>
+            <FormField label="Statement From" htmlFor="hist-fd">
+              <ErpDatePicker value={histFrom} onChange={(v) => { setHistFrom(v); setHistPage(1); }} />
+            </FormField>
+            <FormField label="Statement To" htmlFor="hist-td">
+              <ErpDatePicker value={histTo} onChange={(v) => { setHistTo(v); setHistPage(1); }} />
+            </FormField>
+          </div>
+
           <ErpDataTable
             data={histQ.data?.rows ?? []}
             isLoading={histQ.isLoading}
@@ -993,86 +1296,145 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
             onPageSizeChange={(n) => { setHistPageSize(n); setHistPage(1); }}
             totalRows={histQ.data?.totalRows ?? 0}
             onPageChange={setHistPage}
-            onRowClick={(b: BankBatchDto) => { setScopeKey(`BATCH:${b.id}`); setHistoryOpen(false); }}
+            hideCsvButton
+            highlightedRowId={histSelected?.id ?? null}
+            onRowClick={(b: BankBatchDto) => setHistSelected(b)}
             columns={[
               { accessorKey: 'statementReference', header: 'Batch Ref', cell: ({ row }) => <span className="erp-mono font-bold erp-fg-primary">{row.original.statementReference || `#${row.original.id}`}</span> },
               { accessorKey: 'importedAt', header: 'Imported', cell: ({ row }) => formatBusinessDateTime(row.original.importedAt) },
-              { accessorKey: 'bankName', header: 'Bank / Account', cell: ({ row }) => `${row.original.bankName ?? ''} (${row.original.bankAccount ?? ''})` },
-              { id: 'period', header: 'Period', cell: ({ row }) => `${formatBusinessDate(row.original.statementFrom)} – ${formatBusinessDate(row.original.statementTo)}` },
-              { accessorKey: 'totalCredit', header: 'Credits', cell: ({ row }) => <span className="erp-mono erp-fg-success">{formatInr(row.original.totalCredit ?? 0)}</span>, meta: { align: 'right' } },
-              { accessorKey: 'totalDebit', header: 'Debits', cell: ({ row }) => <span className="erp-mono erp-fg-danger">{formatInr(row.original.totalDebit ?? 0)}</span>, meta: { align: 'right' } },
+              { accessorKey: 'bankName', header: 'Bank / Account', cell: ({ row }) => `${row.original.bankName ?? ''} (${maskAccountNo(row.original.bankAccount)})` },
+              { id: 'period', header: 'Statement Period', cell: ({ row }) => `${formatBusinessDate(row.original.statementFrom)} to ${formatBusinessDate(row.original.statementTo)}` },
               { accessorKey: 'transactionCount', header: 'Rows', meta: { align: 'right' } },
-              { accessorKey: 'reconciledCount', header: 'Reconciled', cell: ({ row }) => `${row.original.reconciledCount ?? 0} (${Math.round(row.original.reconciliationPercent ?? 0)}%)`, meta: { align: 'center' } },
+              { accessorKey: 'totalCredit', header: 'Total Credits', cell: ({ row }) => <span className="erp-mono erp-fg-success">{formatInr(row.original.totalCredit ?? 0)}</span>, meta: { align: 'right' } },
+              { accessorKey: 'totalDebit', header: 'Total Debits', cell: ({ row }) => <span className="erp-mono erp-fg-danger">{formatInr(row.original.totalDebit ?? 0)}</span>, meta: { align: 'right' } },
+              { accessorKey: 'reconciledCount', header: 'Reconciled', cell: ({ row }) => `${row.original.reconciledCount ?? 0} / ${row.original.transactionCount ?? 0} (${Math.round(row.original.reconciliationPercent ?? 0)}%)`, meta: { align: 'center' } },
               { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'IMPORTED'} />, meta: { align: 'center' } },
-              {
-                id: 'act',
-                header: 'Actions',
-                cell: ({ row }: { row: { original: BankBatchDto } }) => (
-                  <ActionMenu items={[
-                    { id: 'op', label: 'Open Statement', icon: 'view', tone: 'info', onSelect: () => { setScopeKey(`BATCH:${row.original.id}`); setHistoryOpen(false); } },
-                    ...(canDelete ? [{ id: 'del', label: 'Delete Statement', icon: 'delete' as const, tone: 'danger' as const, dividerBefore: true, onSelect: () => { setHistoryOpen(false); setDeleteBatchModal(row.original); setDeleteConfirmText(''); } }] : []),
-                  ]} />
-                ),
-                meta: { align: 'center' },
-              },
             ]}
+            emptyMessage="No bank statements match your filters."
           />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+            <ErpButton
+              size="sm"
+              roleVariant="delete"
+              icon="delete"
+              disabled={!canDelete || !histSelected}
+              onClick={() => { if (histSelected) { setHistoryOpen(false); setDeleteBatchModal(histSelected); setDeleteConfirmText(''); } }}
+            >
+              Delete Statement
+            </ErpButton>
+            <ErpButton
+              size="sm"
+              roleVariant="primary"
+              icon="view"
+              disabled={!histSelected}
+              onClick={() => { if (histSelected) { applyScopeChange(`BATCH:${histSelected.id}`); setHistoryOpen(false); } }}
+            >
+              Open Statement
+            </ErpButton>
+          </div>
         </div>
       </ModalFrame>
 
-      {/* Transaction Details & Note Modal */}
-      <ModalFrame open={Boolean(detailTx)} size="md" title={`Transaction Details — ${detailTx?.statementReference || `#${detailTx?.sourceRowNumber ?? detailTx?.id ?? ''}`}`} icon="view" onClose={() => setDetailTx(null)}>
+      {/* Screen Guide Modal */}
+      <ModalFrame open={guideOpen} size="md" title="Bank Statement Reconciliation Guide" icon="ledger" onClose={() => setGuideOpen(false)}>
+        <div className="space-y-2.5 text-xs">
+          <div className="erp-card p-3"><strong>1. Import Statement:</strong> Upload .xlsx, .xls, or .csv bank statements. PDF statements require Desktop PdfTableExtractor.</div>
+          <div className="erp-card p-3"><strong>2. Auto Match &amp; Rules:</strong> Use <em>Auto Match Suggestions</em> or <em>Rules</em> inside the footer to auto-categorize recurring narrations.</div>
+          <div className="erp-card p-3"><strong>3. Manual Reconciliation:</strong> Open row <em>Actions</em> to match invoices, split multiple bills, record advances, post expenses, or reverse links.</div>
+          <div className="erp-card p-3"><strong>4. Export &amp; GL (102x):</strong> Use the single <em>Export</em> dropdown to export Excel/PDF, CA BRS reports, and configure Bank GL Sub-Accounts (102x).</div>
+          <div className="erp-card p-3"><strong>5. Delete Protection:</strong> Statements with matched ERP transactions cannot be deleted until matches are reversed individually.</div>
+        </div>
+      </ModalFrame>
+
+      {/* Transaction Details & Note Modal (Desktop 3 KPIs + 9 rows + X/500 counter) */}
+      <ModalFrame open={Boolean(detailTx)} size="md" title="Bank Transaction" subtitle="Detailed information of the imported bank transaction." icon="view" onClose={() => setDetailTx(null)}>
         {detailTx ? (
           <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Date</div><div className="font-bold mt-1">{formatBusinessDate(detailTx.transactionDate)}</div></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Ref / Chq</div><div className="erp-mono font-bold mt-1">{detailTx.reference || '—'}</div></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Status</div><div className="mt-1"><StatusBadge status={detailTx.status ?? 'UNMATCHED'} /></div></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Debit</div><div className="erp-mono erp-fg-danger font-bold mt-1">{formatInr(detailTx.debit ?? 0)}</div></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Credit</div><div className="erp-mono erp-fg-success font-bold mt-1">{formatInr(detailTx.credit ?? 0)}</div></div>
-              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Balance</div><div className="erp-mono font-bold mt-1">{formatInr(detailTx.balance ?? 0)}</div></div>
+            <KpiCardRow items={[
+              { id: 'ba', label: Number(detailTx.credit ?? 0) > 0 ? 'Bank Credit' : 'Bank Debit', value: formatInr(Number(detailTx.credit || detailTx.debit || 0)), icon: 'amount', tone: Number(detailTx.credit ?? 0) > 0 ? 'success' : 'danger' },
+              { id: 'bl', label: 'Account Balance', value: formatInr(detailTx.balance ?? 0), icon: 'bank', tone: 'primary' },
+              { id: 'st', label: 'Reconciliation Status', value: detailTx.status ?? 'UNMATCHED', icon: 'reconcile', tone: 'indigo' },
+            ]} />
+            <div className="erp-card p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div><div className="erp-fg-neutral">Statement Ref</div><div className="erp-mono font-bold">{detailTx.statementReference || `#${detailTx.sourceRowNumber ?? detailTx.id}`}</div></div>
+              <div><div className="erp-fg-neutral">Transaction Date</div><div className="font-bold">{formatBusinessDate(detailTx.transactionDate)}</div></div>
+              <div><div className="erp-fg-neutral">Reference / Cheque</div><div className="erp-mono font-bold">{detailTx.reference || '—'}</div></div>
+              <div><div className="erp-fg-neutral">Match / Link</div><div className="erp-mono">{detailTx.linkedDocumentNo || detailTx.financeVoucherNo || 'Not linked yet'}</div></div>
+              <div className="sm:col-span-2"><div className="erp-fg-neutral">Description / Narration</div><div>{detailTx.description || '—'}</div></div>
             </div>
-            <div className="erp-card p-2.5"><div className="erp-fg-neutral">Narration</div><div className="mt-1">{detailTx.description || '—'}</div></div>
-            <FormField label="Internal ERP Note" htmlFor="bs-note">
-              <ErpTextarea id="bs-note" value={detailNote} onChange={(e) => setDetailNote(e.target.value)} maxLength={500} />
+            <div className="erp-card p-2 erp-tone-info">Original imported bank values are preserved and cannot be overwritten. Add only an ERP note below.</div>
+            <FormField label={`ERP Note (Internal) — ${detailNote.length} / 500`} htmlFor="bs-note">
+              <ErpTextarea id="bs-note" value={detailNote} onChange={(e) => setDetailNote(e.target.value.slice(0, 500))} maxLength={500} />
             </FormField>
             <div className="flex flex-wrap justify-end gap-2">
-              <ErpButton size="sm" roleVariant="secondary" icon="audit" onClick={() => { setAuditTxId(detailTx.id); setDetailTx(null); }}>Audit History</ErpButton>
-              <ErpButton size="sm" roleVariant="secondary" icon="link" onClick={() => { setLinkageTxId(detailTx.id); setDetailTx(null); }}>Linked Records</ErpButton>
-              {canReconcile ? (
-                <ErpButton size="sm" roleVariant="save" icon="save" onClick={() => actionMut.mutate({ url: `/api/bank-statements/transactions/${detailTx.id}/note`, body: { note: detailNote, user: actor, rowVersion: Number(detailTx.rowVersion ?? 0) } })}>Save Note</ErpButton>
-              ) : null}
+              <ErpButton size="sm" roleVariant="ghost" onClick={() => setDetailTx(null)}>Close</ErpButton>
+              <ErpButton size="sm" roleVariant="save" icon="save" disabled={actionMut.isPending} onClick={() => actionMut.mutate({ url: `/api/bank-statements/transactions/${detailTx.id}/note`, body: { note: detailNote, user: actor, rowVersion: Number(detailTx.rowVersion ?? 0) } })}>Save Note</ErpButton>
             </div>
           </div>
         ) : null}
       </ModalFrame>
 
-      {/* Manual Match Split-Allocation Workspace (6 KPIs + MULTI_SPLIT + Tolerance Guard) */}
-      <ModalFrame open={Boolean(matchTx)} size="xl" title={`Match Transaction — ${matchTx?.reference || matchTx?.id || ''}`} subtitle={matchTx?.description} icon="reconcile" onClose={() => { setMatchTx(null); setPartialConfirmOpen(false); }}>
+      {/* No-Match Fallback Dialog (Desktop BankStatementQuickEntryDialog parity) */}
+      <ModalFrame open={Boolean(noMatchTx)} size="md" title="No Matching Invoice Found" subtitle={noMatchTx?.description} icon="search" onClose={() => setNoMatchTx(null)}>
+        {noMatchTx ? (() => {
+          const isCr = Number(noMatchTx.credit ?? 0) > 0;
+          return (
+            <div className="space-y-3 text-xs">
+              <KpiCardRow items={[
+                { id: 'amt', label: isCr ? 'Money Received' : 'Money Paid', value: formatInr(Number(noMatchTx.credit || noMatchTx.debit || 0)), icon: 'amount', tone: isCr ? 'success' : 'danger' },
+                { id: 'ch', label: 'Channel', value: noMatchTx.channel || 'BANK', icon: 'transfer', tone: 'indigo' },
+                { id: 'rf', label: 'Line Ref', value: noMatchTx.statementReference || `#${noMatchTx.sourceRowNumber ?? noMatchTx.id}`, icon: 'bank', tone: 'primary' },
+              ]} />
+              <div className="erp-card p-2.5">{noMatchTx.description || '—'}</div>
+              <div className="flex flex-col gap-2">
+                <ErpButton size="sm" roleVariant="primary" icon="customer" onClick={() => { const t = noMatchTx; setNoMatchTx(null); setQuickBankCtx({ tx: t, kind: 'ADVANCE' }); }}>
+                  {isCr ? 'Record as Customer Advance Receipt' : 'Record as Supplier Advance Payment'}
+                </ErpButton>
+                <ErpButton size="sm" roleVariant="secondary" icon="bank" onClick={() => { const t = noMatchTx; setNoMatchTx(null); setQuickBankCtx({ tx: t, kind: 'CONTRA' }); }}>
+                  Record as Internal Transfer (Contra) / Bank Entry
+                </ErpButton>
+                {!isCr ? (
+                  <ErpButton size="sm" roleVariant="secondary" icon="wallet" onClick={() => { const t = noMatchTx; setNoMatchTx(null); openQuickExpense(t); }}>
+                    Move to Expense (Bank Charges, Rent, Electricity...)
+                  </ErpButton>
+                ) : null}
+                <ErpButton size="sm" roleVariant="secondary" icon="search" onClick={() => { const t = noMatchTx; setNoMatchTx(null); setShowAllCandidates(true); setSelectedMatchMap({}); setAutoSelectedForTx(t.id); setMatchTx(t); }}>
+                  {isCr ? 'Browse All Unpaid Sales / Return Invoices Manually (Include 0%)' : 'Browse All Unpaid Purchase Bills / Refunds Manually (Include 0%)'}
+                </ErpButton>
+              </div>
+            </div>
+          );
+        })() : null}
+      </ModalFrame>
+
+      {/* Manual Match Split-Allocation Workspace (6 EXACT Desktop KPIs + 12 cols w/ Doc Total & Paid) */}
+      <ModalFrame open={Boolean(matchTx)} size="xl" title="Match Transaction" subtitle={matchTx ? `${formatBusinessDate(matchTx.transactionDate)} • ${matchTx.reference || '—'} • ${matchTx.description ?? ''}` : undefined} icon="reconcile" onClose={() => { setMatchTx(null); setPartialConfirmOpen(false); }}>
         <div className="space-y-3 text-xs">
           <KpiCardRow items={[
             { id: 'ba', label: 'Bank Amount', value: formatInr(bankAmt), icon: 'bank', tone: 'primary' },
             { id: 'al', label: 'Allocated', value: formatInr(allocatedAmt), icon: 'approve', tone: 'success' },
-            { id: 'td', label: 'Suggested TDS', value: formatInr(totalTdsAmt), icon: 'tax', tone: 'purple' },
-            { id: 'rd', label: 'Round-off', value: formatInr(totalRoundingAmt), icon: 'amount', tone: 'indigo' },
-            { id: 'rm', label: 'Residual', value: formatInr(residualAmt), icon: 'wallet', tone: Math.abs(residualAmt) <= matchRoundingTolerance ? 'success' : residualAmt < 0 ? 'danger' : 'warning' },
-            { id: 'ct', label: 'Candidates', value: String((candidatesQ.data ?? []).length), icon: 'search', tone: 'teal' },
+            { id: 'tr', label: 'Round-off / TDS', value: `${formatInr(totalRoundingAmt)} / ${formatInr(totalTdsAmt)}`, icon: 'tax', tone: 'purple' },
+            { id: 'rm', label: 'Bank Remaining', value: formatInr(bankRemaining), icon: 'wallet', tone: Math.abs(bankRemaining) <= matchRoundingTolerance ? 'success' : 'warning' },
+            { id: 'dr', label: 'Document Residual', value: formatInr(documentResidual), icon: 'statement', tone: documentResidual <= 0.01 ? 'success' : 'orange' },
+            { id: 'ss', label: 'Settlement Status', value: settlementStatus, icon: 'reconcile', tone: settlementStatus.startsWith('Full') ? 'success' : 'warning' },
           ]} />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-3">
-              <ErpToggleSwitch checked={showAllCandidates} onChange={setShowAllCandidates} label="Show all unpaid documents" tone="info" />
+            <div className="flex flex-wrap items-center gap-3">
+              <ErpToggleSwitch checked={showAllCandidates} onChange={setShowAllCandidates} label="Show all unpaid documents (include 0% manual pick)" tone="info" />
               <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void candidatesQ.refetch()}>Refresh Suggestions</ErpButton>
-              <span className="erp-fg-neutral">Rounding Tolerance: ±{formatInr(matchRoundingTolerance)}</span>
+              <span className="erp-fg-neutral">Tolerance: ±{formatInr(matchRoundingTolerance)}</span>
             </div>
-            <ErpButton size="sm" roleVariant="save" icon="approve" disabled={actionMut.isPending || selectedMatchList.length === 0} onClick={submitAllocationsMatch}>
-              Post Selected Allocations
-            </ErpButton>
+            <div className="flex gap-2">
+              <ErpButton size="sm" roleVariant="ghost" onClick={() => setMatchTx(null)}>Cancel</ErpButton>
+              <ErpButton size="sm" roleVariant="save" icon="approve" disabled={actionMut.isPending || selectedMatchList.length === 0} onClick={submitAllocationsMatch}>
+                Confirm Match
+              </ErpButton>
+            </div>
           </div>
           {partialConfirmOpen ? (
             <div className="erp-card p-3 erp-tone-warning flex flex-wrap items-center justify-between gap-2">
-              <span>
-                <strong>Partial Settlement Detected:</strong> Allocating {formatInr(allocatedAmt)} of {formatInr(bankAmt)} leaves {formatInr(residualAmt)} unallocated. Confirm to proceed?
-              </span>
+              <span><strong>Partial Document Settlement:</strong> Document residual of {formatInr(documentResidual)} will remain open after posting. Confirm?</span>
               <div className="flex gap-2">
                 <ErpButton size="sm" roleVariant="ghost" onClick={() => setPartialConfirmOpen(false)}>Cancel</ErpButton>
                 <ErpButton size="sm" roleVariant="warning" icon="approve" disabled={actionMut.isPending} onClick={executeMatchPost}>Confirm Partial Settlement</ErpButton>
@@ -1082,10 +1444,11 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
           <ErpDataTable
             data={(candidatesQ.data ?? []).map((c, i) => ({ ...c, id: c.type === 'MULTI_SPLIT' ? -(i + 1) : (c.id ?? i) }))}
             isLoading={candidatesQ.isLoading}
+            hideCsvButton
             columns={[
               {
                 id: 'pick',
-                header: 'Pick',
+                header: 'Select',
                 cell: ({ row }) => {
                   const orig = row.original;
                   const checked =
@@ -1100,16 +1463,18 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
                 },
                 meta: { align: 'center' },
               },
-              { accessorKey: 'confidence', header: 'Score', meta: { align: 'center' } },
+              { accessorKey: 'confidence', header: 'Score', cell: ({ row }) => <StatusBadge status={`${row.original.confidence ?? 0}%`} tone={(row.original.confidence ?? 0) >= 85 ? 'success' : (row.original.confidence ?? 0) >= 50 ? 'warning' : 'neutral'} />, meta: { align: 'center' } },
+              { accessorKey: 'matchReason', header: 'Match Basis' },
               { accessorKey: 'type', header: 'Type', cell: ({ row }) => <StatusBadge status={row.original.type} tone={row.original.type === 'MULTI_SPLIT' ? 'purple' : 'info'} /> },
               { accessorKey: 'documentNo', header: 'Document' },
               { accessorKey: 'partyName', header: 'Customer / Supplier' },
               { accessorKey: 'documentDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.documentDate) },
+              { accessorKey: 'totalAmount', header: 'Document Total', cell: ({ row }) => formatInr(row.original.totalAmount ?? 0), meta: { align: 'right' } },
+              { accessorKey: 'paidAmount', header: 'Paid / Refunded', cell: ({ row }) => formatInr(row.original.paidAmount ?? 0), meta: { align: 'right' } },
               { accessorKey: 'outstanding', header: 'Outstanding', cell: ({ row }) => <span className="erp-mono font-bold">{formatInr(row.original.outstanding ?? 0)}</span>, meta: { align: 'right' } },
-              { id: 'tds', header: 'TDS / Round', cell: ({ row }) => row.original.suggestedTdsAmount ? `${formatInr(row.original.suggestedTdsAmount)} (${row.original.suggestedTdsLabel || 'TDS'})` : (row.original.suggestedRounding ? formatInr(row.original.suggestedRounding) : '—') },
               {
                 id: 'alloc',
-                header: 'Allocate (₹)',
+                header: 'Allocation',
                 cell: ({ row }) => {
                   const orig = row.original;
                   if (orig.type === 'MULTI_SPLIT' && Array.isArray(orig.splitAllocations)) {
@@ -1120,80 +1485,114 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
                   return cur ? <ErpInput type="number" step="0.01" value={cur.amount} onChange={(e) => setSelectedMatchMap((p) => ({ ...p, [key]: { ...cur, amount: e.target.value } }))} /> : <span>—</span>;
                 },
               },
-              { accessorKey: 'matchReason', header: 'Match Basis' },
             ]}
           />
         </div>
       </ModalFrame>
 
-      {/* Quick Move to Expense w/ Master Lookups & GST ITC Fields */}
-      <ModalFrame open={Boolean(quickExpTx)} title="Quick Move to Expense" icon="payment" size="md" onClose={() => setQuickExpTx(null)}>
-        <form className="space-y-3 text-xs" onSubmit={(e: FormEvent) => {
-          e.preventDefault();
-          if (!quickExpTx) return;
-          actionMut.mutate({
-            url: `/api/bank-statements/transactions/${quickExpTx.id}/expense`,
-            body: {
-              category: expCategory,
-              accountName: expAccount,
-              paymentMode: expMode,
-              notes: expNotes,
-              user: actor,
-              gstRate: Number(expGstRate) || 0,
-              interState: expInterState,
-              vendorGstin: expVendorGstin.trim() || undefined,
-            },
-          });
-        }}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FormField label="Expense Category" required htmlFor="qe-cat">
-              {expCategoryOptions.length > 0 ? (
-                <ErpSelect id="qe-cat" value={expCategory} onChange={(e) => setExpCategory(e.target.value)}>
-                  {expCategoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
-                </ErpSelect>
-              ) : (
-                <ErpInput id="qe-cat" value={expCategory} onChange={(e) => setExpCategory(e.target.value)} />
-              )}
-            </FormField>
-            <FormField label="Bank / Account Name" htmlFor="qe-acc">
-              {bankAcctOptions.length > 0 ? (
-                <ErpSelect id="qe-acc" value={expAccount} onChange={(e) => setExpAccount(e.target.value)}>
-                  <option value="">Select Account...</option>
-                  {bankAcctOptions.map((a) => <option key={a} value={a}>{a}</option>)}
-                </ErpSelect>
-              ) : (
-                <ErpInput id="qe-acc" value={expAccount} onChange={(e) => setExpAccount(e.target.value)} />
-              )}
-            </FormField>
-            <FormField label="Payment Mode" htmlFor="qe-mod">
-              {payModeOptions.length > 0 ? (
-                <ErpSelect id="qe-mod" value={expMode} onChange={(e) => setExpMode(e.target.value)}>
-                  {payModeOptions.map((pm) => <option key={pm} value={pm}>{pm}</option>)}
-                </ErpSelect>
-              ) : (
-                <ErpInput id="qe-mod" value={expMode} onChange={(e) => setExpMode(e.target.value)} />
-              )}
-            </FormField>
-            <FormField label="GST Rate (%)" htmlFor="qe-gst">
-              <ErpSelect id="qe-gst" value={expGstRate} onChange={(e) => setExpGstRate(e.target.value)}>
-                {['0', '5', '12', '18', '28'].map((g) => <option key={g} value={g}>{g}%</option>)}
-              </ErpSelect>
-            </FormField>
-            <FormField label="Vendor GSTIN (for ITC)" htmlFor="qe-vg"><ErpInput id="qe-vg" value={expVendorGstin} onChange={(e) => setExpVendorGstin(e.target.value.toUpperCase())} /></FormField>
-            <div className="flex items-end pb-1">
-              <ErpToggleSwitch checked={expInterState} onChange={setExpInterState} label="Inter-State (IGST)" tone="indigo" />
+      {/* Quick Move to Expense Modal (3 KPIs + GST Master Toggle + Live Preview + Remember Rule) */}
+      <ModalFrame open={Boolean(quickExpTx)} title="Quick Move to Expense" subtitle={quickExpTx ? `Post ${formatInr(Number(quickExpTx.debit ?? 0))} from Bank Statement` : undefined} icon="payment" size="md" onClose={() => setQuickExpTx(null)}>
+        {quickExpTx ? (
+          <form className="space-y-3 text-xs" onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (!expCategory.trim()) {
+              pushToast({ tone: 'warning', title: 'Expense Category Required' });
+              return;
+            }
+            actionMut.mutate({
+              url: `/api/bank-statements/transactions/${quickExpTx.id}/expense`,
+              body: {
+                category: expCategory,
+                accountName: expAccount,
+                paymentMode: expMode,
+                notes: expNotes,
+                user: actor,
+                gstRate: expClaimGst ? expRateNum : 0,
+                interState: expClaimGst ? expInterState : false,
+                vendorGstin: expClaimGst ? (expVendorGstin.trim() || undefined) : undefined,
+                saveRule: promptRuleEnabled ? expRememberRule : false,
+              },
+            });
+          }}>
+            <KpiCardRow items={[
+              { id: 'dr', label: 'Debit Amount', value: formatInr(Number(quickExpTx.debit ?? 0)), icon: 'amount', tone: 'danger' },
+              { id: 'ac', label: 'Bank Account', value: expAccount || activeBatch?.bankName || 'Bank', icon: 'bank', tone: 'primary' },
+              { id: 'rf', label: 'Ref / UTR', value: quickExpTx.reference || `#${quickExpTx.sourceRowNumber ?? quickExpTx.id}`, icon: 'transfer', tone: 'indigo' },
+            ]} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <FormField label="Expense Category" required htmlFor="qe-cat">
+                {expCategoryOptions.length > 0 ? (
+                  <ErpSelect id="qe-cat" value={expCategory} onChange={(e) => setExpCategory(e.target.value)}>
+                    {expCategoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </ErpSelect>
+                ) : (
+                  <ErpInput id="qe-cat" value={expCategory} onChange={(e) => setExpCategory(e.target.value)} />
+                )}
+              </FormField>
+              <FormField label="Bank / Account Name" htmlFor="qe-acc">
+                {bankAcctOptions.length > 0 ? (
+                  <ErpSelect id="qe-acc" value={expAccount} onChange={(e) => setExpAccount(e.target.value)}>
+                    <option value="">Select Account...</option>
+                    {bankAcctOptions.map((a) => <option key={a} value={a}>{a}</option>)}
+                  </ErpSelect>
+                ) : (
+                  <ErpInput id="qe-acc" value={expAccount} onChange={(e) => setExpAccount(e.target.value)} />
+                )}
+              </FormField>
+              <FormField label="Payment Mode" htmlFor="qe-mod">
+                {payModeOptions.length > 0 ? (
+                  <ErpSelect id="qe-mod" value={expMode} onChange={(e) => setExpMode(e.target.value)}>
+                    {payModeOptions.map((pm) => <option key={pm} value={pm}>{pm}</option>)}
+                  </ErpSelect>
+                ) : (
+                  <ErpInput id="qe-mod" value={expMode} onChange={(e) => setExpMode(e.target.value)} />
+                )}
+              </FormField>
             </div>
-          </div>
-          <FormField label="Notes" htmlFor="qe-n"><ErpTextarea id="qe-n" value={expNotes} onChange={(e) => setExpNotes(e.target.value)} /></FormField>
-          <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setQuickExpTx(null)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="save" disabled={actionMut.isPending}>Post Expense</ErpButton></div>
-        </form>
+            <FormField label="Description / Notes" htmlFor="qe-n"><ErpTextarea id="qe-n" value={expNotes} onChange={(e) => setExpNotes(e.target.value)} /></FormField>
+            <ErpToggleSwitch checked={expClaimGst} onChange={setExpClaimGst} label="Claim GST Input Credit on Bank Fee / Expense" tone="purple" />
+            {expClaimGst ? (
+              <div className="erp-card p-2.5 space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <FormField label="GST Rate (%)" htmlFor="qe-gst">
+                    <ErpSelect id="qe-gst" value={expGstRate} onChange={(e) => setExpGstRate(e.target.value)}>
+                      {['5', '12', '18', '28'].map((g) => <option key={g} value={g}>{g}%</option>)}
+                    </ErpSelect>
+                  </FormField>
+                  <FormField label="Supply Type" htmlFor="qe-st">
+                    <ErpSelect id="qe-st" value={expInterState ? 'INTER' : 'INTRA'} onChange={(e) => setExpInterState(e.target.value === 'INTER')}>
+                      <option value="INTRA">Intra-State (CGST+SGST)</option>
+                      <option value="INTER">Inter-State (IGST)</option>
+                    </ErpSelect>
+                  </FormField>
+                  <FormField label="Bank / Vendor GSTIN" htmlFor="qe-vg"><ErpInput id="qe-vg" value={expVendorGstin} onChange={(e) => setExpVendorGstin(e.target.value.toUpperCase())} /></FormField>
+                </div>
+                <div className="erp-mono erp-fg-purple font-semibold">
+                  Base Expense: {formatInr(expBaseTaxable)} + {expInterState ? 'IGST' : 'CGST+SGST'} {expRateNum}%: {formatInr(expTaxAmt)} = Total {formatInr(expBase)}
+                </div>
+              </div>
+            ) : null}
+            {promptRuleEnabled ? (
+              <ErpToggleSwitch checked={expRememberRule} onChange={setExpRememberRule} label="Remember rule for future statements" tone="primary" />
+            ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ErpButton size="sm" roleVariant="ghost" icon="payment" onClick={() => { setQuickExpTx(null); openDeepLink({ moduleKey: 'BANK', reference: 'EXPENSE', source: 'Bank Statement' }); }}>
+                Open full Expense screen
+              </ErpButton>
+              <div className="flex gap-2">
+                <ErpButton roleVariant="ghost" onClick={() => setQuickExpTx(null)}>Cancel</ErpButton>
+                <ErpButton type="submit" roleVariant="save" disabled={actionMut.isPending}>Save Expense &amp; Reconcile</ErpButton>
+              </div>
+            </div>
+          </form>
+        ) : null}
       </ModalFrame>
 
       {/* Bulk Move to Expense Modal */}
       <ModalFrame open={bulkExpOpen} title={`Bulk Move to Expense (${selectedIds.length} rows)`} icon="payment" size="sm" onClose={() => setBulkExpOpen(false)}>
         <form className="space-y-3 text-xs" onSubmit={(e) => {
           e.preventDefault();
-          actionMut.mutate({ url: '/api/bank-statements/transactions/bulk/expense', body: { transactionIds: selectedIds, category: bulkCat, accountName: bulkAcct, paymentMode: bulkMode, notes: bulkNotes, user: actor } });
+          actionMut.mutate({ url: '/api/bank-statements/transactions/bulk/expense', body: { transactionIds: selectedIds, category: bulkCat, accountName: bulkAcct, paymentMode: bulkMode, notes: bulkNotes, saveRule: promptRuleEnabled ? bulkRememberRule : false, user: actor } });
         }}>
           <FormField label="Category" required htmlFor="be-cat">
             {expCategoryOptions.length > 0 ? (
@@ -1223,16 +1622,17 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
               <ErpInput id="be-md" value={bulkMode} onChange={(e) => setBulkMode(e.target.value)} />
             )}
           </FormField>
-          <FormField label="Notes" htmlFor="be-nt"><ErpTextarea id="be-nt" value={bulkNotes} onChange={(e) => setBulkNotes(e.target.value)} /></FormField>
+          <FormField label="Common Note" htmlFor="be-nt"><ErpTextarea id="be-nt" value={bulkNotes} onChange={(e) => setBulkNotes(e.target.value)} /></FormField>
+          {promptRuleEnabled ? <ErpToggleSwitch checked={bulkRememberRule} onChange={setBulkRememberRule} label="Remember rule for future statements" tone="primary" /> : null}
           <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setBulkExpOpen(false)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="save" disabled={actionMut.isPending}>Post Bulk Expense</ErpButton></div>
         </form>
       </ModalFrame>
 
-      {/* Bulk Move to Bank Entry Modal (Notes optional per Desktop) */}
+      {/* Bulk Move to Bank Entry Modal */}
       <ModalFrame open={bulkBankOpen} title={`Bulk Move to Bank Entry (${selectedIds.length} rows)`} icon="bank" size="sm" onClose={() => setBulkBankOpen(false)}>
         <form className="space-y-3 text-xs" onSubmit={(e) => {
           e.preventDefault();
-          actionMut.mutate({ url: '/api/bank-statements/transactions/bulk/bank-entry', body: { transactionIds: selectedIds, accountName: bulkAcct, paymentMode: bulkMode, notes: bulkNotes, user: actor } });
+          actionMut.mutate({ url: '/api/bank-statements/transactions/bulk/bank-entry', body: { transactionIds: selectedIds, accountName: bulkAcct, paymentMode: bulkMode, notes: bulkNotes, saveRule: promptRuleEnabled ? bulkRememberRule : false, user: actor } });
         }}>
           <FormField label="Account Name" htmlFor="bb-ac">
             {bankAcctOptions.length > 0 ? (
@@ -1254,22 +1654,55 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
             )}
           </FormField>
           <FormField label="Notes (optional)" htmlFor="bb-nt"><ErpTextarea id="bb-nt" value={bulkNotes} onChange={(e) => setBulkNotes(e.target.value)} /></FormField>
+          {promptRuleEnabled ? <ErpToggleSwitch checked={bulkRememberRule} onChange={setBulkRememberRule} label="Remember rule for future statements" tone="primary" /> : null}
           <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setBulkBankOpen(false)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="save" disabled={actionMut.isPending}>Post Bulk Entry</ErpButton></div>
         </form>
       </ModalFrame>
 
-      {/* Styled Reason Modal */}
-      <ModalFrame open={Boolean(reasonModal)} title={reasonModal?.kind.includes('IGNORE') ? 'Mark as Ignored' : 'Mark for Review'} icon={reasonModal?.kind.includes('IGNORE') ? 'cancel' : 'warning'} size="sm" onClose={() => setReasonModal(null)}>
+      {/* Styled Reason Modal w/ Selected/Eligible/Skipped summary & Remember Ignore Rule */}
+      <ModalFrame open={Boolean(reasonModal)} title={reasonModal?.kind.includes('IGNORE') ? 'Ignore Bank Transaction' : 'Mark for Review'} icon={reasonModal?.kind.includes('IGNORE') ? 'cancel' : 'warning'} size="sm" onClose={() => setReasonModal(null)}>
         <form className="space-y-3 text-xs" onSubmit={(e) => { e.preventDefault(); void submitReasonAction(); }}>
-          <FormField label="Reason / Note" required htmlFor="rsn-txt"><ErpTextarea id="rsn-txt" value={reasonText} onChange={(e) => setReasonText(e.target.value)} /></FormField>
+          {reasonModal?.kind.startsWith('BULK_') ? (() => {
+            const elig = selectedRows.filter((r) => ['UNMATCHED', 'SUGGESTED', 'REVIEW'].includes((r.status ?? '').toUpperCase())).length;
+            return (
+              <div className="erp-card p-2.5 erp-tone-info">
+                Selected: <strong>{selectedRows.length}</strong> • Eligible: <strong>{elig}</strong> • Skipped: <strong>{selectedRows.length - elig}</strong>
+              </div>
+            );
+          })() : null}
+          {reasonModal?.kind.includes('IGNORE') ? (
+            <div className="erp-card p-2 erp-tone-warning">Ignored transactions are excluded from open matching but preserved for audit history.</div>
+          ) : null}
+          <FormField label="Required reason" required htmlFor="rsn-txt"><ErpTextarea id="rsn-txt" value={reasonText} onChange={(e) => setReasonText(e.target.value)} /></FormField>
+          {reasonModal?.kind === 'BULK_IGNORE' && promptRuleEnabled ? (
+            <ErpToggleSwitch checked={bulkRememberIgnore} onChange={setBulkRememberIgnore} label="Remember ignore rule for future statements" tone="primary" />
+          ) : null}
           <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setReasonModal(null)}>Cancel</ErpButton><ErpButton type="submit" roleVariant={reasonModal?.kind.includes('IGNORE') ? 'delete' : 'warning'} disabled={!reasonText.trim()}>Confirm</ErpButton></div>
         </form>
+      </ModalFrame>
+
+      {/* Run Rules Confirmation Modal */}
+      <ModalFrame open={confirmRunRulesOpen} size="sm" title="Run Active Smart Rules" icon="reconcile" onClose={() => setConfirmRunRulesOpen(false)}>
+        <div className="space-y-3 text-xs">
+          <p className="m-0">Evaluate and apply all active Smart Bank Rules on <strong>{activeBatch ? (activeBatch.statementReference || `#${activeBatch.id}`) : 'All Consolidated Statements'}</strong>?</p>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={() => setConfirmRunRulesOpen(false)}>Cancel</ErpButton>
+            <ErpButton
+              roleVariant="primary"
+              icon="reconcile"
+              disabled={actionMut.isPending}
+              onClick={() => actionMut.mutate({ url: selectedImportId ? `/api/bank-statements/imports/${selectedImportId}/rules/apply?user=${encodeURIComponent(actor)}` : `/api/bank-statements/accounts/rules/apply?user=${encodeURIComponent(actor)}` })}
+            >
+              Confirm &amp; Run Rules
+            </ErpButton>
+          </div>
+        </div>
       </ModalFrame>
 
       {/* Styled Reverse Confirmation Modal */}
       <ModalFrame open={Boolean(reverseConfirmTx)} title="Unmatch / Reverse Reconciliation" icon="return" size="sm" onClose={() => setReverseConfirmTx(null)}>
         <div className="space-y-3 text-xs">
-          <p className="m-0">Reverse reconciliation for transaction <strong>{reverseConfirmTx?.statementReference || `#${reverseConfirmTx?.sourceRowNumber ?? reverseConfirmTx?.id}`}</strong>?</p>
+          <p className="m-0">Reverse this reconciliation for <strong>{reverseConfirmTx?.statementReference || `#${reverseConfirmTx?.sourceRowNumber ?? reverseConfirmTx?.id}`}</strong>? Linked payment/finance records will be safely reversed and the bank transaction will return to UNMATCHED.</p>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setReverseConfirmTx(null)}>Cancel</ErpButton>
             <ErpButton roleVariant="delete" disabled={actionMut.isPending} onClick={() => { if (reverseConfirmTx) actionMut.mutate({ url: `/api/bank-statements/transactions/${reverseConfirmTx.id}/reverse?user=${encodeURIComponent(actor)}` }); }}>Confirm Reverse</ErpButton>
@@ -1277,21 +1710,29 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
         </div>
       </ModalFrame>
 
-      {/* Typed DELETE Statement Confirmation Modal w/ live metrics pre-check */}
-      <ModalFrame open={Boolean(deleteBatchModal)} title={`Delete Statement — ${deleteBatchModal?.statementReference || deleteBatchModal?.sourceFileName || ''}`} icon="warning" size="sm" onClose={() => setDeleteBatchModal(null)}>
+      {/* CRITICAL SAFETY: Hard-blocks Delete Statement when matched > 0 + case-sensitive DELETE */}
+      <ModalFrame open={Boolean(deleteBatchModal)} title={deleteBlockedByMatched ? 'Statement Deletion Blocked' : `Delete Statement — ${deleteBatchModal?.statementReference || deleteBatchModal?.sourceFileName || ''}`} icon="warning" size="sm" onClose={() => setDeleteBatchModal(null)}>
         <div className="space-y-3 text-xs">
           {deleteMetricsQ.data ? (
-            <div className="erp-card p-2.5 erp-tone-warning">
-              <strong>Pre-Delete Impact:</strong> {deleteMetricsQ.data.total ?? 0} total row(s) •{' '}
-              {(deleteMetricsQ.data.matched ?? 0) + (deleteMetricsQ.data.expenses ?? 0)} reconciled/expense line(s) will be affected.
+            <div className={`erp-card p-2.5 ${deleteBlockedByMatched ? 'erp-tone-danger' : 'erp-tone-warning'}`}>
+              <strong>Impact Summary:</strong> Transactions: {deleteMetricsQ.data.total ?? 0} • Matched ERP: {deleteMetricsQ.data.matched ?? 0} • Expense entries: {deleteMetricsQ.data.expenses ?? 0} • Ignored: {deleteMetricsQ.data.ignored ?? 0}
             </div>
           ) : null}
-          <p className="m-0">Type <strong>DELETE</strong> to permanently remove this imported bank statement and reverse unposted lines.</p>
-          <ErpInput value={deleteConfirmText} onChange={(e) => setDeleteConfirmText(e.target.value)} placeholder="DELETE" />
-          <div className="flex justify-end gap-2">
-            <ErpButton roleVariant="ghost" onClick={() => setDeleteBatchModal(null)}>Cancel</ErpButton>
-            <ErpButton roleVariant="delete" disabled={deleteConfirmText.trim().toUpperCase() !== 'DELETE' || deleteBatchMut.isPending} onClick={() => { if (deleteBatchModal) deleteBatchMut.mutate(deleteBatchModal); }}>Confirm Delete</ErpButton>
-          </div>
+          {deleteBlockedByMatched ? (
+            <>
+              <p className="m-0 erp-fg-danger font-semibold">Statement contains matched ERP transactions. Reverse those matches individually before deleting this statement.</p>
+              <div className="flex justify-end"><ErpButton roleVariant="secondary" onClick={() => setDeleteBatchModal(null)}>Close</ErpButton></div>
+            </>
+          ) : (
+            <>
+              <p className="m-0">Type <strong>DELETE</strong> (exact uppercase) to confirm permanent removal:</p>
+              <ErpInput value={deleteConfirmText} onChange={(e) => setDeleteConfirmText(e.target.value)} placeholder="DELETE" />
+              <div className="flex justify-end gap-2">
+                <ErpButton roleVariant="ghost" onClick={() => setDeleteBatchModal(null)}>Cancel</ErpButton>
+                <ErpButton roleVariant="delete" disabled={deleteConfirmText.trim() !== 'DELETE' || deleteBatchMut.isPending} onClick={() => { if (deleteBatchModal) deleteBatchMut.mutate(deleteBatchModal); }}>Confirm Delete</ErpButton>
+              </div>
+            </>
+          )}
         </div>
       </ModalFrame>
 
