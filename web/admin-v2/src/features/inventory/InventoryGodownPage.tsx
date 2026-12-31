@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
@@ -31,7 +31,7 @@ import type {
 } from '../../core/api/inventoryTypes';
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerXlsxDownload } from '../../core/export/exportCsv';
 import { recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 
@@ -49,9 +49,13 @@ function stockStatusOf(item: MasterItemDto): 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_
 
 export function InventoryGodownPage() {
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [godownFilter, setGodownFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<StockFilter>('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState<MasterItemDto | null>(null);
 
   const [adjustItem, setAdjustItem] = useState<MasterItemDto | null>(null);
   const [adjustForm, setAdjustForm] = useState({ itemCode: '', type: 'ADD', quantity: '1', reason: '', referenceNo: '', unitCost: '', warehouseId: '' });
@@ -69,8 +73,21 @@ export function InventoryGodownPage() {
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { session } = useAuth();
+  const { session, hasPermission } = useAuth();
   const { openDeepLink } = useDeepLink();
+
+  const canCreate = hasPermission('INVENTORY.CREATE');
+  const canEdit = hasPermission('INVENTORY.EDIT');
+  const canAdjust = hasPermission('INVENTORY.ADJUST');
+  const canDelete = hasPermission('INVENTORY.DELETE');
+  const canExport = hasPermission('INVENTORY.EXPORT');
+  const canCreateSale = hasPermission('SALES.CREATE');
+  const canCreatePurchase = hasPermission('PURCHASE.CREATE');
+
+  useEffect(() => {
+    const t = window.setTimeout(() => { setDebouncedSearch(search); setPage(1); }, 220);
+    return () => window.clearTimeout(t);
+  }, [search]);
 
   const itemsQ = useQuery({
     queryKey: ['master', 'items'],
@@ -87,7 +104,6 @@ export function InventoryGodownPage() {
   });
   const stockQ = useQuery({
     queryKey: ['inventory', 'godown-stock'],
-    enabled: Boolean(godownFilter) || (studioOpen && studioTab === 'STOCK'),
     queryFn: async ({ signal }) => (await apiRequest<GodownStockRowDto[]>('/api/inventory/godown-stock', { signal })).data ?? [],
   });
   const whTxQ = useQuery({
@@ -155,6 +171,7 @@ export function InventoryGodownPage() {
       apiRequest(`/api/master/items/${encodeURIComponent(it.itemCode)}?rowVersion=${it.rowVersion ?? -1}`, { method: 'DELETE' }),
     onSuccess: () => {
       pushToast({ tone: 'success', title: 'Item Deleted' });
+      setConfirmDeleteItem(null);
       invalidateInv();
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
@@ -277,52 +294,71 @@ export function InventoryGodownPage() {
   });
 
   const allItems = useMemo(() => itemsQ.data ?? [], [itemsQ.data]);
-  const warehouses = useMemo(() => whQ.data ?? [], [whQ.data]);
+  const warehouses = useMemo(
+    () => (whQ.data ?? []).filter((w) => w.active !== false).sort((a, b) => (a.warehouseName ?? '').localeCompare(b.warehouseName ?? '')),
+    [whQ.data]
+  );
   const categories = useMemo(
-    () => Array.from(new Set(allItems.map((i) => (i.category ?? '').trim()).filter(Boolean))),
+    () => Array.from(new Set(allItems.map((i) => (i.category ?? '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
     [allItems]
   );
+
+  const godownSummaryByCode = useMemo(() => {
+    const map = new Map<string, string>();
+    const grouped = new Map<string, string[]>();
+    for (const s of stockQ.data ?? []) {
+      const qty = Number(s.quantity ?? 0);
+      if (qty <= 0.0001) continue;
+      const arr = grouped.get(s.itemCode) ?? [];
+      arr.push(`${s.warehouseCode || s.warehouseName}: ${qty.toFixed(2)}`);
+      grouped.set(s.itemCode, arr);
+    }
+    for (const [code, parts] of grouped.entries()) {
+      map.set(code, parts.join(' | '));
+    }
+    return map;
+  }, [stockQ.data]);
 
   const stockByGodownCode = useMemo(() => {
     if (!godownFilter) return null;
     const map = new Map<string, GodownStockRowDto>();
     for (const s of stockQ.data ?? []) {
-      if (String(s.warehouseId) === godownFilter) map.set(s.itemCode, s);
+      if (String(s.warehouseId) === godownFilter && Number(s.quantity ?? 0) > 0.0001) map.set(s.itemCode, s);
     }
     return map;
   }, [godownFilter, stockQ.data]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return allItems
-      .filter((it) => {
-        if (categoryFilter && (it.category ?? '') !== categoryFilter) return false;
-        if (stockByGodownCode && !stockByGodownCode.has(it.itemCode)) return false;
-        if (statusFilter && stockStatusOf(it) !== statusFilter) return false;
-        return !q || `${it.itemCode} ${it.description} ${it.hsn ?? ''} ${it.location ?? ''}`.toLowerCase().includes(q);
-      })
-      .map((it) => {
-        const gs = stockByGodownCode?.get(it.itemCode);
-        if (!gs) return it;
-        return {
-          ...it,
-          openingStock: Number(gs.quantity ?? it.openingStock ?? 0),
-          location: gs.rackBin ? `${gs.warehouseName ?? ''} (${gs.rackBin})`.trim() : gs.warehouseName ?? it.location,
-        };
-      });
-  }, [allItems, search, categoryFilter, stockByGodownCode, statusFilter]);
+    const q = debouncedSearch.trim().toLowerCase();
+    return allItems.filter((it) => {
+      if (categoryFilter && (it.category ?? '') !== categoryFilter) return false;
+      if (stockByGodownCode && !stockByGodownCode.has(it.itemCode)) return false;
+      if (statusFilter && stockStatusOf(it) !== statusFilter) return false;
+      const gdSummary = godownSummaryByCode.get(it.itemCode) ?? 'Unassigned';
+      return !q || `${it.itemCode} ${it.description} ${it.category ?? ''} ${it.hsn ?? ''} ${it.unit ?? ''} ${it.gst ?? ''} ${it.location ?? ''} ${gdSummary}`.toLowerCase().includes(q);
+    });
+  }, [allItems, debouncedSearch, categoryFilter, stockByGodownCode, statusFilter, godownSummaryByCode]);
+
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
+  const paged = useMemo(
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize).map((r, i) => ({ ...r, id: r.id ?? i })),
+    [filtered, safePage, pageSize]
+  );
 
   const inStockCnt = allItems.filter((i) => stockStatusOf(i) === 'IN_STOCK').length;
   const lowCnt = allItems.filter((i) => stockStatusOf(i) === 'LOW_STOCK').length;
   const outCnt = allItems.filter((i) => stockStatusOf(i) === 'OUT_OF_STOCK').length;
-  const stockVal = allItems.reduce((s, i) => s + Number(i.openingStock ?? 0) * Number(i.purchasePrice ?? 0), 0);
+  const stockVal = allItems.reduce((s, i) => {
+    const avail = Math.max(0, Number(i.openingStock ?? 0) - Number(i.reservedStock ?? 0));
+    return s + avail * Number(i.purchasePrice ?? 0);
+  }, 0);
 
   const kpis: KpiCardItem[] = [
-    { id: 'all', label: 'Total Items', value: String(allItems.length), icon: 'item', tone: 'primary', sublabel: 'Click to show all' },
-    { id: 'in', label: 'In Stock', value: String(inStockCnt), icon: 'approve', tone: 'success', sublabel: 'Healthy' },
-    { id: 'low', label: 'Low Stock', value: String(lowCnt), icon: 'warning', tone: 'orange', sublabel: 'Warning' },
-    { id: 'out', label: 'Out of Stock', value: String(outCnt), icon: 'reject', tone: 'danger', sublabel: 'Depleted' },
-    { id: 'val', label: 'Stock Value', value: formatInr(stockVal), icon: 'amount', tone: 'purple', sublabel: 'Current purchase valuation' },
+    { id: 'all', label: 'Total Items', value: String(allItems.length), pill: 'Catalog', pillTone: 'primary', icon: 'item', tone: 'primary', sublabel: 'Click to show all', active: statusFilter === '', onClick: () => { setStatusFilter(''); setPage(1); } },
+    { id: 'in', label: 'In Stock', value: String(inStockCnt), pill: 'Healthy', pillTone: 'success', icon: 'approve', tone: 'success', sublabel: 'Click to filter healthy', active: statusFilter === 'IN_STOCK', onClick: () => { setStatusFilter('IN_STOCK'); setPage(1); } },
+    { id: 'low', label: 'Low Stock', value: String(lowCnt), pill: 'Warning', pillTone: 'orange', icon: 'warning', tone: 'orange', sublabel: 'Click to filter low', active: statusFilter === 'LOW_STOCK', onClick: () => { setStatusFilter('LOW_STOCK'); setPage(1); } },
+    { id: 'out', label: 'Out of Stock', value: String(outCnt), pill: 'Depleted', pillTone: 'danger', icon: 'reject', tone: 'danger', sublabel: 'Click to filter depleted', active: statusFilter === 'OUT_OF_STOCK', onClick: () => { setStatusFilter('OUT_OF_STOCK'); setPage(1); } },
+    { id: 'val', label: 'Stock Value', value: formatInr(stockVal), pill: 'Valuation', pillTone: 'purple', icon: 'amount', tone: 'purple', sublabel: 'Current purchase valuation' },
   ];
 
   const openAdjust = (item?: MasterItemDto) => {
@@ -346,21 +382,31 @@ export function InventoryGodownPage() {
       { accessorKey: 'category', header: 'Category', cell: ({ row }) => row.original.category || '—' },
       { accessorKey: 'hsn', header: 'HSN/SAC', cell: ({ row }) => <span className="erp-mono">{row.original.hsn || '—'}</span> },
       { accessorKey: 'unit', header: 'Unit', cell: ({ row }) => row.original.unit || '—' },
-      { accessorKey: 'gst', header: 'GST %', cell: ({ row }) => <span className="erp-mono">{row.original.gst ?? 0}%</span>, meta: { align: 'right' } },
-      { accessorKey: 'openingStock', header: 'On Hand', cell: ({ row }) => <span className="erp-mono font-bold">{row.original.openingStock ?? 0}</span>, meta: { align: 'right' } },
-      { accessorKey: 'reservedStock', header: 'Reserved', cell: ({ row }) => <span className="erp-mono erp-fg-warning">{row.original.reservedStock ?? 0}</span>, meta: { align: 'right' } },
+      { accessorKey: 'gst', header: 'GST %', cell: ({ row }) => <span className="erp-mono">{Number(row.original.gst ?? 0).toFixed(2)}</span>, meta: { align: 'right' } },
+      { accessorKey: 'openingStock', header: 'On Hand', cell: ({ row }) => <span className="erp-mono font-bold">{Number(row.original.openingStock ?? 0).toFixed(2)}</span>, meta: { align: 'right' } },
+      { accessorKey: 'reservedStock', header: 'Reserved', cell: ({ row }) => <span className="erp-mono erp-fg-warning">{Number(row.original.reservedStock ?? 0).toFixed(2)}</span>, meta: { align: 'right' } },
       {
         id: 'available',
         header: 'Available',
-        cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{Math.max(0, Number(row.original.openingStock ?? 0) - Number(row.original.reservedStock ?? 0))}</span>,
+        cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{Math.max(0, Number(row.original.openingStock ?? 0) - Number(row.original.reservedStock ?? 0)).toFixed(2)}</span>,
         meta: { align: 'right' },
       },
-      { accessorKey: 'location', header: 'Godown', cell: ({ row }) => row.original.location || '—' },
-      { accessorKey: 'minimumStock', header: 'Min Stock', cell: ({ row }) => <span className="erp-mono">{row.original.minimumStock ?? 0}</span>, meta: { align: 'right' } },
+      {
+        id: 'godown',
+        header: 'Godown',
+        cell: ({ row }) => {
+          const sum = godownSummaryByCode.get(row.original.itemCode);
+          return <span className={sum ? 'erp-fg-teal font-semibold' : 'erp-fg-neutral'}>{sum ?? 'Unassigned'}</span>;
+        },
+      },
+      { accessorKey: 'minimumStock', header: 'Min Stock', cell: ({ row }) => <span className="erp-mono">{Number(row.original.minimumStock ?? 0).toFixed(2)}</span>, meta: { align: 'right' } },
       {
         id: 'value',
         header: 'Value',
-        cell: ({ row }) => <span className="erp-mono erp-fg-purple">{formatInr(Number(row.original.openingStock ?? 0) * Number(row.original.purchasePrice ?? 0))}</span>,
+        cell: ({ row }) => {
+          const avail = Math.max(0, Number(row.original.openingStock ?? 0) - Number(row.original.reservedStock ?? 0));
+          return <span className="erp-mono erp-fg-purple">{formatInr(avail * Number(row.original.purchasePrice ?? 0))}</span>;
+        },
         meta: { align: 'right' },
       },
       {
@@ -379,12 +425,12 @@ export function InventoryGodownPage() {
           const it = row.original;
           const items: ActionMenuItem[] = [
             { id: 'view', label: 'View Item', icon: 'view', onSelect: () => setViewItem(it) },
-            { id: 'edit', label: 'Edit Item', icon: 'edit', onSelect: () => openDeepLink({ moduleKey: 'ITEM', reference: it.itemCode, source: 'Stock Register' }) },
-            { id: 'sale', label: 'Create Sale', icon: 'sales', dividerBefore: true, onSelect: () => openDeepLink({ moduleKey: 'SALE', reference: '', source: 'Stock Register' }) },
-            { id: 'purchase', label: 'Create Purchase', icon: 'purchase', onSelect: () => openDeepLink({ moduleKey: 'PURCHASE', reference: '', source: 'Stock Register' }) },
-            { id: 'adjust', label: 'Adjust Stock', icon: 'reconcile', dividerBefore: true, onSelect: () => openAdjust(it) },
+            ...(canEdit ? [{ id: 'edit', label: 'Edit Item', icon: 'edit' as const, onSelect: () => openDeepLink({ moduleKey: 'ITEM', reference: it.itemCode, source: 'Stock Register' }) }] : []),
+            ...(canCreateSale ? [{ id: 'sale', label: 'Create Sale', icon: 'sales' as const, dividerBefore: true, onSelect: () => openDeepLink({ moduleKey: 'SALE_EDITOR', reference: it.itemCode, source: 'Stock Register' }) }] : []),
+            ...(canCreatePurchase ? [{ id: 'purchase', label: 'Create Purchase', icon: 'purchase' as const, onSelect: () => openDeepLink({ moduleKey: 'PURCHASE_EDITOR', reference: it.itemCode, source: 'Stock Register' }) }] : []),
+            ...(canAdjust ? [{ id: 'adjust', label: 'Adjust Stock', icon: 'reconcile' as const, dividerBefore: true, onSelect: () => openAdjust(it) }] : []),
             { id: 'history', label: 'View History', icon: 'audit', onSelect: () => setHistoryItem(it) },
-            { id: 'del', label: 'Delete Item', icon: 'delete', dividerBefore: true, onSelect: () => delItemMut.mutate(it) },
+            ...(canDelete ? [{ id: 'del', label: 'Delete Item', icon: 'delete' as const, dividerBefore: true, onSelect: () => setConfirmDeleteItem(it) }] : []),
           ];
           return <ActionMenu items={items} />;
         },
@@ -392,21 +438,27 @@ export function InventoryGodownPage() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allItems, warehouses]
+    [allItems, warehouses, godownSummaryByCode, canEdit, canAdjust, canDelete, canCreateSale, canCreatePurchase]
   );
 
-  const exportCsv = () => {
-    const fileName = 'stock-register.csv';
-    triggerCsvDownload(
+  const exportXlsx = () => {
+    if (!canExport) {
+      pushToast({ tone: 'warning', title: 'Permission Required', body: 'You need INVENTORY.EXPORT to export.' });
+      return;
+    }
+    const fileName = 'Stock_Register.xlsx';
+    triggerXlsxDownload(
       fileName,
+      'Stock Register',
       ['Item Code', 'Item Name', 'Category', 'HSN/SAC', 'Unit', 'GST %', 'On Hand', 'Reserved', 'Available', 'Godown', 'Min Stock', 'Value', 'Status'],
       filtered.map((r) => {
         const onHand = Number(r.openingStock ?? 0);
         const res = Number(r.reservedStock ?? 0);
-        return [r.itemCode, r.description, r.category, r.hsn, r.unit, r.gst, onHand, res, Math.max(0, onHand - res), r.location, r.minimumStock, onHand * Number(r.purchasePrice ?? 0), stockStatusOf(r)];
+        const avail = Math.max(0, onHand - res);
+        return [r.itemCode, r.description, r.category, r.hsn, r.unit, Number(r.gst ?? 0), onHand, res, avail, godownSummaryByCode.get(r.itemCode) ?? 'Unassigned', Number(r.minimumStock ?? 0), avail * Number(r.purchasePrice ?? 0), stockStatusOf(r)];
       })
     );
-    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'INVENTORY', fileName, status: 'COMPLETED' });
+    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'EXCEL', moduleName: 'INVENTORY', fileName, status: 'COMPLETED' });
   };
 
   return (
@@ -417,52 +469,51 @@ export function InventoryGodownPage() {
         icon="warehouse"
         actions={
           <div className="flex flex-wrap gap-2">
-            <ErpButton roleVariant="secondary" size="sm" icon="create" onClick={() => openDeepLink({ moduleKey: 'ITEM', reference: '', source: 'Stock Register' })}>New Item</ErpButton>
+            {canCreate ? <ErpButton roleVariant="secondary" size="sm" icon="create" onClick={() => openDeepLink({ moduleKey: 'ITEM', reference: '', source: 'Stock Register' })}>New Item</ErpButton> : null}
             <ErpButton roleVariant="secondary" size="sm" icon="warehouse" onClick={() => setStudioOpen(true)}>Godown • Batch • BoM</ErpButton>
-            <ErpButton roleVariant="create" size="sm" icon="reconcile" onClick={() => openAdjust()}>Stock Adjustment</ErpButton>
+            {canAdjust ? <ErpButton roleVariant="create" size="sm" icon="reconcile" onClick={() => openAdjust()}>Stock Adjustment</ErpButton> : null}
           </div>
         }
-        kpis={
-          <div className="space-y-2">
-            <KpiCardRow items={kpis} />
-            <div className="flex flex-wrap gap-2">
-              <ErpButton size="sm" roleVariant={statusFilter === '' ? 'primary' : 'ghost'} onClick={() => setStatusFilter('')}>All ({allItems.length})</ErpButton>
-              <ErpButton size="sm" roleVariant={statusFilter === 'IN_STOCK' ? 'save' : 'ghost'} onClick={() => setStatusFilter('IN_STOCK')}>In Stock ({inStockCnt})</ErpButton>
-              <ErpButton size="sm" roleVariant={statusFilter === 'LOW_STOCK' ? 'warning' : 'ghost'} onClick={() => setStatusFilter('LOW_STOCK')}>Low Stock ({lowCnt})</ErpButton>
-              <ErpButton size="sm" roleVariant={statusFilter === 'OUT_OF_STOCK' ? 'delete' : 'ghost'} onClick={() => setStatusFilter('OUT_OF_STOCK')}>Out of Stock ({outCnt})</ErpButton>
-            </div>
-          </div>
-        }
+        kpis={<KpiCardRow items={kpis} />}
         filters={
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex-1 min-w-64">
               <ErpInput placeholder="Search item code, name, HSN or location..." value={search} onChange={(e) => setSearch(e.target.value)} />
             </div>
-            <ErpSelect value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-              <option value="">All categories</option>
+            <ErpSelect value={categoryFilter} onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}>
+              <option value="">All Categories</option>
               {categories.map((c) => <option key={c} value={c}>{c}</option>)}
             </ErpSelect>
-            <ErpSelect value={godownFilter} onChange={(e) => setGodownFilter(e.target.value)}>
+            <ErpSelect value={godownFilter} onChange={(e) => { setGodownFilter(e.target.value); setPage(1); }}>
               <option value="">All Godowns</option>
               {warehouses.map((w) => <option key={w.id} value={String(w.id)}>{w.warehouseName}</option>)}
             </ErpSelect>
-            <ErpSelect value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StockFilter)}>
-              <option value="">All Statuses</option>
+            <ErpSelect value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value as StockFilter); setPage(1); }}>
+              <option value="">All Status</option>
               <option value="IN_STOCK">In Stock</option>
               <option value="LOW_STOCK">Low Stock</option>
               <option value="OUT_OF_STOCK">Out of Stock</option>
             </ErpSelect>
-            <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setSearch(''); setCategoryFilter(''); setGodownFilter(''); setStatusFilter(''); }}>Reset</ErpButton>
+            <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setSearch(''); setCategoryFilter(''); setGodownFilter(''); setStatusFilter(''); setPage(1); }}>Reset</ErpButton>
             <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={invalidateInv}>Refresh</ErpButton>
-            <ExportMenu onExportExcel={exportCsv} />
+            {canExport ? <ExportMenu onExportExcel={exportXlsx} /> : null}
           </div>
         }
         table={
           <ErpDataTable
-            data={filtered.map((r, i) => ({ ...r, id: r.id ?? i }))}
+            data={paged}
             columns={columns}
+            isLoading={itemsQ.isLoading}
+            page={safePage}
+            pageSize={pageSize}
+            pageSizeOptions={[25, 50, 100, 200]}
+            totalRows={filtered.length}
+            onPageChange={setPage}
+            onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
+            unitLabel="Records"
+            onRowClick={(row) => setHistoryItem(row)}
             hideCsvButton
-            onExportCsv={exportCsv}
+            onExportCsv={exportXlsx}
             emptyMessage={itemsQ.isLoading ? 'Loading stock register...' : 'No stock records found.'}
           />
         }
@@ -674,6 +725,15 @@ export function InventoryGodownPage() {
           <FormField label="Rack / Bin" required htmlFor="rk-in"><ErpInput id="rk-in" value={rackEdit?.rackBin ?? ''} onChange={(e) => setRackEdit((p) => (p ? { ...p, rackBin: e.target.value } : null))} /></FormField>
           <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setRackEdit(null)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="save">Save</ErpButton></div>
         </form>
+      </ModalFrame>
+      <ModalFrame open={Boolean(confirmDeleteItem)} title="Delete Item" icon="warning" onClose={() => setConfirmDeleteItem(null)}>
+        <div className="space-y-3 text-xs">
+          <p className="m-0">Permanently delete item <strong>{confirmDeleteItem?.itemCode} — {confirmDeleteItem?.description}</strong>? Referenced items are blocked by the server.</p>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={() => setConfirmDeleteItem(null)}>Cancel</ErpButton>
+            <ErpButton roleVariant="delete" disabled={delItemMut.isPending} onClick={() => { if (confirmDeleteItem) delItemMut.mutate(confirmDeleteItem); }}>Confirm Delete</ErpButton>
+          </div>
+        </div>
       </ModalFrame>
     </>
   );

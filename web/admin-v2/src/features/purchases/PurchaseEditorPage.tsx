@@ -22,6 +22,7 @@ import { useLookupValues } from '../../core/lookups/useLookups';
 import { indianRupeesInWords } from '../../core/math/amountInWords';
 import { calculateDocumentTotals, calculateLine } from '../../core/math/calculationEngine';
 import { validateGstin } from '../../core/validation/gstin';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { DispatchBarcodeModal } from '../sales/components/SalesDialogs';
 
 interface MasterItemDto {
@@ -171,6 +172,26 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
   const warehouses = useMemo(() => (warehousesQ.data ?? []).filter((w) => w.active !== false), [warehousesQ.data]);
   const activeWarehouse = warehouses.find((w) => String(w.id) === warehouseId);
   const selectedSupplier = suppliers.find((s) => String(s.id) === selectedSupplierId);
+
+  const { pending, consumeForView } = useDeepLink();
+  useEffect(() => {
+    if (initialPurchase || !pending || pending.view !== 'purchase-editor' || !pending.reference) return;
+    if (suppliers.length === 0) return;
+    const ref = pending.reference.trim();
+    const matchedSup =
+      (pending.recordId != null ? suppliers.find((s) => String(s.id) === String(pending.recordId)) : undefined) ??
+      suppliers.find((s) => s.partyCode === ref);
+    if (matchedSup?.id) {
+      setSelectedSupplierId(String(matchedSup.id));
+      setBillingAddress(matchedSup.address ?? '');
+      setBillingGstin(matchedSup.gstin ?? '');
+      setContactPerson(matchedSup.contactPerson ?? '');
+      setContactPersonMobile(matchedSup.phone ?? '');
+      setDeliveryAddress(matchedSup.address ?? '');
+      setDeliveryGstin(matchedSup.gstin ?? '');
+      consumeForView('purchase-editor');
+    }
+  }, [initialPurchase, pending, consumeForView, suppliers]);
 
   useEffect(() => {
     if (!warehouseId && warehouses.length > 0) {

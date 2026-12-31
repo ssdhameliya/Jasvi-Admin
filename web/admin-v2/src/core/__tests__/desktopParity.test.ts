@@ -323,11 +323,23 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
 
   it('ItemMasterPage, InventoryGodownPage, BarcodeStudioPage, and DataImportPage match Desktop FXMLs and DTOs', () => {
     const im = extractHeaders('features/inventory/ItemMasterPage.tsx');
-    expect(im.slice(0, 18)).toEqual([
-      'Select', 'Item Code', 'Item Name', 'Category', 'Brand', 'Material',
-      'Size', 'Unit', 'HSN/SAC', 'GST %', 'Discount %', 'Purchase Price',
-      'Selling Price', 'In Stock', 'Min Stock', 'Location', 'Remarks', 'Actions',
+    expect(im.slice(0, 13)).toEqual([
+      'Item Code', 'Item Name', 'Category', 'Unit', 'HSN/SAC', 'GST %',
+      'Discount %', 'Purchase Price', 'Selling Price', 'In Stock', 'Min Stock',
+      'Remarks', 'Actions',
     ]);
+    const custSrc = readSrc('features/sales/CustomersPage.tsx');
+    expect(custSrc).toContain('PartyDialogModal');
+    expect(custSrc).toContain('pageSizeOptions={[25, 50, 100, 200]}');
+    expect(custSrc).toContain('triggerXlsxDownload');
+    const supSrc = readSrc('features/purchases/SuppliersPage.tsx');
+    expect(supSrc).toContain('/api/support/documents/SUPPLIER/${supId}/attachments');
+    expect(supSrc).not.toContain('attachment-file');
+    expect(supSrc).toContain('PartyDialogModal');
+    const invSrc = readSrc('features/inventory/InventoryGodownPage.tsx');
+    expect(invSrc).toContain('Math.max(0, Number(i.openingStock ?? 0) - Number(i.reservedStock ?? 0))');
+    expect(invSrc).toContain('pageSizeOptions={[25, 50, 100, 200]}');
+    expect(invSrc).toContain('triggerXlsxDownload');
     const imSrc = readSrc('features/inventory/ItemMasterPage.tsx');
     expect(imSrc).toContain('description');
     expect(imSrc).toContain('sellingPrice');
