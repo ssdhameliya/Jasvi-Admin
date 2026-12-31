@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
@@ -6,7 +6,6 @@ import {
   ErpButton,
   ErpIcon,
   ErpInput,
-  ErpSelect,
   ErpTextarea,
   ErpToggleSwitch,
   FormField,
@@ -19,14 +18,12 @@ import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { WorkspaceSplitTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
-import type {
-  MasterCategoryDto,
-  MasterLookupDto,
-  ReferenceFormatsResponse,
-} from '../../core/api/governanceTypes';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import type { MasterCategoryDto, MasterLookupDto } from '../../core/api/governanceTypes';
+import { useAuth } from '../../core/auth/permissions';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../core/export/exportRegister';
 import { useSettings } from '../../core/settings/settingsStore';
+import type { IconKey } from '../../core/ui/iconRegistry';
 
 type LookupModalMode = 'CREATE' | 'EDIT' | 'VIEW';
 
@@ -39,23 +36,55 @@ function isSuperAdminAccessCategory(name: string): boolean {
   return up === 'SUPER ADMIN ACCESS' || up === 'SUPERADMIN_ACCESS';
 }
 
+function categoryIcon(name: string): IconKey {
+  const n = name.trim().toUpperCase();
+  if (n.includes('BANK')) return 'bank';
+  if (n.includes('GST') || n.includes('TAX')) return 'tax';
+  if (n.includes('PAYMENT')) return 'payment';
+  if (n.includes('UNIT') || n.includes('INVENT')) return 'inventory';
+  if (n.includes('ROLE')) return 'userCheck';
+  if (n.includes('SUPER') || n.includes('SECURITY')) return 'security';
+  if (n.includes('CURRENCY')) return 'amount';
+  if (n.includes('EMAIL')) return 'email';
+  if (n.includes('WHATSAPP')) return 'whatsapp';
+  if (n.includes('REFERENCE')) return 'sales';
+  return 'folder';
+}
+
+function categorySubSectionKey(name: string): string | null {
+  const n = name.trim().toUpperCase();
+  if (n === 'CATEGORY') return 'MASTERS.CATEGORIES';
+  if (n === 'UNIT') return 'MASTERS.UNITS';
+  if (n === 'MATERIAL') return 'MASTERS.MATERIALS';
+  if (n === 'BRAND') return 'MASTERS.BRANDS';
+  if (n === 'GST') return 'MASTERS.GST';
+  if (n === 'DISCOUNT') return 'MASTERS.DISCOUNT';
+  if (n === 'PAYMENT_MODE') return 'MASTERS.PAYMENT_MODES';
+  if (n === 'ROLE') return 'MASTERS.ROLES';
+  return null;
+}
+
 export function MasterDataPage() {
   const [selectedCategory, setSelectedCategory] = useState('');
   const [categorySearch, setCategorySearch] = useState('');
   const [valueSearch, setValueSearch] = useState('');
+  const [selectedLookup, setSelectedLookup] = useState<MasterLookupDto | null>(null);
   const [page, setPage] = useState(1);
   const [modalMode, setModalMode] = useState<LookupModalMode | null>(null);
   const [modalItem, setModalItem] = useState<Partial<MasterLookupDto> | null>(null);
+  const [errValue, setErrValue] = useState<string | null>(null);
   const [toggleConfirm, setToggleConfirm] = useState<MasterLookupDto | null>(null);
-  const [syncModalOpen, setSyncModalOpen] = useState(false);
-  const [syncPattern, setSyncPattern] = useState('DD-MM-YYYY');
-  const [syncDelimiter, setSyncDelimiter] = useState('/');
-  const [syncSeqWidth, setSyncSeqWidth] = useState('XXXX');
   const [ownerInfoOpen, setOwnerInfoOpen] = useState(false);
 
   const { pushToast } = useToast();
+  const { isAdmin, hasPermission } = useAuth();
   const qc = useQueryClient();
   const { state: settings } = useSettings();
+
+  const canCreate = isAdmin || hasPermission('MASTERS.CREATE_LOOKUP');
+  const canEdit = isAdmin || hasPermission('MASTERS.EDIT_LOOKUP');
+  const canDelete = isAdmin || hasPermission('MASTERS.DELETE_LOOKUP');
+  const canExport = isAdmin || hasPermission('MASTERS.EXPORT');
 
   const categoriesQuery = useQuery({
     queryKey: ['master', 'categories'],
@@ -65,11 +94,19 @@ export function MasterDataPage() {
     },
   });
 
-  const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
+  const categories = useMemo(() => {
+    const raw = categoriesQuery.data ?? [];
+    if (isAdmin) return raw;
+    return raw.filter((c) => {
+      const sub = categorySubSectionKey(c.categoryName);
+      return sub ? hasPermission(sub) : hasPermission('MASTERS.VIEW');
+    });
+  }, [categoriesQuery.data, isAdmin, hasPermission]);
+
   const filteredCategories = useMemo(() => {
     const q = categorySearch.trim().toLowerCase();
     if (!q) return categories;
-    return categories.filter((c) => `${c.categoryName} ${c.categoryCode} ${c.description ?? ''}`.toLowerCase().includes(q));
+    return categories.filter((c) => (c.categoryName ?? '').toLowerCase().includes(q));
   }, [categories, categorySearch]);
 
   const activeCategoryObj = useMemo(() => {
@@ -96,14 +133,6 @@ export function MasterDataPage() {
     },
   });
 
-  const refFormatsQuery = useQuery({
-    queryKey: ['master', 'reference-formats'],
-    queryFn: async ({ signal }) => {
-      const res = await apiRequest<ReferenceFormatsResponse>('/api/master/reference-formats', { signal });
-      return res.data?.formats ?? {};
-    },
-  });
-
   const allLookups = useMemo(() => lookupsQuery.data ?? [], [lookupsQuery.data]);
   const filteredLookups = useMemo(() => {
     const q = valueSearch.trim().toLowerCase();
@@ -117,8 +146,31 @@ export function MasterDataPage() {
     return filteredLookups.slice(start, start + pageSize).map((r, i) => ({ ...r, id: r.id ?? start + i }));
   }, [filteredLookups, page]);
 
+  // Modal keyboard shortcuts: Ctrl+S / F10 Save, Esc Cancel
+  useEffect(() => {
+    if (!modalMode || !modalItem) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey && e.key.toLowerCase() === 's') || e.key === 'F10') {
+        if (modalMode !== 'VIEW') {
+          e.preventDefault();
+          const val = (modalItem.lookupValue ?? '').trim();
+          if (!val) {
+            setErrValue('Value is required.');
+            return;
+          }
+          setErrValue(null);
+          saveLookupMut.mutate(modalItem);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modalMode, modalItem]);
+
   const openCreateModal = async () => {
-    if (!activeCategoryName) return;
+    if (!activeCategoryName || !canCreate) return;
+    setErrValue(null);
     let nextCode = '';
     if (!roleMode) {
       try {
@@ -143,7 +195,7 @@ export function MasterDataPage() {
   const saveLookupMut = useMutation({
     mutationFn: async (item: Partial<MasterLookupDto>) => {
       const isEdit = modalMode === 'EDIT' && item.id !== undefined;
-      return apiRequest('/api/master/lookups', {
+      return apiRequest<MasterLookupDto>('/api/master/lookups', {
         method: isEdit ? 'PUT' : 'POST',
         body: {
           id: isEdit ? item.id : undefined,
@@ -163,8 +215,13 @@ export function MasterDataPage() {
         title: res.staged ? 'Sent for Approval' : modalMode === 'EDIT' ? 'Master Value Updated' : 'Master Value Created',
         body: res.staged?.userMessage,
       });
+      if (valueSearch.trim() && res.data?.lookupValue && !res.data.lookupValue.toLowerCase().includes(valueSearch.trim().toLowerCase())) {
+        setValueSearch('');
+      }
+      if (res.data) setSelectedLookup(res.data);
       setModalMode(null);
       setModalItem(null);
+      setErrValue(null);
       void qc.invalidateQueries({ queryKey: ['master'] });
       void qc.invalidateQueries({ queryKey: ['lookup'] });
       void qc.invalidateQueries({ queryKey: ['reference-formats'] });
@@ -199,36 +256,33 @@ export function MasterDataPage() {
     onError: (err) => pushToast({ tone: 'danger', title: 'Status Change Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const syncRefsMut = useMutation({
-    mutationFn: async () =>
-      apiRequest<ReferenceFormatsResponse>('/api/master/reference-formats/sync-all', {
-        method: 'POST',
-        body: { pattern: syncPattern, delimiter: syncDelimiter, seqWidth: syncSeqWidth },
-      }),
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: 'Reference Formats Synchronized', body: `${syncPattern}${syncDelimiter}${syncSeqWidth}` });
-      setSyncModalOpen(false);
-      void qc.invalidateQueries({ queryKey: ['master', 'reference-formats'] });
-      void qc.invalidateQueries({ queryKey: ['reference-formats'] });
-    },
-    onError: (err) => pushToast({ tone: 'danger', title: 'Sync Failed', body: err instanceof Error ? err.message : 'Error' }),
-  });
-
-  const formatEntries = useMemo(() => Object.entries(refFormatsQuery.data ?? {}), [refFormatsQuery.data]);
-
   const exportCsv = () => {
     const codeHeader = roleMode ? 'Role Code' : 'Code';
     const valHeader = roleMode ? 'Role Name' : ownerMode ? 'Company Name' : 'Value';
     const descHeader = ownerMode ? 'Machine ID' : 'Description';
     triggerCsvDownload(
-      `master-lookup-${activeCategoryName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`,
-      [codeHeader, valHeader, descHeader, 'Display Order', 'Status'],
+      `${activeCategoryName.replace(/[^A-Za-z0-9_-]+/g, '_')}.csv`,
+      [codeHeader, valHeader, descHeader],
       filteredLookups.map((r) => [
         roleMode ? r.lookupValue.toUpperCase() : r.lookupCode,
         r.lookupValue,
         r.description ?? '',
-        r.displayOrder ?? 1,
-        r.active === false ? 'Inactive' : 'Active',
+      ])
+    );
+  };
+
+  const exportExcel = () => {
+    const codeHeader = roleMode ? 'Role Code' : 'Code';
+    const valHeader = roleMode ? 'Role Name' : ownerMode ? 'Company Name' : 'Value';
+    const descHeader = ownerMode ? 'Machine ID' : 'Description';
+    triggerXlsxDownload(
+      `${activeCategoryName.replace(/[^A-Za-z0-9_-]+/g, '_')}.xlsx`,
+      activeCategoryName || 'Master Data',
+      [codeHeader, valHeader, descHeader],
+      filteredLookups.map((r) => [
+        roleMode ? r.lookupValue.toUpperCase() : r.lookupCode,
+        r.lookupValue,
+        r.description ?? '',
       ])
     );
   };
@@ -238,12 +292,11 @@ export function MasterDataPage() {
       title: `Master Data — ${activeCategoryName}`,
       companyName: settings.companyName,
       subtitle: `${filteredLookups.length} lookup value(s)`,
-      headers: [roleMode ? 'Role Code' : 'Code', roleMode ? 'Role Name' : ownerMode ? 'Company Name' : 'Value', ownerMode ? 'Machine ID' : 'Description', 'Order', 'Status'],
+      headers: [roleMode ? 'Role Code' : 'Code', roleMode ? 'Role Name' : ownerMode ? 'Company Name' : 'Value', ownerMode ? 'Machine ID' : 'Description', 'Status'],
       rows: filteredLookups.map((r) => [
         roleMode ? r.lookupValue.toUpperCase() : r.lookupCode,
         r.lookupValue,
         r.description ?? '',
-        String(r.displayOrder ?? 1),
         r.active === false ? 'Inactive' : 'Active',
       ]),
       moduleName: 'MASTER_DATA',
@@ -268,12 +321,17 @@ export function MasterDataPage() {
       {
         accessorKey: 'description',
         header: ownerMode ? 'Machine ID' : 'Description',
-        cell: ({ row }) => <span className="erp-fg-neutral">{row.original.description || '—'}</span>,
+        cell: ({ row }) => <span className="erp-fg-neutral">{row.original.description || ''}</span>,
       },
       {
         accessorKey: 'active',
         header: 'Status',
-        cell: ({ row }) => <StatusBadge status={row.original.active === false ? 'INACTIVE' : 'ACTIVE'} tone={row.original.active === false ? 'danger' : 'success'} />,
+        cell: ({ row }) => (
+          <StatusBadge
+            status={row.original.active === false ? 'Inactive' : 'Active'}
+            tone={row.original.active === false ? 'danger' : 'success'}
+          />
+        ),
         meta: { align: 'center' },
       },
       {
@@ -282,13 +340,13 @@ export function MasterDataPage() {
         cell: ({ row }) => (
           <ActionMenu
             items={[
-              { id: 'view', label: 'View Details', icon: 'view', onSelect: () => { setModalMode('VIEW'); setModalItem(row.original); } },
-              { id: 'edit', label: 'Edit Lookup', icon: 'edit', onSelect: () => { setModalMode('EDIT'); setModalItem(row.original); } },
+              { id: 'view', label: 'View Details', icon: 'view', onSelect: () => { setErrValue(null); setModalMode('VIEW'); setModalItem(row.original); } },
+              { id: 'edit', label: 'Edit Lookup', icon: 'edit', disabled: !canEdit, onSelect: () => { setErrValue(null); setModalMode('EDIT'); setModalItem(row.original); } },
               {
                 id: 'toggle',
                 label: row.original.active === false ? 'Reactivate Lookup' : 'Deactivate Lookup',
                 icon: row.original.active === false ? 'approve' : 'cancel',
-                dividerBefore: true,
+                disabled: !canDelete,
                 onSelect: () => setToggleConfirm(row.original),
               },
               { id: 'ref', label: 'Refresh', icon: 'refresh', dividerBefore: true, onSelect: () => void qc.invalidateQueries({ queryKey: ['master'] }) },
@@ -299,16 +357,17 @@ export function MasterDataPage() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [roleMode, ownerMode]
+    [roleMode, ownerMode, canEdit, canDelete]
   );
 
   const handleSave = (e: FormEvent) => {
     e.preventDefault();
     if (!modalItem || modalMode === 'VIEW') return;
     if (!modalItem.lookupValue?.trim()) {
-      pushToast({ tone: 'warning', title: 'Validation Error', body: 'Display Value is required.' });
+      setErrValue('Value is required.');
       return;
     }
+    setErrValue(null);
     saveLookupMut.mutate(modalItem);
   };
 
@@ -317,24 +376,16 @@ export function MasterDataPage() {
       ? categoriesQuery.error.message
       : lookupsQuery.error instanceof Error
         ? lookupsQuery.error.message
-        : refFormatsQuery.error instanceof Error
-          ? refFormatsQuery.error.message
-          : null;
+        : null;
 
   return (
     <>
       <WorkspaceSplitTemplate
         title="Master Data Management"
-        subtitle="Manage lookup categories, master values, and canonical reference formats (/api/master/*)"
+        subtitle="Manage lookup categories and master records"
         icon="folder"
         actions={
           <div className="flex flex-wrap gap-2">
-            {activeCategoryName ? (
-              <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => void openCreateModal()}>
-                Add Lookup
-              </ErpButton>
-            ) : null}
-            {activeCategoryName ? <ExportMenu onExportExcel={exportCsv} onExportPdf={exportPdf} /> : null}
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void qc.invalidateQueries({ queryKey: ['master'] })}>
               Refresh
             </ErpButton>
@@ -342,7 +393,10 @@ export function MasterDataPage() {
         }
         listPane={
           <div className="space-y-2">
-            <div className="text-xs font-bold erp-fg-neutral uppercase px-1">Lookup Categories ({categories.length})</div>
+            <div className="flex items-center gap-1.5 text-xs font-bold erp-fg-neutral uppercase px-1">
+              <ErpIcon name="layers" size={14} tone="primary" />
+              <span>Lookup Categories</span>
+            </div>
             <ErpInput
               placeholder="Search Categories..."
               value={categorySearch}
@@ -356,14 +410,18 @@ export function MasterDataPage() {
                     key={cat.categoryCode || cat.id}
                     roleVariant={active ? 'primary' : 'ghost'}
                     size="sm"
+                    icon={categoryIcon(cat.categoryName)}
                     className="w-full justify-start"
-                    onClick={() => { setSelectedCategory(cat.categoryName); setPage(1); }}
+                    onClick={() => { setSelectedCategory(cat.categoryName); setSelectedLookup(null); setPage(1); }}
                   >
-                    <div className="flex flex-col items-start text-left w-full min-w-0">
-                      <span className="truncate font-bold">{cat.categoryName}</span>
-                      <span className="text-[10px] opacity-80">
-                        {cat.activeValueCount ?? 0} active of {cat.valueCount ?? 0} • {cat.active === false ? 'INACTIVE' : 'ACTIVE'}
-                      </span>
+                    <div className="flex items-center justify-between gap-2 text-left w-full min-w-0">
+                      <div className="flex flex-col min-w-0">
+                        <span className="truncate font-bold">{cat.categoryName}</span>
+                        <span className="text-[10px] opacity-80">
+                          {cat.activeValueCount ?? 0} active out of {cat.valueCount ?? 0}
+                        </span>
+                      </div>
+                      <StatusBadge status={cat.active === false ? 'INACTIVE' : 'ACTIVE'} tone={cat.active === false ? 'danger' : 'success'} />
                     </div>
                   </ErpButton>
                 );
@@ -377,71 +435,74 @@ export function MasterDataPage() {
               <div className="erp-card p-3 erp-tone-danger text-xs font-semibold">Error loading master data: {errMsg}</div>
             ) : null}
 
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex-1 min-w-60">
+                <ErpInput
+                  placeholder="Search lookup values..."
+                  value={valueSearch}
+                  onChange={(e) => { setValueSearch(e.target.value); setPage(1); }}
+                />
+              </div>
+              <ErpButton roleVariant="create" size="sm" icon="create" disabled={!activeCategoryName || !canCreate} onClick={() => void openCreateModal()}>
+                Add Lookup
+              </ErpButton>
+              <ExportMenu disabled={!activeCategoryName || !canExport} onExportExcel={exportExcel} onExportPdf={exportPdf} />
+            </div>
+
             <KpiCardRow
               items={[
-                { id: 'cats', label: 'Categories', value: String(categories.length), icon: 'folder', tone: 'primary', sublabel: 'Total Categories' },
-                { id: 'vals', label: 'Lookup Values', value: String(filteredLookups.length), icon: 'tag', tone: 'success', sublabel: 'Filtered Values' },
-                { id: 'sel', label: 'Selected', value: activeCategoryName || '—', icon: 'layers', tone: 'purple', sublabel: activeCategoryObj?.active === false ? 'INACTIVE' : 'ACTIVE' },
-                { id: 'sys', label: 'System Status', value: 'READY', icon: 'database', tone: 'orange', sublabel: 'Database Connected' },
+                { id: 'cats', label: 'Categories', value: String(categories.length), icon: 'folder', tone: 'primary', pill: 'Groups', pillTone: 'info', sublabel: 'Total Categories' },
+                { id: 'vals', label: 'Lookup Values', value: String(filteredLookups.length), icon: 'tag', tone: 'success', pill: 'Active', pillTone: 'success', sublabel: 'Total Values' },
+                {
+                  id: 'sel',
+                  label: 'Selected',
+                  value: activeCategoryObj ? `${activeCategoryName} • ${activeCategoryObj.active === false ? 'INACTIVE' : 'ACTIVE'}` : '-',
+                  icon: activeCategoryName ? categoryIcon(activeCategoryName) : 'layers',
+                  tone: 'purple',
+                  pill: 'Current',
+                  pillTone: 'neutral',
+                  sublabel: 'Category Status',
+                },
+                { id: 'sys', label: 'System Status', value: 'READY', icon: 'approve', tone: 'orange', pill: 'Online', pillTone: 'success', sublabel: 'Database Connected' },
               ]}
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-bold text-sm">
-                <ErpIcon name="tag" size={16} tone="indigo" />
-                <span>Lookup Values — {activeCategoryName || 'Select a category'}</span>
+                <ErpIcon name={activeCategoryName ? categoryIcon(activeCategoryName) : 'folder'} size={16} tone="indigo" />
+                <span>Lookup Values</span>
                 {ownerMode ? (
                   <ErpButton roleVariant="secondary" size="sm" icon="view" onClick={() => setOwnerInfoOpen(true)}>
-                    Machine ID Guide
+                    How SUPER ADMIN ACCESS works
                   </ErpButton>
                 ) : null}
               </div>
-              <div className="w-64">
-                <ErpInput
-                  placeholder="Search code, value or description..."
-                  value={valueSearch}
-                  onChange={(e) => { setValueSearch(e.target.value); setPage(1); }}
-                />
+              <div className="flex flex-wrap gap-1.5">
+                <ErpButton roleVariant="create" size="sm" icon="create" disabled={!activeCategoryName || !canCreate} onClick={() => void openCreateModal()}>Add</ErpButton>
+                <ErpButton roleVariant="secondary" size="sm" icon="edit" disabled={!selectedLookup || !canEdit} onClick={() => { if (selectedLookup) { setErrValue(null); setModalMode('EDIT'); setModalItem(selectedLookup); } }}>Edit</ErpButton>
+                <ErpButton roleVariant="delete" size="sm" icon={selectedLookup?.active === false ? 'approve' : 'cancel'} disabled={!selectedLookup || !canDelete} onClick={() => { if (selectedLookup) setToggleConfirm(selectedLookup); }}>
+                  {selectedLookup?.active === false ? 'Reactivate' : 'Deactivate'}
+                </ErpButton>
+                <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void qc.invalidateQueries({ queryKey: ['master'] })}>Refresh</ErpButton>
               </div>
             </div>
 
+            <div className="text-xs font-bold erp-fg-neutral uppercase">Master Records</div>
             <ErpDataTable
               data={pagedLookups}
               columns={columns}
               isLoading={lookupsQuery.isLoading}
-              onRowClick={(r) => { setModalMode('VIEW'); setModalItem(r); }}
+              highlightedRowId={selectedLookup?.id ?? null}
+              onRowClick={(r) => setSelectedLookup(r)}
               page={page}
               pageSize={pageSize}
               totalRows={filteredLookups.length}
               onPageChange={setPage}
               hideCsvButton
               onExportCsv={exportCsv}
-              emptyMessage="No lookup values found."
+              unitLabel="records"
+              emptyMessage="No Records Found. Create a lookup value using the Add button."
             />
-
-            <div className="erp-card p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-bold text-sm">
-                  <ErpIcon name="sales" size={16} tone="primary" />
-                  <span>Reference Formats ({formatEntries.length})</span>
-                </div>
-                <ErpButton roleVariant="save" size="sm" icon="refresh" onClick={() => setSyncModalOpen(true)}>
-                  Sync All Schemes
-                </ErpButton>
-              </div>
-              {formatEntries.length === 0 ? (
-                <p className="text-xs erp-fg-neutral m-0">No reference format schemes returned.</p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
-                  {formatEntries.map(([k, v]) => (
-                    <div key={k} className="erp-card p-2.5 flex items-center justify-between gap-2">
-                      <span className="font-semibold erp-fg-neutral truncate">{k}</span>
-                      <span className="erp-mono font-bold erp-fg-primary">{v}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
         }
       />
@@ -450,65 +511,134 @@ export function MasterDataPage() {
         open={Boolean(modalItem && modalMode)}
         title={
           modalMode === 'VIEW'
-            ? `Lookup Details — ${modalItem?.lookupCode ?? ''}`
+            ? `View ${roleMode ? 'Role' : activeCategoryName} Details`
             : modalMode === 'EDIT'
-              ? `Edit ${activeCategoryName}`
-              : `Add ${activeCategoryName}`
+              ? `Edit ${roleMode ? 'Role' : activeCategoryName} Value`
+              : `Add ${roleMode ? 'Role' : activeCategoryName} Value`
         }
-        subtitle={modalMode === 'CREATE' ? 'Server allocates the final sequential code atomically on save' : `Category: ${activeCategoryName}`}
-        icon="tag"
-        onClose={() => { setModalMode(null); setModalItem(null); }}
+        subtitle={
+          modalMode === 'VIEW'
+            ? 'Master lookup value specification and display order configuration'
+            : roleMode
+              ? 'Define role name; Role Code is derived automatically.'
+              : ownerMode
+                ? 'Map an authorized Company Name to its Machine ID.'
+                : `Category: ${activeCategoryName}`
+        }
+        icon="folder"
+        onClose={() => { setModalMode(null); setModalItem(null); setErrValue(null); }}
       >
-        <form className="space-y-3" onSubmit={handleSave}>
-          <FormField label={roleMode ? 'Role Code' : 'Master Code'} icon="tag" htmlFor="lk-code">
-            <ErpInput
-              id="lk-code"
-              value={roleMode ? (modalItem?.lookupValue ?? '').toUpperCase() : (modalItem?.lookupCode ?? '')}
-              readOnly={modalMode === 'VIEW' || roleMode || modalMode === 'CREATE'}
-              placeholder="Auto-allocated on save"
-              onChange={(e) => setModalItem((p) => ({ ...p, lookupCode: e.target.value }))}
+        <form className="space-y-3 text-xs" onSubmit={handleSave}>
+          <div className="flex items-center justify-between">
+            <StatusBadge
+              status={
+                modalMode === 'CREATE'
+                  ? `NEW ${activeCategoryName.toUpperCase()} DRAFT`
+                  : `${modalMode} ${activeCategoryName.toUpperCase()} (${modalItem?.lookupCode ?? ''})`
+              }
+              tone={modalMode === 'CREATE' ? 'primary' : modalMode === 'EDIT' ? 'warning' : 'info'}
             />
-          </FormField>
-          <FormField label={roleMode ? 'Role Name' : ownerMode ? 'Company Name' : 'Display Value'} icon="edit" required htmlFor="lk-val">
-            <ErpInput
-              id="lk-val"
-              readOnly={modalMode === 'VIEW'}
-              value={modalItem?.lookupValue ?? ''}
-              onChange={(e) => setModalItem((p) => ({ ...p, lookupValue: e.target.value }))}
-            />
-          </FormField>
-          <FormField label={ownerMode ? 'Machine ID' : 'Functional Description'} icon="folder" htmlFor="lk-desc">
-            <ErpTextarea
-              id="lk-desc"
-              readOnly={modalMode === 'VIEW'}
-              value={modalItem?.description ?? ''}
-              onChange={(e) => setModalItem((p) => ({ ...p, description: e.target.value }))}
-            />
-          </FormField>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-            <FormField label="Display Order Position (1–999)" icon="layers" htmlFor="lk-order">
+            <span className="erp-field-hint">
+              {modalMode === 'VIEW' ? 'Shortcuts: [Esc] Close' : 'Shortcuts: [Ctrl+S] / [F10] Save • [Esc] Cancel'}
+            </span>
+          </div>
+
+          <div className="erp-settings-subcard space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold">1. MASTER VALUE &amp; SYSTEM IDENTIFIER</span>
+              <StatusBadge status="Master Definition" tone="info" />
+            </div>
+            <FormField
+              label={roleMode ? 'Role Code' : 'Master Code *'}
+              icon="tag"
+              htmlFor="lk-code"
+              hint={roleMode ? 'Derived from Role Name; the internal master ID is hidden.' : 'System-generated master identifier'}
+            >
               <ErpInput
-                id="lk-order"
-                type="number"
-                min="1"
-                max="999"
-                readOnly={modalMode === 'VIEW'}
-                value={String(modalItem?.displayOrder ?? 1)}
-                onChange={(e) => setModalItem((p) => ({ ...p, displayOrder: Number(e.target.value) || 1 }))}
+                id="lk-code"
+                value={roleMode ? (modalItem?.lookupValue ?? '').toUpperCase() : (modalItem?.lookupCode ?? '')}
+                readOnly
+                placeholder="Auto generated"
               />
             </FormField>
-            <div className="pb-1">
-              <ErpToggleSwitch
-                checked={modalItem?.active !== false}
-                disabled={modalMode === 'VIEW'}
-                onChange={(v) => setModalItem((p) => ({ ...p, active: v }))}
-                label="Active in application dropdowns"
-                tone="success"
+            <FormField
+              label={roleMode ? 'Role Name' : ownerMode ? 'Company Name' : 'Display Value'}
+              icon="edit"
+              required
+              htmlFor="lk-val"
+              error={errValue ?? undefined}
+            >
+              <ErpInput
+                id="lk-val"
+                readOnly={modalMode === 'VIEW'}
+                placeholder={
+                  roleMode
+                    ? 'Example: Purchase'
+                    : ownerMode
+                      ? 'e.g. Jasvi Creation, JASVI INDUSTRIES, D.S. Engineering (or *)'
+                      : 'Enter a meaningful value'
+                }
+                value={modalItem?.lookupValue ?? ''}
+                onChange={(e) => { setErrValue(null); setModalItem((p) => ({ ...p, lookupValue: e.target.value })); }}
               />
+            </FormField>
+            <FormField
+              label={ownerMode ? 'Machine ID' : 'Functional Description'}
+              icon="folder"
+              htmlFor="lk-desc"
+            >
+              <ErpTextarea
+                id="lk-desc"
+                readOnly={modalMode === 'VIEW'}
+                placeholder={
+                  ownerMode
+                    ? 'Machine ID — or * / blank for any machine'
+                    : 'Describe where this dropdown value is utilized (optional)'
+                }
+                value={modalItem?.description ?? ''}
+                onChange={(e) => setModalItem((p) => ({ ...p, description: e.target.value }))}
+              />
+            </FormField>
+          </div>
+
+          <div className="erp-settings-subcard space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold">2. DISPLAY HIERARCHY &amp; AVAILABILITY RULES</span>
+              <StatusBadge status="Ordering & Scope" tone="purple" />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+              <FormField
+                label="Display Order Position"
+                icon="layers"
+                htmlFor="lk-order"
+                hint="Controls sort sequence inside application dropdowns"
+              >
+                <ErpInput
+                  id="lk-order"
+                  type="number"
+                  min="1"
+                  max="999"
+                  readOnly={modalMode === 'VIEW'}
+                  value={String(modalItem?.displayOrder ?? 1)}
+                  onChange={(e) => setModalItem((p) => ({ ...p, displayOrder: Number(e.target.value) || 1 }))}
+                />
+              </FormField>
+              <div className="space-y-1">
+                <div className="font-semibold">Active Availability</div>
+                <ErpToggleSwitch
+                  checked={modalItem?.active !== false}
+                  disabled={modalMode === 'VIEW'}
+                  onChange={(v) => setModalItem((p) => ({ ...p, active: v }))}
+                  label="Active in application dropdowns"
+                  tone="success"
+                />
+                <div className="erp-field-hint">Inactive values remain preserved in historical records but cannot be chosen for new entries.</div>
+              </div>
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <ErpButton roleVariant="ghost" onClick={() => { setModalMode(null); setModalItem(null); }}>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <ErpButton roleVariant="ghost" onClick={() => { setModalMode(null); setModalItem(null); setErrValue(null); }}>
               {modalMode === 'VIEW' ? 'Close' : 'Cancel'}
             </ErpButton>
             {modalMode !== 'VIEW' ? (
@@ -522,76 +652,43 @@ export function MasterDataPage() {
 
       <ModalFrame
         open={Boolean(toggleConfirm)}
-        title={toggleConfirm?.active === false ? 'Reactivate Lookup Value' : 'Deactivate Lookup Value'}
+        title={toggleConfirm?.active === false ? 'Reactivate Master Record' : 'Deactivate Master Record'}
         icon={toggleConfirm?.active === false ? 'approve' : 'warning'}
         size="sm"
         onClose={() => setToggleConfirm(null)}
         footer={
           <div className="flex justify-end gap-2">
-            <ErpButton roleVariant="ghost" size="sm" onClick={() => setToggleConfirm(null)}>Cancel</ErpButton>
+            <ErpButton roleVariant="ghost" size="sm" onClick={() => setToggleConfirm(null)}>No</ErpButton>
             <ErpButton
               roleVariant={toggleConfirm?.active === false ? 'save' : 'delete'}
               size="sm"
               disabled={toggleActiveMut.isPending}
               onClick={() => { if (toggleConfirm) toggleActiveMut.mutate(toggleConfirm); }}
             >
-              {toggleConfirm?.active === false ? 'Confirm Reactivate' : 'Confirm Deactivate'}
+              Yes
             </ErpButton>
           </div>
         }
       >
         <p className="text-xs m-0">
           {toggleConfirm?.active === false
-            ? `Reactivate "${toggleConfirm?.lookupValue}" so it appears in dropdowns again?`
-            : `Deactivate "${toggleConfirm?.lookupValue}"? Existing historical records remain intact (soft deactivation).`}
+            ? `Reactivate '${toggleConfirm?.lookupValue}' for future use?`
+            : `Deactivate '${toggleConfirm?.lookupValue}'? Existing records will keep this value, but it will not be offered for future use.`}
         </p>
       </ModalFrame>
 
-      <ModalFrame
-        open={syncModalOpen}
-        title="Sync All Reference Format Schemes"
-        subtitle="Warning: updates EVERY active numbering scheme across the ERP"
-        icon="warning"
-        size="sm"
-        onClose={() => setSyncModalOpen(false)}
-        footer={
-          <div className="flex justify-end gap-2">
-            <ErpButton roleVariant="ghost" size="sm" onClick={() => setSyncModalOpen(false)}>Cancel</ErpButton>
-            <ErpButton roleVariant="save" size="sm" icon="refresh" disabled={syncRefsMut.isPending} onClick={() => syncRefsMut.mutate()}>
-              {syncRefsMut.isPending ? 'Syncing...' : 'Confirm Sync All'}
-            </ErpButton>
+      <ModalFrame open={ownerInfoOpen} title="Super Admin Access Table Guide" icon="security" size="sm" onClose={() => setOwnerInfoOpen(false)}>
+        <div className="space-y-2 text-xs leading-relaxed">
+          <div className="font-bold">How to Add an Entry</div>
+          <ul className="m-0 pl-4 space-y-1">
+            <li>Set <strong>Company Name</strong> to the exact registered company name (or <code>*</code> for any company).</li>
+            <li>Set <strong>Machine ID</strong> to the authorized hardware ID (or <code>*</code> / blank for any machine).</li>
+            <li>Save to immediately grant or restrict Super Admin access scope.</li>
+          </ul>
+          <div className="erp-settings-impact">
+            <strong>Security Guarantee:</strong> Only <code>SUPER_ADMIN</code> accounts can view or modify this table.
           </div>
-        }
-      >
-        <div className="space-y-3">
-          <FormField label="Date Pattern" htmlFor="rf-pat">
-            <ErpSelect id="rf-pat" value={syncPattern} onChange={(e) => setSyncPattern(e.target.value)}>
-              <option value="DD-MM-YYYY">DD-MM-YYYY</option>
-              <option value="YYYY-MM-DD">YYYY-MM-DD</option>
-              <option value="FY">FY</option>
-              <option value="MM-YY">MM-YY</option>
-            </ErpSelect>
-          </FormField>
-          <FormField label="Delimiter" htmlFor="rf-del">
-            <ErpSelect id="rf-del" value={syncDelimiter} onChange={(e) => setSyncDelimiter(e.target.value)}>
-              <option value="/">/ (Slash)</option>
-              <option value="-">- (Hyphen)</option>
-            </ErpSelect>
-          </FormField>
-          <FormField label="Sequence Width" htmlFor="rf-seq">
-            <ErpSelect id="rf-seq" value={syncSeqWidth} onChange={(e) => setSyncSeqWidth(e.target.value)}>
-              <option value="XXX">XXX (3 digits)</option>
-              <option value="XXXX">XXXX (4 digits)</option>
-              <option value="XXXXX">XXXXX (5 digits)</option>
-            </ErpSelect>
-          </FormField>
         </div>
-      </ModalFrame>
-
-      <ModalFrame open={ownerInfoOpen} title="Super Admin Access — Machine ID Guide" icon="security" size="sm" onClose={() => setOwnerInfoOpen(false)}>
-        <p className="text-xs m-0 leading-relaxed">
-          Each entry maps a <strong>Company Name</strong> to an authorized <strong>Machine ID</strong>. Only SUPER_ADMIN users can view or modify this category.
-        </p>
       </ModalFrame>
     </>
   );

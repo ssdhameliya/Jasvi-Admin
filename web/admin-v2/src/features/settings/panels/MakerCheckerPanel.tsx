@@ -11,6 +11,7 @@ import {
 } from '../../../components/erp/ErpControls';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
+import { useAuth } from '../../../core/auth/permissions';
 
 interface ModuleRule {
   moduleKey: string;
@@ -56,6 +57,8 @@ interface FullPolicyResponse {
 
 export function MakerCheckerPanel() {
   const { pushToast } = useToast();
+  const { isAdmin, isSuperAdmin } = useAuth();
+  const canEdit = isAdmin || isSuperAdmin;
   const qc = useQueryClient();
   const [form, setForm] = useState<FullPolicy | null>(null);
 
@@ -176,7 +179,7 @@ export function MakerCheckerPanel() {
               status={`${totalCheckers} ACTIVE CHECKER${totalCheckers === 1 ? '' : 'S'}`}
               tone={totalCheckers < 2 ? 'warning' : 'success'}
             />
-            <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveMut.isPending} onClick={() => saveMut.mutate(form)}>
+            <ErpButton roleVariant="save" size="sm" icon="save" disabled={!canEdit || saveMut.isPending} onClick={() => saveMut.mutate(form)}>
               Save All Policies
             </ErpButton>
           </div>
@@ -185,6 +188,7 @@ export function MakerCheckerPanel() {
         <div className="erp-settings-subcard flex flex-wrap items-center justify-between gap-4">
           <ErpToggleSwitch
             checked={form.masterEnabled}
+            disabled={!canEdit}
             onChange={(v) => setForm((p) => (p ? { ...p, masterEnabled: v } : p))}
             label="Master Maker / Checker Engine"
             description="Turning OFF disables Maker/Checker immediately across all modules."
@@ -193,18 +197,21 @@ export function MakerCheckerPanel() {
           <div className="flex flex-wrap gap-4">
             <ErpToggleSwitch
               checked={form.blockSelfApproval}
+              disabled={!canEdit}
               onChange={(v) => setForm((p) => (p ? { ...p, blockSelfApproval: v } : p))}
               label="Four-Eyes Lock (Block Self-Approval)"
               tone="warning"
             />
             <ErpToggleSwitch
               checked={form.applyToAdmin}
+              disabled={!canEdit}
               onChange={(v) => setForm((p) => (p ? { ...p, applyToAdmin: v } : p))}
               label="Apply to Admin entries"
               tone="info"
             />
             <ErpToggleSwitch
               checked={form.applyToSuperAdmin}
+              disabled={!canEdit}
               onChange={(v) => setForm((p) => (p ? { ...p, applyToSuperAdmin: v } : p))}
               label="Apply to Super Admin entries"
               tone="danger"
@@ -278,6 +285,7 @@ export function MakerCheckerPanel() {
                     </div>
                     <ErpToggleSwitch
                       checked={m.enabled}
+                      disabled={!canEdit}
                       onChange={(enabled) => updateModule(m.moduleKey, { enabled })}
                       label={m.enabled ? 'ON' : 'OFF'}
                       tone="success"

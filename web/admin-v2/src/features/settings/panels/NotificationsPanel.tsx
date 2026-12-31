@@ -2,9 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ErpButton, ErpIcon, ErpToggleSwitch } from '../../../components/erp/ErpControls';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
+import { useAuth } from '../../../core/auth/permissions';
 import type { IconKey } from '../../../core/ui/iconRegistry';
 
-type NotificationPreferences = Record<string, boolean>;
+/** Matches server NotificationPreferenceService DTO: { enabled, toasts, categories } */
+interface NotificationPreferences {
+  enabled: boolean;
+  toasts: boolean;
+  categories: Record<string, boolean>;
+}
 
 const ACTIVITY_CATEGORIES: readonly { key: string; label: string; icon: IconKey; locked?: boolean }[] = [
   { key: 'sales', label: 'Sales and invoices', icon: 'sales' },
@@ -33,15 +39,24 @@ const ACTIVITY_CATEGORIES: readonly { key: string; label: string; icon: IconKey;
   { key: 'security', label: 'Security & User Access (mandatory)', icon: 'security', locked: true },
 ];
 
+const DEFAULT_PREFS: NotificationPreferences = { enabled: true, toasts: true, categories: {} };
+
 export function NotificationsPanel() {
   const { pushToast } = useToast();
+  const { isAdmin, hasPermission } = useAuth();
   const qc = useQueryClient();
+  const canEdit = isAdmin || hasPermission('SETTINGS.EDIT');
 
   const prefsQuery = useQuery({
     queryKey: ['insights', 'notification-preferences'],
     queryFn: async ({ signal }) => {
-      const res = await apiRequest<NotificationPreferences>('/api/insights/notification-preferences', { signal });
-      return res.data ?? {};
+      const res = await apiRequest<Partial<NotificationPreferences>>('/api/insights/notification-preferences', { signal });
+      const d = res.data;
+      return {
+        enabled: d?.enabled ?? true,
+        toasts: d?.toasts ?? true,
+        categories: d?.categories && typeof d.categories === 'object' ? { ...d.categories } : {},
+      } satisfies NotificationPreferences;
     },
   });
 
@@ -49,21 +64,34 @@ export function NotificationsPanel() {
     mutationFn: async (next: NotificationPreferences) =>
       apiRequest<NotificationPreferences>('/api/insights/notification-preferences', {
         method: 'PUT',
-        body: next,
+        body: {
+          enabled: next.enabled,
+          toasts: next.toasts,
+          categories: { ...next.categories, security: true },
+        },
       }),
     onSuccess: (res) => {
-      qc.setQueryData(['insights', 'notification-preferences'], res.data ?? {});
+      if (res.data) {
+        qc.setQueryData(['insights', 'notification-preferences'], {
+          enabled: res.data.enabled ?? true,
+          toasts: res.data.toasts ?? true,
+          categories: res.data.categories ?? {},
+        });
+      }
       pushToast({ tone: 'success', title: 'Notification Preferences Saved' });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Save Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const prefs = prefsQuery.data ?? {};
-  const isOn = (key: string) => prefs[key] ?? true;
+  const prefs = prefsQuery.data ?? DEFAULT_PREFS;
+  const masterEnabled = prefs.enabled !== false;
+  const showToasts = prefs.toasts !== false;
+  const isCatOn = (key: string) => (key === 'security' ? true : (prefs.categories[key] ?? true));
 
-  const toggle = (key: string, nextVal: boolean) => {
-    saveMut.mutate({ ...prefs, [key]: nextVal });
-  };
+  const toggleMaster = (nextVal: boolean) => saveMut.mutate({ ...prefs, enabled: nextVal });
+  const toggleToasts = (nextVal: boolean) => saveMut.mutate({ ...prefs, toasts: nextVal });
+  const toggleCat = (key: string, nextVal: boolean) =>
+    saveMut.mutate({ ...prefs, categories: { ...prefs.categories, [key]: nextVal } });
 
   return (
     <div className="space-y-4">
@@ -82,7 +110,13 @@ export function NotificationsPanel() {
             roleVariant="secondary"
             size="sm"
             icon="notification"
-            onClick={() => pushToast({ tone: 'info', title: 'Test Toast Notification', body: 'Delivery channels are working cleanly.' })}
+            onClick={() =>
+              pushToast(
+                showToasts && masterEnabled
+                  ? { tone: 'success', title: 'Test Toast Notification', body: 'Delivery channels are enabled and working cleanly.' }
+                  : { tone: 'warning', title: 'Toast Messages Disabled', body: 'Enable both application notifications and toast messages to show popup alerts.' }
+              )
+            }
           >
             Send Test Toast
           </ErpButton>
@@ -98,16 +132,16 @@ export function NotificationsPanel() {
           <div className="font-semibold text-xs">Master Delivery Channels</div>
           <div className="flex flex-wrap gap-6">
             <ErpToggleSwitch
-              checked={isOn('enabled')}
-              disabled={saveMut.isPending}
-              onChange={(v) => toggle('enabled', v)}
+              checked={masterEnabled}
+              disabled={!canEdit || saveMut.isPending}
+              onChange={toggleMaster}
               label="Show application notifications"
               tone="primary"
             />
             <ErpToggleSwitch
-              checked={isOn('toastsEnabled')}
-              disabled={saveMut.isPending}
-              onChange={(v) => toggle('toastsEnabled', v)}
+              checked={showToasts}
+              disabled={!canEdit || !masterEnabled || saveMut.isPending}
+              onChange={toggleToasts}
               label="Show desktop / browser toast messages"
               tone="info"
             />
@@ -126,9 +160,9 @@ export function NotificationsPanel() {
               <div key={cat.key} className="erp-settings-subcard flex items-center gap-2">
                 <ErpIcon name={cat.icon} size={14} />
                 <ErpToggleSwitch
-                  checked={cat.locked ? true : isOn(cat.key)}
-                  disabled={cat.locked || saveMut.isPending}
-                  onChange={(v) => toggle(cat.key, v)}
+                  checked={cat.locked ? true : isCatOn(cat.key)}
+                  disabled={!canEdit || cat.locked || !masterEnabled || saveMut.isPending}
+                  onChange={(v) => toggleCat(cat.key, v)}
                   label={cat.label}
                   tone={cat.locked ? 'danger' : 'success'}
                 />

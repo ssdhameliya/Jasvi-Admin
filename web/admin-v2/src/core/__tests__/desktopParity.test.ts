@@ -372,7 +372,7 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(md).toContain('/api/master/lookups?type=');
     expect(md).toContain('categoryName');
     expect(md).toContain('rowVersion=');
-    expect(md).toContain('res.data?.formats');
+    expect(readSrc('features/settings/panels/SecurityPanel.tsx')).toContain('useReferenceFormats');
     expect(md).not.toContain('/api/master/lookups/values/category/');
   });
 

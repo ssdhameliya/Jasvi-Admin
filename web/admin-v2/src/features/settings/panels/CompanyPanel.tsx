@@ -77,7 +77,7 @@ export function CompanyPanel({ values, draft, setField, saveImmediate }: Setting
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
           <FormField label="Company Name" icon="company" htmlFor="cmp-name" required>
-            <ErpInput id="cmp-name" value={companyName} placeholder="Enter company name" onChange={(e) => setField('company.name', e.target.value)} />
+            <ErpInput id="cmp-name" value={companyName} placeholder="Enter company name" onChange={(e) => { setField('company.name', e.target.value); setField('application.displayName', e.target.value); }} />
           </FormField>
           <FormField label="Phone" icon="phone" htmlFor="cmp-phone">
             <ErpInput id="cmp-phone" value={getVal(values, draft, 'company.phone')} placeholder="Enter phone number" onChange={(e) => setField('company.phone', e.target.value)} />
@@ -103,14 +103,14 @@ export function CompanyPanel({ values, draft, setField, saveImmediate }: Setting
             </ErpSelect>
           </FormField>
           <FormField label="Financial Year Start" icon="calendar" htmlFor="cmp-fy">
-            <ErpDatePicker id="cmp-fy" value={getVal(values, draft, 'company.financialYearStart', '2026-04-01')} onChange={(v) => setField('company.financialYearStart', v)} />
+            <ErpDatePicker id="cmp-fy" value={getVal(values, draft, 'company.financialYearStart', '')} onChange={(v) => setField('company.financialYearStart', v)} />
           </FormField>
 
           <FormField label="Application Display Name" icon="dashboard" htmlFor="cmp-appname" hint="Inherited automatically from Company Name above">
-            <ErpInput id="cmp-appname" value={companyName} disabled placeholder="Uses Company Name" />
+            <ErpInput id="cmp-appname" value={companyName || 'DSE ERP'} disabled placeholder="Uses Company Name" />
           </FormField>
           <FormField label="Application Tagline" icon="tag" htmlFor="cmp-apptag">
-            <ErpInput id="cmp-apptag" value={getVal(values, draft, 'application.tagline')} placeholder="Business Management Suite" onChange={(e) => setField('application.tagline', e.target.value)} />
+            <ErpInput id="cmp-apptag" value={getVal(values, draft, 'application.tagline', 'Business Management Suite')} placeholder="Business Management Suite" onChange={(e) => setField('application.tagline', e.target.value)} />
           </FormField>
           <div className="md:col-span-2">
             <FormField label="Startup Message" icon="activity" htmlFor="cmp-startmsg">

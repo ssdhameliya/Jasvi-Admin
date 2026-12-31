@@ -31,10 +31,15 @@ interface OutboxItemDto {
   channel?: string;
   recipientTo?: string;
   recipientCc?: string;
+  recipientBcc?: string;
   subject?: string;
   status?: string;
   attemptCount?: number;
   maxAttempts?: number;
+  nextRetryAt?: string;
+  entityType?: string;
+  entityId?: number;
+  templateKey?: string;
   lastError?: string;
   referenceNo?: string;
   createdBy?: string;
@@ -59,22 +64,24 @@ interface OutboxPage {
   totalPages?: number;
 }
 
+/** Exact lowercase department keys matching Jasvi-Desktop SettingsController.java:6533-6541 */
 const DEPARTMENTS = [
-  { key: 'SALES', label: 'Sales & Invoices', icon: 'sales' as const },
-  { key: 'QUOTATION', label: 'Quotations & RFQ', icon: 'quotation' as const },
-  { key: 'PURCHASE', label: 'Purchases', icon: 'purchase' as const },
-  { key: 'RETURNS', label: 'Returns', icon: 'return' as const },
-  { key: 'ACCOUNTS', label: 'Accounts', icon: 'ledger' as const },
+  { key: 'sale', label: 'Sales & Invoices', icon: 'sales' as const },
+  { key: 'quote', label: 'Quotations & RFQ', icon: 'quotation' as const },
+  { key: 'purchase', label: 'Purchases', icon: 'purchase' as const },
+  { key: 'return', label: 'Returns', icon: 'return' as const },
+  { key: 'accounts', label: 'Accounts', icon: 'ledger' as const },
 ] as const;
 
 export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsPanelProps) {
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const [emailDraft, setEmailDraft] = useState<EmailSettingsDto>({});
-  const [activeDept, setActiveDept] = useState<string>('SALES');
+  const [activeDept, setActiveDept] = useState<string>('sale');
   const [outboxOpen, setOutboxOpen] = useState(false);
   const [outboxStatus, setOutboxStatus] = useState('ALL');
   const [outboxSearch, setOutboxSearch] = useState('');
+  const [outboxDetail, setOutboxDetail] = useState<OutboxItemDto | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
 
   const emailQuery = useQuery({
@@ -84,7 +91,14 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
 
   useEffect(() => {
     if (emailQuery.data) {
-      setEmailDraft(emailQuery.data);
+      // Never echo stored appPassword back into input (Desktop parity)
+      setEmailDraft({
+        email: emailQuery.data.email ?? '',
+        appPassword: '',
+        host: emailQuery.data.host ?? '',
+        port: emailQuery.data.port ?? 587,
+        passwordConfigured: emailQuery.data.passwordConfigured,
+      });
     }
   }, [emailQuery.data]);
 
@@ -92,15 +106,29 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
     queryKey: ['authority', 'email', 'outbox', outboxStatus, outboxSearch],
     enabled: outboxOpen,
     queryFn: async ({ signal }) => {
-      const p = new URLSearchParams({ status: outboxStatus, q: outboxSearch.trim(), page: '0', size: '50' });
+      const p = new URLSearchParams({ status: outboxStatus, q: outboxSearch.trim(), page: '0', size: '100' });
       return (await apiRequest<OutboxPage>(`/api/authority/email/outbox?${p.toString()}`, { signal })).data ?? { rows: [] };
     },
   });
 
   const saveEmailMut = useMutation({
-    mutationFn: async () => apiRequest('/api/authority/email/settings', { method: 'PUT', body: emailDraft }),
+    mutationFn: async () => {
+      const addr = (emailDraft.email ?? '').trim();
+      if (addr && !/^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$/.test(addr)) {
+        throw new Error('Enter a valid sending email address.');
+      }
+      const port = Number(emailDraft.port ?? 587);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error('SMTP Port must be between 1 and 65535.');
+      }
+      return apiRequest('/api/authority/email/settings', {
+        method: 'PUT',
+        body: { ...emailDraft, email: addr, port },
+      });
+    },
     onSuccess: () => {
       pushToast({ tone: 'success', title: 'Email SMTP Settings Saved' });
+      setEmailDraft((p) => ({ ...p, appPassword: '' }));
       void qc.invalidateQueries({ queryKey: ['authority', 'email', 'settings'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Email Save Failed', body: err instanceof Error ? err.message : 'Error' }),
@@ -247,9 +275,13 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
                   size="sm"
                   icon="save"
                   onClick={() => {
-                    for (const suffix of ['enabled', 'name', 'email', 'password', 'host', 'port']) {
+                    for (const suffix of ['enabled', 'name', 'email', 'host', 'port']) {
                       const k = `${deptPrefix}.${suffix}`;
                       if (k in draft) saveImmediate(k, draft[k] ?? '');
+                    }
+                    const pwdKey = `${deptPrefix}.password`;
+                    if (pwdKey in draft && (draft[pwdKey] ?? '').trim() !== '') {
+                      saveImmediate(pwdKey, draft[pwdKey] ?? '');
                     }
                     pushToast({ tone: 'success', title: `${activeDeptMeta.label} Saved` });
                   }}
@@ -284,8 +316,8 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
                 <FormField label="Department Email Address" icon="email" htmlFor="dp-email">
                   <ErpInput id="dp-email" type="email" value={getVal(values, draft, `${deptPrefix}.email`)} placeholder="dept@company.in" onChange={(e) => setField(`${deptPrefix}.email`, e.target.value)} />
                 </FormField>
-                <FormField label="Email App Password / Passcode" icon="lock" htmlFor="dp-pass">
-                  <ErpInput id="dp-pass" type="password" value={getVal(values, draft, `${deptPrefix}.password`)} placeholder="Dedicated app password" onChange={(e) => setField(`${deptPrefix}.password`, e.target.value)} />
+                <FormField label="Email App Password / Passcode" icon="lock" htmlFor="dp-pass" hint="Leave blank to keep existing password">
+                  <ErpInput id="dp-pass" type="password" value={draft[`${deptPrefix}.password`] ?? ''} placeholder="Leave blank to keep existing" onChange={(e) => setField(`${deptPrefix}.password`, e.target.value)} />
                 </FormField>
                 <div className="grid grid-cols-3 gap-2">
                   <div className="col-span-2">
@@ -425,14 +457,36 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
                 </div>
                 <div className="flex items-center gap-2">
                   <StatusBadge status={row.status ?? 'PENDING'} />
-                  <ErpButton roleVariant="secondary" size="sm" icon="refresh" disabled={retryOutboxMut.isPending} onClick={() => retryOutboxMut.mutate(row.id)}>
-                    Retry
+                  <ErpButton roleVariant="secondary" size="sm" icon="view" onClick={() => setOutboxDetail(row)}>
+                    View
                   </ErpButton>
+                  {String(row.status ?? '').toUpperCase() !== 'SENT' ? (
+                    <ErpButton roleVariant="secondary" size="sm" icon="refresh" disabled={retryOutboxMut.isPending} onClick={() => retryOutboxMut.mutate(row.id)}>
+                      Retry
+                    </ErpButton>
+                  ) : null}
                 </div>
               </div>
             ))
           )}
         </div>
+      </ModalFrame>
+
+      <ModalFrame open={Boolean(outboxDetail)} title={`Email Delivery Details #${outboxDetail?.id ?? ''}`} icon="email" size="md" onClose={() => setOutboxDetail(null)}>
+        {outboxDetail ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <div className="erp-settings-subcard"><div className="erp-fg-neutral">Status</div><StatusBadge status={outboxDetail.status ?? 'PENDING'} /></div>
+            <div className="erp-settings-subcard"><div className="erp-fg-neutral">Attempts</div><div className="font-bold">{outboxDetail.attemptCount ?? 0} / {outboxDetail.maxAttempts ?? 3}</div></div>
+            <div className="erp-settings-subcard sm:col-span-2"><div className="erp-fg-neutral">Subject</div><div className="font-bold">{outboxDetail.subject || '—'}</div></div>
+            <div className="erp-settings-subcard"><div className="erp-fg-neutral">To</div><div className="erp-mono break-all">{outboxDetail.recipientTo || '—'}</div></div>
+            <div className="erp-settings-subcard"><div className="erp-fg-neutral">CC / BCC</div><div className="erp-mono break-all">{[outboxDetail.recipientCc, outboxDetail.recipientBcc].filter(Boolean).join(' / ') || '—'}</div></div>
+            <div className="erp-settings-subcard"><div className="erp-fg-neutral">Entity / Ref</div><div className="erp-mono">{[outboxDetail.entityType, outboxDetail.entityId, outboxDetail.referenceNo].filter(Boolean).join(' • ') || '—'}</div></div>
+            <div className="erp-settings-subcard"><div className="erp-fg-neutral">Template Key</div><div className="erp-mono">{outboxDetail.templateKey || '—'}</div></div>
+            <div className="erp-settings-subcard"><div className="erp-fg-neutral">Next Retry / Sent At</div><div className="erp-mono">{outboxDetail.sentAt || outboxDetail.nextRetryAt || '—'}</div></div>
+            <div className="erp-settings-subcard"><div className="erp-fg-neutral">Created By</div><div>{outboxDetail.createdBy || '—'}</div></div>
+            {outboxDetail.lastError ? <div className="erp-settings-subcard sm:col-span-2 erp-field-error">{outboxDetail.lastError}</div> : null}
+          </div>
+        ) : null}
       </ModalFrame>
 
       <TemplatesStudioModal

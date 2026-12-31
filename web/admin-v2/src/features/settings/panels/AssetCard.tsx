@@ -14,6 +14,18 @@ interface AssetCardProps {
   onRemoved?: () => void;
 }
 
+const ASSET_ALIASES: Record<string, string> = {
+  'company.logoPath': 'invoice.header.logo',
+  'company.signaturePath': 'invoice.digital.seal',
+  'payment.qrImagePath': 'payment.upi.qr',
+  'application.brandImagePath': 'application.banner',
+  'application.markImagePath': 'application.mark',
+  'application.backgroundImagePath': 'application.background',
+};
+
+const MAX_BYTES = 10 * 1024 * 1024;
+const WARN_BYTES = 5 * 1024 * 1024;
+
 export function AssetCard({
   title,
   purpose,
@@ -56,6 +68,28 @@ export function AssetCard({
   }, [resourceType, resourceKey]);
 
   const handleUpload = async (file: File) => {
+    const ext = file.name.toLowerCase();
+    const isPngOrJpeg =
+      file.type === 'image/png' ||
+      file.type === 'image/jpeg' ||
+      ext.endsWith('.png') ||
+      ext.endsWith('.jpg') ||
+      ext.endsWith('.jpeg');
+    if (!isPngOrJpeg) {
+      pushToast({ tone: 'danger', title: 'Unsupported Image Format', body: 'Upload a PNG or JPEG image.' });
+      return;
+    }
+    if (file.size === 0) {
+      pushToast({ tone: 'danger', title: 'Empty File', body: 'Selected image file is empty.' });
+      return;
+    }
+    if (file.size > MAX_BYTES) {
+      pushToast({ tone: 'danger', title: 'Image Too Large', body: 'Maximum allowed image size is 10 MB.' });
+      return;
+    }
+    if (file.size > WARN_BYTES) {
+      pushToast({ tone: 'warning', title: 'Large Image Notice', body: `${(file.size / (1024 * 1024)).toFixed(1)} MB — recommended under 5 MB for faster loading.` });
+    }
     setBusy(true);
     try {
       await uploadBinary(
@@ -66,11 +100,16 @@ export function AssetCard({
         undefined,
         'PUT'
       );
+      const aliasKey = ASSET_ALIASES[resourceKey];
+      const refVal = `server-resource:${resourceKey}`;
+      if (aliasKey) {
+        void apiRequest(`/api/support/settings/${encodeURIComponent(aliasKey)}`, { method: 'PUT', body: { value: refVal } }).catch(() => undefined);
+      }
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       const nextUrl = URL.createObjectURL(file);
       setPreviewUrl(nextUrl);
       setFileName(file.name);
-      onUploaded?.(`server-resource:${resourceKey}`);
+      onUploaded?.(refVal);
       pushToast({ tone: 'success', title: `${title} uploaded`, body: file.name });
     } catch (err) {
       pushToast({
@@ -89,6 +128,10 @@ export function AssetCard({
       await apiRequest(`/api/authority/resources/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceKey)}`, {
         method: 'DELETE',
       });
+      const aliasKey = ASSET_ALIASES[resourceKey];
+      if (aliasKey) {
+        void apiRequest(`/api/support/settings/${encodeURIComponent(aliasKey)}`, { method: 'PUT', body: { value: '' } }).catch(() => undefined);
+      }
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
       setFileName('No image selected');
@@ -132,7 +175,7 @@ export function AssetCard({
       </div>
       <div className="erp-field-hint erp-mono truncate" title={fileName}>{fileName}</div>
       <div className="flex flex-wrap gap-2">
-        <ErpFileButton accept="image/*" onFile={handleUpload} disabled={busy} label="Add / Replace" roleVariant="primary" icon="import" />
+        <ErpFileButton accept="image/png,image/jpeg" onFile={handleUpload} disabled={busy} label="Add / Replace" roleVariant="primary" icon="import" />
         <ErpButton roleVariant="secondary" size="sm" icon="view" disabled={busy || !previewUrl} onClick={handlePreview}>
           Preview
         </ErpButton>

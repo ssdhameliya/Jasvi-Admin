@@ -11,6 +11,7 @@ import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
 import type { LicenseStatusDto } from '../../../core/auth/authApi';
+import { useAuth } from '../../../core/auth/permissions';
 import { LicenseActivationModal } from '../../auth/AuthDialogs';
 import { getVal, isBool, type SettingsPanelProps } from './types';
 
@@ -22,8 +23,10 @@ interface ReleaseMeta {
   body?: string;
 }
 
-export function UpdatesPanel({ values, draft, setField }: SettingsPanelProps) {
+export function UpdatesPanel({ values, draft, setField, saveImmediate }: SettingsPanelProps) {
   const { pushToast } = useToast();
+  const { isAdmin, hasPermission } = useAuth();
+  const canCheck = isAdmin || hasPermission('APPLICATION_UPDATES.CHECK');
   const qc = useQueryClient();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
@@ -118,8 +121,10 @@ export function UpdatesPanel({ values, draft, setField }: SettingsPanelProps) {
             roleVariant="primary"
             size="sm"
             icon="refresh"
+            disabled={!canCheck}
             onClick={() => {
               void qc.invalidateQueries({ queryKey: ['updates', 'latest'] });
+              saveImmediate('update.lastChecked', new Date().toISOString());
               pushToast({ tone: 'info', title: 'Checking for updates...' });
             }}
           >
