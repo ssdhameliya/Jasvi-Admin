@@ -7,14 +7,15 @@ import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { apiRequest, downloadAuthenticatedFile } from '../../core/api/httpClient';
 import type { Gstr2bMetricsDto, Gstr2bRecordDto, Gstr3bSummaryDto } from '../../core/api/bankingTypes';
-import { formatBusinessDate, formatInr } from '../../core/clock/businessClock';
+import { formatBusinessDate, formatBusinessDateTime, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
 
 type CompTab = 'GSTR2B' | 'GSTR3B' | 'GSTR1' | 'EWAY' | 'TALLY';
 type Gstr1Sub = 'B2B' | 'B2CS' | 'CDNR' | 'HSN' | 'DOCS';
 
 function defaultPeriod(): string {
-  const now = new Date();
-  return `${String(now.getMonth() + 1).padStart(2, '0')}${now.getFullYear()}`;
+  const iso = todayBusinessIso();
+  const [y, m] = iso.split('-');
+  return `${m ?? '01'}${y ?? '2026'}`;
 }
 
 export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: CompTab }) {
@@ -156,34 +157,81 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
               ) : null}
             </ModalFrame>
           </div>
-        ) : tab === 'GSTR3B' ? (
-          <ErpDataTable
-            data={(gstr3bQ.data?.taxHeads ?? []).map((t, i) => ({ ...t, id: i }))}
-            columns={[
-              { accessorKey: 'taxHead', header: 'Tax Head' },
-              { accessorKey: 'outwardTaxLiability', header: 'Outward Tax Liability (₹)', cell: ({ row }) => formatInr(row.original.outwardTaxLiability ?? 0), meta: { align: 'right' } },
-              { accessorKey: 'eligibleItcAvailable', header: 'Eligible ITC Available (₹)', cell: ({ row }) => formatInr(row.original.eligibleItcAvailable ?? 0), meta: { align: 'right' } },
-              { accessorKey: 'itcConsumed', header: 'ITC Consumed (₹)', cell: ({ row }) => formatInr(row.original.itcConsumed ?? 0), meta: { align: 'right' } },
-              { accessorKey: 'netCashPayable', header: 'Net Cash Payable (₹)', cell: ({ row }) => <span className="erp-mono font-bold">{formatInr(row.original.netCashPayable ?? 0)}</span>, meta: { align: 'right' } },
-            ]}
-          />
-        ) : tab === 'EWAY' ? (
+        ) : tab === 'GSTR3B' ? (() => {
+          const g = gstr3bQ.data;
+          const taxRows = g
+            ? [
+                {
+                  id: 'igst',
+                  taxHead: 'IGST',
+                  outwardTaxLiability: Number(g.outwardIgst ?? 0),
+                  eligibleItcAvailable: Number(g.itcAvailableIgst ?? 0),
+                  itcConsumed: Number(g.itcSetOffIgst ?? 0),
+                  itcReversed: Number(g.itcReversedIgst ?? 0),
+                  netCashPayable: Number(g.netPayableIgst ?? 0),
+                },
+                {
+                  id: 'cgst',
+                  taxHead: 'CGST',
+                  outwardTaxLiability: Number(g.outwardCgst ?? 0),
+                  eligibleItcAvailable: Number(g.itcAvailableCgst ?? 0),
+                  itcConsumed: Number(g.itcSetOffCgst ?? 0),
+                  itcReversed: Number(g.itcReversedCgst ?? 0),
+                  netCashPayable: Number(g.netPayableCgst ?? 0),
+                },
+                {
+                  id: 'sgst',
+                  taxHead: 'SGST',
+                  outwardTaxLiability: Number(g.outwardSgst ?? 0),
+                  eligibleItcAvailable: Number(g.itcAvailableSgst ?? 0),
+                  itcConsumed: Number(g.itcSetOffSgst ?? 0),
+                  itcReversed: Number(g.itcReversedSgst ?? 0),
+                  netCashPayable: Number(g.netPayableSgst ?? 0),
+                },
+              ]
+            : [];
+          return (
+            <div className="space-y-3">
+              <KpiCardRow items={[
+                { id: '3b-out', label: 'Outward Taxable', value: formatInr(g?.outwardTaxable ?? 0), icon: 'sales', tone: 'primary' },
+                { id: '3b-rcm', label: 'RCM Tax', value: formatInr(g?.rcmTax ?? 0), icon: 'tax', tone: 'warning' },
+                { id: '3b-net', label: 'Net Cash Payable', value: formatInr(g?.totalNetCashPayable ?? 0), icon: 'wallet', tone: 'danger' },
+              ]} />
+              <ErpDataTable
+                data={taxRows}
+                isLoading={gstr3bQ.isLoading}
+                columns={[
+                  { accessorKey: 'taxHead', header: 'Tax Head', cell: ({ row }) => <span className="font-bold">{row.original.taxHead}</span> },
+                  { accessorKey: 'outwardTaxLiability', header: 'Outward Tax Liability (₹)', cell: ({ row }) => formatInr(row.original.outwardTaxLiability), meta: { align: 'right' } },
+                  { accessorKey: 'eligibleItcAvailable', header: 'Eligible ITC Available (₹)', cell: ({ row }) => formatInr(row.original.eligibleItcAvailable), meta: { align: 'right' } },
+                  { accessorKey: 'itcReversed', header: 'ITC Reversed (₹)', cell: ({ row }) => formatInr(row.original.itcReversed), meta: { align: 'right' } },
+                  { accessorKey: 'itcConsumed', header: 'ITC Set-Off (₹)', cell: ({ row }) => formatInr(row.original.itcConsumed), meta: { align: 'right' } },
+                  { accessorKey: 'netCashPayable', header: 'Net Cash Payable (₹)', cell: ({ row }) => <span className="erp-mono font-bold">{formatInr(row.original.netCashPayable)}</span>, meta: { align: 'right' } },
+                ]}
+                emptyMessage="No GSTR-3B summary for this period."
+              />
+            </div>
+          );
+        })() : tab === 'EWAY' ? (
           <div className="space-y-3">
             <KpiCardRow items={[
               { id: 'ew-t', label: 'Total E-Way Bills', value: String((ewayQ.data ?? []).length), icon: 'challan', tone: 'primary' },
               { id: 'ew-a', label: 'Active In-Transit', value: String((ewayQ.data ?? []).filter((r) => String(r.status ?? '').toUpperCase().includes('ACTIVE')).length), icon: 'approve', tone: 'success' },
               { id: 'ew-p', label: 'Pending Generation', value: String((ewayQ.data ?? []).filter((r) => String(r.status ?? '').toUpperCase().includes('PENDING')).length), icon: 'clock', tone: 'warning' },
+              { id: 'ew-v', label: 'Consignment Value', value: formatInr((ewayQ.data ?? []).reduce((s, r) => s + Number(r.totalValue ?? 0), 0)), icon: 'amount', tone: 'purple' },
             ]} />
             <ErpDataTable
               data={(ewayQ.data ?? []).map((r, i) => ({ ...(r as Record<string, unknown>), id: String(r.id ?? r.ewayBillNo ?? i) }))}
               isLoading={ewayQ.isLoading}
               columns={[
                 { accessorKey: 'ewayBillNo', header: 'E-Way Bill No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono font-bold erp-fg-primary">{String(o.ewayBillNo ?? o.docNo ?? '—')}</span>; } },
+                { accessorKey: 'ewayBillDate', header: 'EWB Date', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return formatBusinessDate(String(o.ewayBillDate ?? '')); } },
                 { accessorKey: 'docNo', header: 'Invoice / Doc No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{String(o.docNo ?? o.invoiceNo ?? '—')}</span>; } },
-                { accessorKey: 'partyName', header: 'Party Name', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.partyName ?? o.customerName ?? '—'); } },
+                { accessorKey: 'toPartyName', header: 'Party Name', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.toPartyName ?? o.partyName ?? o.customerName ?? '—'); } },
                 { accessorKey: 'vehicleNo', header: 'Vehicle No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{String(o.vehicleNo ?? '—')}</span>; } },
-                { accessorKey: 'transporterName', header: 'Transporter', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.transporterName ?? '—'); } },
-                { accessorKey: 'validUpto', header: 'Valid Upto', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.validUpto ?? '—'); } },
+                { accessorKey: 'actualDistKm', header: 'Distance (km)', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.actualDistKm ?? '—'); } },
+                { accessorKey: 'totalValue', header: 'Value (₹)', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{formatInr(Number(o.totalValue ?? 0))}</span>; } },
+                { accessorKey: 'validUntil', header: 'Valid Upto', cell: ({ row }) => { const o = row.original as Record<string, unknown>; const v = o.validUntil ?? o.validUpto; return v ? formatBusinessDate(String(v)) : '—'; } },
                 { accessorKey: 'status', header: 'Status', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <StatusBadge status={String(o.status ?? 'ACTIVE')} />; }, meta: { align: 'center' } },
               ]}
               emptyMessage="No E-Way Bills found."
@@ -194,12 +242,12 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
             data={(tallyQ.data ?? []).map((r, i) => ({ ...(r as Record<string, unknown>), id: String(r.id ?? i) }))}
             isLoading={tallyQ.isLoading}
             columns={[
-              { accessorKey: 'batchName', header: 'Batch / Reference', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="font-bold erp-fg-primary">{String(o.batchName ?? o.name ?? `Batch #${o.id}`)}</span>; } },
+              { accessorKey: 'batchReference', header: 'Batch / Reference', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="font-bold erp-fg-primary">{String(o.batchReference ?? o.batchName ?? o.name ?? `Batch #${o.id}`)}</span>; } },
               { accessorKey: 'clientName', header: 'Client Profile', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.clientName ?? '—'); } },
-              { accessorKey: 'templateVersion', header: 'Template', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.templateVersion ?? '—'); } },
-              { accessorKey: 'voucherCount', header: 'Vouchers', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.voucherCount ?? o.billCount ?? '—'); } },
-              { accessorKey: 'createdAt', header: 'Created', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.createdAt ?? '—'); } },
-              { accessorKey: 'status', header: 'Status', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <StatusBadge status={String(o.status ?? 'OPEN')} tone="indigo" />; }, meta: { align: 'center' } },
+              { accessorKey: 'totalFiles', header: 'Files', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.totalFiles ?? o.voucherCount ?? '—'); } },
+              { accessorKey: 'processedCount', header: 'Processed', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.processedCount ?? '—'); } },
+              { accessorKey: 'createdAt', header: 'Created', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return o.createdAt ? formatBusinessDateTime(new Date(String(o.createdAt))) : '—'; } },
+              { accessorKey: 'status', header: 'Status', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <StatusBadge status={String(o.status ?? 'OPEN')} />; }, meta: { align: 'center' } },
             ]}
             emptyMessage="No Tally batches found."
           />
@@ -211,14 +259,28 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
             }
             return [];
           };
+          const flattenNested = (parties: Record<string, unknown>[], childKey: string): Record<string, unknown>[] => {
+            const out: Record<string, unknown>[] = [];
+            for (const party of parties) {
+              const children = Array.isArray(party[childKey]) ? (party[childKey] as Record<string, unknown>[]) : [];
+              if (children.length === 0) {
+                out.push({ ctin: party.ctin, partyName: party.partyName });
+              } else {
+                for (const c of children) {
+                  out.push({ ctin: party.ctin, partyName: party.partyName, ...c });
+                }
+              }
+            }
+            return out;
+          };
           const rows =
-            gstr1Sub === 'B2B' ? listFor(['b2b', 'b2bInvoices'])
+            gstr1Sub === 'B2B' ? flattenNested(listFor(['b2b', 'b2bInvoices']), 'inv')
               : gstr1Sub === 'B2CS' ? listFor(['b2cs', 'b2cSmall'])
-              : gstr1Sub === 'CDNR' ? listFor(['cdnr', 'creditDebitNotes'])
+              : gstr1Sub === 'CDNR' ? flattenNested(listFor(['cdnr', 'creditDebitNotes']), 'nt')
               : gstr1Sub === 'HSN' ? listFor(['hsn', 'hsnSummary'])
-              : listFor(['doc_issue', 'documentsIssued', 'docs']);
+              : listFor(['documents', 'doc_issue', 'documentsIssued', 'docs']);
           const cols = rows.length > 0
-            ? Object.keys(rows[0] ?? {}).slice(0, 10).map((k) => ({ accessorKey: k, header: k }))
+            ? Object.keys(rows[0] ?? {}).filter((k) => k !== 'itms').slice(0, 10).map((k) => ({ accessorKey: k, header: k.replace(/_/g, ' ') }))
             : [{ accessorKey: 'info', header: 'Details' }];
           return (
             <div className="space-y-3">

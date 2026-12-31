@@ -166,6 +166,8 @@ export function MasterDataPage() {
       setModalMode(null);
       setModalItem(null);
       void qc.invalidateQueries({ queryKey: ['master'] });
+      void qc.invalidateQueries({ queryKey: ['lookup'] });
+      void qc.invalidateQueries({ queryKey: ['reference-formats'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Save Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
@@ -191,6 +193,8 @@ export function MasterDataPage() {
       });
       setToggleConfirm(null);
       void qc.invalidateQueries({ queryKey: ['master'] });
+      void qc.invalidateQueries({ queryKey: ['lookup'] });
+      void qc.invalidateQueries({ queryKey: ['reference-formats'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Status Change Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
@@ -205,6 +209,7 @@ export function MasterDataPage() {
       pushToast({ tone: 'success', title: 'Reference Formats Synchronized', body: `${syncPattern}${syncDelimiter}${syncSeqWidth}` });
       setSyncModalOpen(false);
       void qc.invalidateQueries({ queryKey: ['master', 'reference-formats'] });
+      void qc.invalidateQueries({ queryKey: ['reference-formats'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Sync Failed', body: err instanceof Error ? err.message : 'Error' }),
   });

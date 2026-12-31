@@ -229,11 +229,11 @@ export interface ThreeTierStatementDto {
     totalAssets?: number;
     totalLiabilities?: number;
     totalEquity?: number;
-    currentAssets?: { accountCode?: string; accountName?: string; subtype?: string; balance?: number }[];
-    nonCurrentAssets?: { accountCode?: string; accountName?: string; subtype?: string; balance?: number }[];
-    currentLiabilities?: { accountCode?: string; accountName?: string; subtype?: string; balance?: number }[];
-    nonCurrentLiabilities?: { accountCode?: string; accountName?: string; subtype?: string; balance?: number }[];
-    equityAccounts?: { accountCode?: string; accountName?: string; subtype?: string; balance?: number }[];
+    currentAssets?: { accountCode?: string; accountName?: string; accountGroup?: string; subtype?: string; amount?: number; balance?: number }[];
+    nonCurrentAssets?: { accountCode?: string; accountName?: string; accountGroup?: string; subtype?: string; amount?: number; balance?: number }[];
+    currentLiabilities?: { accountCode?: string; accountName?: string; accountGroup?: string; subtype?: string; amount?: number; balance?: number }[];
+    nonCurrentLiabilities?: { accountCode?: string; accountName?: string; accountGroup?: string; subtype?: string; amount?: number; balance?: number }[];
+    equityAccounts?: { accountCode?: string; accountName?: string; accountGroup?: string; subtype?: string; amount?: number; balance?: number }[];
   };
   ratios?: {
     grossMarginPct?: number;
@@ -255,7 +255,7 @@ export interface ThreeTierStatementDto {
     financingCashFlow?: number;
     netCashChange?: number;
     closingCash?: number;
-    lines?: { classification?: string; description?: string; amount?: number }[];
+    lines?: { accountCode?: string; accountName?: string; accountGroup?: string; amount?: number; classification?: string; description?: string }[];
   };
   comparison?: {
     priorFromDate?: string;

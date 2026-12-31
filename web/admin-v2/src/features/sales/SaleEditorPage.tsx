@@ -201,12 +201,6 @@ export function SaleEditorPage({
     queryFn: async ({ signal }) => (await apiRequest<WarehouseDto[]>('/api/inventory/warehouses', { signal })).data ?? [],
   });
 
-  const allGodownStockQ = useQuery({
-    queryKey: ['inventory', 'godown-stock'],
-    queryFn: async ({ signal }) => (await apiRequest<Record<string, unknown>[]>('/api/inventory/godown-stock', { signal })).data ?? [],
-  });
-  void allGodownStockQ;
-
   const resolvedNextNo = typeof nextNoQ.data === 'string' ? nextNoQ.data : nextNoQ.data?.value ?? '';
   const activeWarehouses = useMemo(() => (warehousesQ.data ?? []).filter((w) => w.active !== false), [warehousesQ.data]);
   const paymentTermsOptions = useMemo(() => bootstrapQ.data?.paymentTerms ?? [], [bootstrapQ.data?.paymentTerms]);

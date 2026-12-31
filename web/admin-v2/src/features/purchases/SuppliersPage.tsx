@@ -477,7 +477,7 @@ export function SuppliersPage() {
                   <div key={d.id} className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div><strong>{d.fileName || `Document #${d.id}`}</strong><div className="erp-fg-neutral">{d.createdBy} • {formatBusinessDate(d.createdAt)}</div></div>
                     <ErpButton size="sm" roleVariant="view" icon="view" onClick={async () => {
-                      const res = await fetchAuthenticatedBlob(`/api/support/documents/SUPPLIER/${supId}/attachment-file`, d.fileName || 'document');
+                      const res = await fetchAuthenticatedBlob(`/api/support/documents/SUPPLIER/${supId}/attachments/${d.id}`, d.fileName || 'document');
                       window.open(res.blobUrl, '_blank', 'noopener');
                     }}>Preview</ErpButton>
                   </div>

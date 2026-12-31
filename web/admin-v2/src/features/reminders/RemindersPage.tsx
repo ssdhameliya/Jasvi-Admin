@@ -17,7 +17,7 @@ import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
-import { formatBusinessDate, todayBusinessIso } from '../../core/clock/businessClock';
+import { addDaysToIso, formatBusinessDate, todayBusinessIso } from '../../core/clock/businessClock';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 
 interface ReminderDto {
@@ -78,12 +78,14 @@ export function RemindersPage() {
     onError: (err) => pushToast({ tone: 'danger', title: 'Update Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
+  const [deleteItem, setDeleteItem] = useState<(ReminderDto & { id: number }) | null>(null);
+
   const snoozeMut = useMutation({
     mutationFn: async ({ item, dueDate }: { item: ReminderDto & { id: number }; dueDate: string }) =>
-      apiRequest(`/api/insights/reminders/${item.id}`, {
-        method: 'PUT',
-        body: { ...item, dueDate, snoozedUntil: dueDate, status: 'SNOOZED' },
-      }),
+      apiRequest(
+        `/api/insights/reminders/${item.id}/status?status=SNOOZED&snoozedUntil=${encodeURIComponent(dueDate)}`,
+        { method: 'POST' }
+      ),
     onSuccess: () => {
       pushToast({ tone: 'info', title: 'Reminder Snoozed' });
       setSnoozeItem(null);
@@ -97,6 +99,7 @@ export function RemindersPage() {
     mutationFn: async (id: number) => apiRequest(`/api/insights/reminders/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       pushToast({ tone: 'info', title: 'Reminder Deleted' });
+      setDeleteItem(null);
       setInspectItem(null);
       void qc.invalidateQueries({ queryKey: ['insights'] });
     },
@@ -104,18 +107,12 @@ export function RemindersPage() {
   });
 
   const confirmDelete = (item: ReminderDto & { id: number }) => {
-    if (window.confirm(`Delete reminder "${item.title}"?`)) {
-      delMut.mutate(item.id);
-    }
+    setDeleteItem(item);
   };
 
   const all = remindersQ.data ?? [];
   const today = todayBusinessIso();
-  const plusDaysIso = (base: string, days: number) => {
-    const dt = new Date(`${base}T00:00:00`);
-    dt.setDate(dt.getDate() + days);
-    return dt.toISOString().slice(0, 10);
-  };
+  const plusDaysIso = (base: string, days: number) => addDaysToIso(base, days);
   const next7 = plusDaysIso(today, 7);
   const next30 = plusDaysIso(today, 30);
 
@@ -322,6 +319,16 @@ export function RemindersPage() {
             <ErpButton type="submit" roleVariant="primary" icon="clock" disabled={snoozeMut.isPending || !snoozeDate || snoozeDate < today}>Confirm Snooze</ErpButton>
           </div>
         </form>
+      </ModalFrame>
+
+      <ModalFrame open={Boolean(deleteItem)} title="Delete Reminder?" icon="warning" size="sm" onClose={() => setDeleteItem(null)}>
+        <div className="space-y-3 text-xs">
+          <p className="m-0">Delete reminder <strong>{deleteItem?.title}</strong>?</p>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={() => setDeleteItem(null)}>Cancel</ErpButton>
+            <ErpButton roleVariant="delete" icon="delete" disabled={delMut.isPending} onClick={() => { if (deleteItem) delMut.mutate(deleteItem.id); }}>Delete</ErpButton>
+          </div>
+        </div>
       </ModalFrame>
     </>
   );
