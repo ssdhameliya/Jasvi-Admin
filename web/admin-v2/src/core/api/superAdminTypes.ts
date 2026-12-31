@@ -192,8 +192,17 @@ export interface TemplateCatalogItem {
   code?: string;
   name?: string;
   operation?: string;
+  operationType?: string;
   format?: string;
   description?: string;
+}
+
+export interface CompanyTemplateMappingRow {
+  id?: number;
+  companyId?: number;
+  operationType?: string;
+  templateCode?: string;
+  updatedAt?: string;
 }
 
 export function formatMachineId(raw?: string | null): string {

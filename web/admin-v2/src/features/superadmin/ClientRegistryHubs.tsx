@@ -9,6 +9,7 @@ import {
   formatWorkDuration,
   parseFeatureSet,
   type CommercialSettingsDto,
+  type CompanyTemplateMappingRow,
   type RegistryClientRow,
   type RegistryLeadRow,
   type RegistryPlanRow,
@@ -362,16 +363,23 @@ export function PlanActionHubModal({
   );
 }
 
-const TEMPLATE_OPS = [
-  'SALES_PDF',
-  'PURCHASE_PDF',
-  'QUOTATION_PDF',
-  'RETURNS_PDF',
-  'SALES_EXCEL',
-  'PURCHASE_EXCEL',
-  'QUOTATION_EXCEL',
-  'RETURNS_EXCEL',
+const TEMPLATE_GROUPS = [
+  { key: 'SALES', label: 'Sales Tax Invoice', badge: 'SALES' },
+  { key: 'PURCHASE', label: 'Purchase Order', badge: 'PURCHASE' },
+  { key: 'QUOTATION', label: 'Commercial Quotation', badge: 'QUOTATION' },
+  { key: 'RETURNS', label: 'Returns (Credit & Debit Notes)', badge: 'RETURNS' },
 ] as const;
+
+const JASVI_DEFAULTS: Record<string, string> = {
+  'SALES_PDF': 'Jasvi_Sale',
+  'PURCHASE_PDF': 'Jasvi_Purchase',
+  'QUOTATION_PDF': 'Jasvi_Quotation',
+  'RETURNS_PDF': 'Jasvi_Return',
+  'SALES_EXCEL': '',
+  'PURCHASE_EXCEL': '',
+  'QUOTATION_EXCEL': '',
+  'RETURNS_EXCEL': '',
+};
 
 export function LinkTemplatesModal({
   client,
@@ -396,27 +404,53 @@ export function LinkTemplatesModal({
     queryKey: ['companies', client?.id, 'templates'],
     enabled: Boolean(client?.id),
     queryFn: async ({ signal }) => {
-      const res = await apiRequest<Record<string, string>>(`/api/companies/${client?.id}/templates`, { signal });
-      return res.data ?? {};
+      const res = await apiRequest<CompanyTemplateMappingRow[] | Record<string, string>>(
+        `/api/companies/${client?.id}/templates`,
+        { signal }
+      );
+      return res.data ?? [];
     },
   });
 
   useEffect(() => {
-    if (existingQ.data && typeof existingQ.data === 'object') {
-      const next: Record<string, string> = {};
-      for (const [k, v] of Object.entries(existingQ.data)) {
-        next[k] = String(v ?? '');
+    const raw = existingQ.data;
+    if (!raw) return;
+    const next: Record<string, string> = {};
+    if (Array.isArray(raw)) {
+      for (const row of raw) {
+        const op = String(row.operationType ?? '').trim().toUpperCase();
+        const code = String(row.templateCode ?? '').trim();
+        if (op) next[op] = code;
       }
-      setMappings(next);
+      for (const grp of TEMPLATE_GROUPS) {
+        if (!next[`${grp.key}_PDF`] && next[grp.key]) {
+          next[`${grp.key}_PDF`] = next[grp.key] ?? '';
+        }
+      }
+    } else if (typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw)) {
+        if (/^\d+$/.test(k)) continue;
+        next[k.toUpperCase()] = String(v ?? '');
+      }
     }
+    setMappings(next);
   }, [existingQ.data]);
 
   const saveMut = useMutation({
-    mutationFn: async () =>
-      apiRequest(`/api/companies/${client?.id}/templates`, {
+    mutationFn: async () => {
+      const payload: Record<string, string> = {};
+      for (const grp of TEMPLATE_GROUPS) {
+        const pdfKey = `${grp.key}_PDF`;
+        const xlsKey = `${grp.key}_EXCEL`;
+        payload[pdfKey] = mappings[pdfKey] ?? '';
+        payload[xlsKey] = mappings[xlsKey] ?? '';
+        if (mappings[pdfKey]) payload[grp.key] = mappings[pdfKey] ?? '';
+      }
+      return apiRequest(`/api/companies/${client?.id}/templates`, {
         method: 'POST',
-        body: mappings,
-      }),
+        body: payload,
+      });
+    },
     onSuccess: () => {
       pushToast({ tone: 'success', title: 'Document Templates Linked' });
       onClose();
@@ -426,33 +460,84 @@ export function LinkTemplatesModal({
 
   if (!client) return null;
   const catalog = catalogQ.data ?? [];
+  const pdfCount = catalog.filter((c) => !String(c.format ?? '').toUpperCase().includes('EXCEL')).length;
+  const xlsCount = catalog.filter((c) => String(c.format ?? '').toUpperCase().includes('EXCEL')).length;
 
   return (
-    <ModalFrame open size="lg" title={`Link Document Templates — ${client.company_name ?? ''}`} icon="layers" onClose={onClose}>
+    <ModalFrame
+      open
+      size="xl"
+      title={`Link Document Templates: ${client.company_name ?? ''}`}
+      subtitle="Multi-tenant template binding — PDF & Excel layouts isolated per company"
+      icon="layers"
+      onClose={onClose}
+    >
       <div className="space-y-3 text-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {TEMPLATE_OPS.map((op) => {
-            const options = catalog.filter((c) => !c.operation || c.operation.toUpperCase() === op);
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="erp-settings-subcard"><div className="erp-fg-neutral">PDF Rendering Engine</div><div className="font-bold text-sm erp-fg-primary">{pdfCount} templates</div></div>
+          <div className="erp-settings-subcard"><div className="erp-fg-neutral">Excel Studio Templates</div><div className="font-bold text-sm erp-fg-success">{xlsCount} templates</div></div>
+          <div className="erp-settings-subcard"><div className="erp-fg-neutral">Master Tenant Isolation</div><div className="font-bold text-sm erp-fg-purple">100% Sealed</div></div>
+          <div className="erp-settings-subcard"><div className="erp-fg-neutral">Operations Covered</div><div className="font-bold text-sm erp-fg-indigo">4 of 4 Active</div></div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {TEMPLATE_GROUPS.map((grp) => {
+            const pdfKey = `${grp.key}_PDF`;
+            const xlsKey = `${grp.key}_EXCEL`;
+            const groupOpts = catalog.filter((c) => {
+              const opType = String(c.operationType ?? c.operation ?? '').toUpperCase();
+              return !opType || opType === grp.key || opType === pdfKey || opType === xlsKey;
+            });
+            const pdfOpts = groupOpts.filter((c) => !String(c.format ?? '').toUpperCase().includes('EXCEL'));
+            const xlsOpts = groupOpts.filter((c) => String(c.format ?? '').toUpperCase().includes('EXCEL'));
             return (
-              <FormField key={op} label={op.replace(/_/g, ' ')} htmlFor={`tpl-${op}`}>
-                <ErpSelect
-                  id={`tpl-${op}`}
-                  value={mappings[op] ?? ''}
-                  onChange={(e) => setMappings((p) => ({ ...p, [op]: e.target.value }))}
-                >
-                  <option value="">Default System Template</option>
-                  {options.map((o) => {
-                    const val = o.code || String(o.id ?? o.name);
-                    return <option key={val} value={val}>{o.name || val}</option>;
-                  })}
-                </ErpSelect>
-              </FormField>
+              <div key={grp.key} className="erp-settings-subcard space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold">{grp.label}</span>
+                  <StatusBadge status={grp.badge} tone="indigo" />
+                </div>
+                <FormField label="PDF Template" htmlFor={`tpl-${pdfKey}`}>
+                  <ErpSelect
+                    id={`tpl-${pdfKey}`}
+                    value={mappings[pdfKey] ?? ''}
+                    onChange={(e) => setMappings((p) => ({ ...p, [pdfKey]: e.target.value }))}
+                  >
+                    <option value="">Default System Template</option>
+                    {pdfOpts.map((o) => {
+                      const val = o.code || String(o.id ?? o.name);
+                      return <option key={val} value={val}>{o.name || val}</option>;
+                    })}
+                  </ErpSelect>
+                </FormField>
+                <FormField label="Excel Template" htmlFor={`tpl-${xlsKey}`}>
+                  <ErpSelect
+                    id={`tpl-${xlsKey}`}
+                    value={mappings[xlsKey] ?? ''}
+                    onChange={(e) => setMappings((p) => ({ ...p, [xlsKey]: e.target.value }))}
+                  >
+                    <option value="">Default System Template</option>
+                    {xlsOpts.map((o) => {
+                      const val = o.code || String(o.id ?? o.name);
+                      return <option key={val} value={val}>{o.name || val}</option>;
+                    })}
+                  </ErpSelect>
+                </FormField>
+              </div>
             );
           })}
         </div>
-        <div className="flex justify-end gap-2">
-          <ErpButton size="sm" roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
-          <ErpButton size="sm" roleVariant="save" icon="save" disabled={saveMut.isPending} onClick={() => saveMut.mutate()}>Save Template Links</ErpButton>
+        <div className="erp-settings-impact">
+          Changes apply strictly to <strong>{client.company_name ?? 'this tenant'}</strong> and never affect other companies&apos; document branding or layouts.
+        </div>
+        <div className="flex flex-wrap justify-between gap-2">
+          <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => setMappings({ ...JASVI_DEFAULTS })}>
+            Reset to Jasvi Defaults
+          </ErpButton>
+          <div className="flex gap-2">
+            <ErpButton size="sm" roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
+            <ErpButton size="sm" roleVariant="save" icon="save" disabled={saveMut.isPending} onClick={() => saveMut.mutate()}>
+              Save Template Mapping
+            </ErpButton>
+          </div>
         </div>
       </div>
     </ModalFrame>

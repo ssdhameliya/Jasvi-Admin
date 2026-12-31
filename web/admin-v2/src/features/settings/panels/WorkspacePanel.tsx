@@ -8,8 +8,10 @@ import {
   FormField,
   StatusBadge,
 } from '../../../components/erp/ErpControls';
+import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
+import { useAuth } from '../../../core/auth/permissions';
 import { formatBytes, getVal, isBool, type SettingsPanelProps } from './types';
 
 interface StorageStatusDto {
@@ -37,8 +39,11 @@ interface CleanupResultDto {
 
 export function WorkspacePanel({ values, draft, setField }: SettingsPanelProps) {
   const { pushToast } = useToast();
+  const { isAdmin, isSuperAdmin } = useAuth();
+  const canManage = isAdmin || isSuperAdmin;
   const qc = useQueryClient();
   const [cleanupSummary, setCleanupSummary] = useState<string | null>(null);
+  const [cleanConfirmOpen, setCleanConfirmOpen] = useState(false);
 
   const healthQuery = useQuery({
     queryKey: ['runtime', 'health'],
@@ -60,6 +65,7 @@ export function WorkspacePanel({ values, draft, setField }: SettingsPanelProps) 
         d.summary ??
         `${dryRun ? 'Preview' : 'Cleaned'}: ${d.filesDeleted ?? 0} deleted, ${d.filesCompressed ?? 0} compressed (${formatBytes(d.bytesReclaimed)})`;
       setCleanupSummary(msg);
+      if (!dryRun) setCleanConfirmOpen(false);
       pushToast({ tone: dryRun ? 'info' : 'success', title: dryRun ? 'Cleanup Preview' : 'Storage Cleaned', body: msg });
       if (!dryRun) void qc.invalidateQueries({ queryKey: ['storage', 'status'] });
     },
@@ -134,36 +140,37 @@ export function WorkspacePanel({ values, draft, setField }: SettingsPanelProps) 
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           <FormField label="Logs retention (days)" icon="clock" htmlFor="st-logs">
-            <ErpInput id="st-logs" type="number" min={1} max={3650} value={getVal(values, draft, 'storage.logs.retentionDays', '30')} onChange={(e) => setField('storage.logs.retentionDays', e.target.value)} />
+            <ErpInput id="st-logs" disabled={!canManage} type="number" min={1} max={3650} value={getVal(values, draft, 'storage.logs.retentionDays', '30')} onChange={(e) => setField('storage.logs.retentionDays', e.target.value)} />
           </FormField>
           <FormField label="Reports retention (days)" icon="statement" htmlFor="st-rep">
-            <ErpInput id="st-rep" type="number" min={1} max={3650} value={getVal(values, draft, 'storage.reports.retentionDays', '365')} onChange={(e) => setField('storage.reports.retentionDays', e.target.value)} />
+            <ErpInput id="st-rep" disabled={!canManage} type="number" min={1} max={3650} value={getVal(values, draft, 'storage.reports.retentionDays', '365')} onChange={(e) => setField('storage.reports.retentionDays', e.target.value)} />
           </FormField>
           <FormField label="Exports retention (days)" icon="export" htmlFor="st-exp">
-            <ErpInput id="st-exp" type="number" min={1} max={3650} value={getVal(values, draft, 'storage.exports.retentionDays', '90')} onChange={(e) => setField('storage.exports.retentionDays', e.target.value)} />
+            <ErpInput id="st-exp" disabled={!canManage} type="number" min={1} max={3650} value={getVal(values, draft, 'storage.exports.retentionDays', '90')} onChange={(e) => setField('storage.exports.retentionDays', e.target.value)} />
           </FormField>
           <FormField label="Diagnostic ZIP retention (days)" icon="diagnostic" htmlFor="st-diag">
-            <ErpInput id="st-diag" type="number" min={1} max={3650} value={getVal(values, draft, 'storage.diagnostics.retentionDays', '30')} onChange={(e) => setField('storage.diagnostics.retentionDays', e.target.value)} />
+            <ErpInput id="st-diag" disabled={!canManage} type="number" min={1} max={3650} value={getVal(values, draft, 'storage.diagnostics.retentionDays', '30')} onChange={(e) => setField('storage.diagnostics.retentionDays', e.target.value)} />
           </FormField>
           <FormField label="Import result retention (days)" icon="import" htmlFor="st-imp">
-            <ErpInput id="st-imp" type="number" min={1} max={3650} value={getVal(values, draft, 'storage.importResults.retentionDays', '90')} onChange={(e) => setField('storage.importResults.retentionDays', e.target.value)} />
+            <ErpInput id="st-imp" disabled={!canManage} type="number" min={1} max={3650} value={getVal(values, draft, 'storage.importResults.retentionDays', '90')} onChange={(e) => setField('storage.importResults.retentionDays', e.target.value)} />
           </FormField>
           <FormField label="Temporary files retention (days)" icon="clock" htmlFor="st-tmp">
-            <ErpInput id="st-tmp" type="number" min={1} max={365} value={getVal(values, draft, 'storage.temp.retentionDays', '7')} onChange={(e) => setField('storage.temp.retentionDays', e.target.value)} />
+            <ErpInput id="st-tmp" disabled={!canManage} type="number" min={1} max={365} value={getVal(values, draft, 'storage.temp.retentionDays', '7')} onChange={(e) => setField('storage.temp.retentionDays', e.target.value)} />
           </FormField>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <ErpToggleSwitch
             checked={isBool(getVal(values, draft, 'storage.logs.compress', 'true'), true)}
+            disabled={!canManage}
             onChange={(v) => setField('storage.logs.compress', String(v))}
             label="Compress eligible old logs"
             tone="teal"
           />
           <div className="flex gap-2">
-            <ErpButton roleVariant="secondary" size="sm" icon="view" disabled={cleanupMut.isPending} onClick={() => cleanupMut.mutate(true)}>
+            <ErpButton roleVariant="secondary" size="sm" icon="view" disabled={!canManage || cleanupMut.isPending} onClick={() => cleanupMut.mutate(true)}>
               Preview Cleanup
             </ErpButton>
-            <ErpButton roleVariant="primary" size="sm" icon="delete" disabled={cleanupMut.isPending} onClick={() => cleanupMut.mutate(false)}>
+            <ErpButton roleVariant="delete" size="sm" icon="delete" disabled={!canManage || cleanupMut.isPending} onClick={() => setCleanConfirmOpen(true)}>
               Clean Now
             </ErpButton>
           </div>
@@ -173,6 +180,27 @@ export function WorkspacePanel({ values, draft, setField }: SettingsPanelProps) 
           <strong>Web Browser Note:</strong> Local workstation actions (Open Folder, Select Existing Workspace, Move Workspace) apply only to the desktop application.
         </div>
       </div>
+
+      <ModalFrame
+        open={cleanConfirmOpen}
+        title="Confirm Storage Cleanup"
+        subtitle="Only expired logs, reports, exports, diagnostics, and temp files are removed."
+        icon="warning"
+        size="sm"
+        onClose={() => setCleanConfirmOpen(false)}
+        footer={
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" size="sm" onClick={() => setCleanConfirmOpen(false)}>Cancel</ErpButton>
+            <ErpButton roleVariant="delete" size="sm" icon="delete" disabled={cleanupMut.isPending} onClick={() => cleanupMut.mutate(false)}>
+              {cleanupMut.isPending ? 'Cleaning...' : 'Run Cleanup'}
+            </ErpButton>
+          </div>
+        }
+      >
+        <p className="text-xs m-0">
+          Business documents, attachments, backups, and database records remain strictly protected. Proceed with cleanup now?
+        </p>
+      </ModalFrame>
     </div>
   );
 }

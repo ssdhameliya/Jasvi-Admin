@@ -13,9 +13,54 @@ import {
 import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
+import { useAuth } from '../../../core/auth/permissions';
+import { useReferenceFormats } from '../../../core/lookups/useLookups';
 import { useWorkspaceTabs } from '../../../core/navigation/workspaceTabs';
 import { MakerCheckerPanel } from './MakerCheckerPanel';
 import { formatBytes, getVal, isBool, type SettingsPanelProps } from './types';
+
+/** Exact 13 date/year schemes from Jasvi-Desktop SettingsController.java:1446-1463 */
+const REF_SCHEMES = [
+  'DD-MM-YYYY',
+  'DD-YYYY-MM',
+  'MM-DD-YYYY',
+  'MM-YYYY-DD',
+  'YYYY-DD-MM',
+  'YYYY-MM-DD',
+  'YY-YYYY',
+  'YYYY-YY',
+  'DD-YYYY',
+  'YYYY-DD',
+  'MM-YYYY',
+  'YYYY-MM',
+  'NONE',
+] as const;
+
+const REF_DELIMITERS = [
+  { value: '/', label: '/ (Slash)' },
+  { value: '-', label: '- (Hyphen)' },
+  { value: ' ', label: 'Space' },
+] as const;
+
+const REF_SEQ_WIDTHS = [
+  { value: 'XXXX', label: 'XXXX (4 Digits)' },
+  { value: 'XXXXX', label: 'XXXXX (5 Digits)' },
+  { value: 'XXXXXX', label: 'XXXXXX (6 Digits)' },
+] as const;
+
+function buildSampleRef(scheme: string, delim: string, seqWidth: string): string {
+  const parts = ['IN'];
+  if (scheme !== 'NONE') {
+    const sampleDate = scheme
+      .replace('YYYY', '2026')
+      .replace('YY', '26')
+      .replace('MM', '11')
+      .replace('DD', '05');
+    parts.push(sampleDate);
+  }
+  parts.push('1'.padStart(seqWidth.length, '0'));
+  return parts.join(delim);
+}
 
 interface TelemetryDto {
   environment?: string;
@@ -87,13 +132,21 @@ function isYes(raw: string | undefined, defaultYes = false): boolean {
 
 export function SecurityPanel({ values, draft, setField, saveImmediate }: SettingsPanelProps) {
   const { pushToast } = useToast();
+  const { isAdmin, isSuperAdmin } = useAuth();
   const qc = useQueryClient();
   const { openTab } = useWorkspaceTabs();
+  const refFormatsQ = useReferenceFormats();
   const [fullMatrixOpen, setFullMatrixOpen] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [syncGuideOpen, setSyncGuideOpen] = useState(false);
+  const [syncPattern, setSyncPattern] = useState('DD-MM-YYYY');
+  const [syncDelimiter, setSyncDelimiter] = useState('/');
+  const [syncSeqWidth, setSyncSeqWidth] = useState('XXXX');
   const [mcForm, setMcForm] = useState<McFullPolicy | null>(null);
 
   const telemetryQuery = useQuery({
     queryKey: ['system', 'telemetry'],
+    enabled: isAdmin || isSuperAdmin,
     queryFn: async ({ signal }) => (await apiRequest<TelemetryDto>('/api/system/telemetry', { signal })).data ?? {},
   });
 
@@ -124,9 +177,18 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
     mutationFn: async () =>
       apiRequest('/api/master/reference-formats/sync-all', {
         method: 'POST',
-        body: { pattern: 'DD-MM-YYYY', delimiter: '/', seqWidth: 'XXXX' },
+        body: { pattern: syncPattern, delimiter: syncDelimiter, seqWidth: syncSeqWidth },
       }),
-    onSuccess: () => pushToast({ tone: 'success', title: 'Reference Formats Synchronized', body: 'All schemes aligned to DD-MM-YYYY / XXXX' }),
+    onSuccess: () => {
+      setSyncModalOpen(false);
+      void qc.invalidateQueries({ queryKey: ['reference-formats'] });
+      void qc.invalidateQueries({ queryKey: ['master', 'reference-formats'] });
+      pushToast({
+        tone: 'success',
+        title: 'Reference Formats Synchronized',
+        body: `All schemes aligned to ${buildSampleRef(syncPattern, syncDelimiter, syncSeqWidth)}`,
+      });
+    },
     onError: (err) => pushToast({ tone: 'danger', title: 'Sync Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
@@ -137,7 +199,23 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
     t.totalDiskBytes !== undefined && t.freeDiskBytes !== undefined ? Math.max(0, t.totalDiskBytes - t.freeDiskBytes) : undefined;
   const usedRamBytes =
     t.totalRamBytes !== undefined && t.availableRamBytes !== undefined ? Math.max(0, t.totalRamBytes - t.availableRamBytes) : undefined;
-  const toneForPct = (pct: number) => (pct >= 85 ? 'danger' : pct >= 70 ? 'warning' : 'success');
+  const swapTotal = Number(t.swapTotalBytes ?? 0);
+  const swapUsed = swapTotal > 0 ? Math.max(0, swapTotal - Number(t.swapFreeBytes ?? 0)) : 0;
+  // Exact Desktop thresholds: Disk 75/85, RAM 85/92
+  const diskTone = diskPct >= 85 ? 'danger' : diskPct >= 75 ? 'warning' : 'success';
+  const ramTone = ramPct >= 92 ? 'danger' : ramPct >= 85 ? 'warning' : 'success';
+  const telemetryStatusLabel = telemetryQuery.isError
+    ? 'SERVER UNREACHABLE'
+    : diskTone === 'danger' || ramTone === 'danger'
+      ? 'CRITICAL HEADROOM'
+      : diskTone === 'warning' || ramTone === 'warning'
+        ? 'WARNING ELEVATED'
+        : (t.status || 'NORMAL & HEALTHY');
+  const activeSalesFormat =
+    refFormatsQ.data && typeof refFormatsQ.data.REF_SALES === 'string' && refFormatsQ.data.REF_SALES.trim()
+      ? refFormatsQ.data.REF_SALES.trim()
+      : 'IN/DD-MM-YYYY/XXXX';
+  const canEditAdmin = isAdmin || isSuperAdmin;
 
   const flagOn = (key: string, def = true) => isBool(getVal(values, draft, key, def ? 'true' : 'false'), def);
   const timeoutVal = getVal(values, draft, 'security.session.timeout.minutes', '10');
@@ -164,11 +242,11 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
               <ErpIcon name="activity" size={16} tone="teal" />
               <span>Cloud Server Health &amp; Telemetry (Oracle Cloud OCI)</span>
               {t.serverIp || t.environment ? <StatusBadge status={[t.serverIp, t.environment].filter(Boolean).join(' • ')} tone="info" /> : null}
-              <StatusBadge status={t.status || 'LIVE'} tone={toneForPct(Math.max(diskPct, ramPct))} />
+              <StatusBadge status={telemetryStatusLabel} tone={telemetryQuery.isError || diskTone === 'danger' || ramTone === 'danger' ? 'danger' : diskTone === 'warning' || ramTone === 'warning' ? 'warning' : 'success'} />
             </div>
             <p className="erp-field-hint m-0">Live RAM, disk headroom, and JVM heap from /api/system/telemetry.</p>
           </div>
-          <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void qc.invalidateQueries({ queryKey: ['system', 'telemetry'] })}>
+          <ErpButton roleVariant="secondary" size="sm" icon="refresh" disabled={!canEditAdmin} onClick={() => void qc.invalidateQueries({ queryKey: ['system', 'telemetry'] })}>
             Refresh Live Telemetry
           </ErpButton>
         </div>
@@ -176,9 +254,9 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
           <div className="erp-settings-subcard space-y-2">
             <div className="flex justify-between text-xs font-bold">
               <span>Root Disk Storage</span>
-              <span>{diskPct.toFixed(1)}% Used</span>
+              <span>{diskPct.toFixed(0)}% Used</span>
             </div>
-            <ErpProgressBar value={diskPct} max={100} tone={toneForPct(diskPct)} label="Disk Usage" />
+            <ErpProgressBar value={diskPct} max={100} tone={diskTone} label="Disk Usage" />
             <div className="flex flex-wrap justify-between gap-2 erp-field-hint">
               <span>Allocated: {formatBytes(t.totalDiskBytes)}</span>
               <span>Free: {formatBytes(t.freeDiskBytes)}</span>
@@ -188,13 +266,16 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
           <div className="erp-settings-subcard space-y-2">
             <div className="flex justify-between text-xs font-bold">
               <span>RAM Memory Utilization</span>
-              <span>{ramPct.toFixed(1)}% Used</span>
+              <span>{ramPct.toFixed(0)}% Used</span>
             </div>
-            <ErpProgressBar value={ramPct} max={100} tone={toneForPct(ramPct)} label="RAM Usage" />
+            <ErpProgressBar value={ramPct} max={100} tone={ramTone} label="RAM Usage" />
             <div className="flex flex-wrap justify-between gap-2 erp-field-hint">
               <span>Total: {formatBytes(t.totalRamBytes)}</span>
               <span>Available: {formatBytes(t.availableRamBytes)}</span>
               <span>Used: {formatBytes(usedRamBytes)}</span>
+            </div>
+            <div className="erp-field-hint erp-mono">
+              {swapTotal > 0 ? `Swap: ${formatBytes(swapUsed)} / ${formatBytes(swapTotal)}` : 'Swap: Not configured'}
             </div>
             <div className="erp-field-hint erp-mono">
               JVM Heap: {formatBytes(t.jvmHeapUsedBytes)} / {formatBytes(t.jvmHeapMaxBytes)}
@@ -209,11 +290,23 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
       <div className="erp-settings-section space-y-3">
         <div className="font-bold text-sm">Session &amp; Inactivity Policy</div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <FormField label="Session Timeout (minutes)" icon="clock" htmlFor="sec-timeout" hint="Allowed: 5–120 minutes">
-            <ErpInput id="sec-timeout" type="number" min={5} max={120} value={timeoutVal} onChange={(e) => setField('security.session.timeout.minutes', e.target.value)} />
+          <FormField
+            label="Session Timeout (minutes)"
+            icon="clock"
+            htmlFor="sec-timeout"
+            hint="Allowed: 5–120 minutes"
+            error={Number(timeoutVal) < 5 || Number(timeoutVal) > 120 ? 'Must be between 5 and 120 minutes.' : undefined}
+          >
+            <ErpInput id="sec-timeout" disabled={!canEditAdmin} type="number" min={5} max={120} value={timeoutVal} onChange={(e) => setField('security.session.timeout.minutes', e.target.value)} />
           </FormField>
-          <FormField label="Warning Before Logout (minutes)" icon="warning" htmlFor="sec-warn" hint="Must be at least 1 minute and less than the timeout.">
-            <ErpInput id="sec-warn" type="number" min={1} max={60} value={warnVal} onChange={(e) => setField('security.session.warning.minutes', e.target.value)} />
+          <FormField
+            label="Warning Before Logout (minutes)"
+            icon="warning"
+            htmlFor="sec-warn"
+            hint="Must be at least 1 minute and less than the timeout."
+            error={Number(warnVal) < 1 || Number(warnVal) >= Number(timeoutVal || 10) ? 'Must be >= 1 and less than timeout.' : undefined}
+          >
+            <ErpInput id="sec-warn" disabled={!canEditAdmin} type="number" min={1} max={60} value={warnVal} onChange={(e) => setField('security.session.warning.minutes', e.target.value)} />
           </FormField>
         </div>
       </div>
@@ -222,18 +315,20 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
         <div className="font-bold text-sm">Authentication &amp; MFA Policy</div>
         <div className="max-w-lg">
           <FormField label="Company Authentication / MFA Policy" icon="security" htmlFor="sec-mfa">
-            <ErpSelect id="sec-mfa" value={getVal(values, draft, 'security.auth.mfa.policy', 'REQUIRED')} onChange={(e) => setField('security.auth.mfa.policy', e.target.value)}>
+            <ErpSelect id="sec-mfa" disabled={!canEditAdmin} value={getVal(values, draft, 'security.auth.mfa.policy', 'REQUIRED')} onChange={(e) => setField('security.auth.mfa.policy', e.target.value)}>
               {MFA_POLICIES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </ErpSelect>
           </FormField>
         </div>
-        <ErpToggleSwitch
-          checked={superAdminMfaOn}
-          onChange={(v) => saveImmediate('security.superadmin.mfa.enabled', v ? 'YES' : 'NO')}
-          label="Super Admin MFA Required"
-          description="Independent YES/NO switch for Super Admin accounts; never affected by the company MFA policy above."
-          tone="danger"
-        />
+        {isSuperAdmin ? (
+          <ErpToggleSwitch
+            checked={superAdminMfaOn}
+            onChange={(v) => saveImmediate('security.superadmin.mfa.enabled', v ? 'YES' : 'NO')}
+            label="Super Admin MFA Required"
+            description="Independent YES/NO switch for Super Admin accounts; never affected by the company MFA policy above."
+            tone="danger"
+          />
+        ) : null}
       </div>
 
       <div className="erp-settings-section space-y-3">
@@ -242,10 +337,10 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
           <div className="erp-field-hint">Control approval-link alerts to Admins and decision confirmations back to applicants.</div>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <ErpToggleSwitch checked={flagOn('registration.approval.notifyAdminEmail', true)} onChange={(v) => saveImmediate('registration.approval.notifyAdminEmail', String(v))} label="Notify Admin by Email (Approval Link)" tone="purple" />
-          <ErpToggleSwitch checked={flagOn('registration.approval.notifyAdminWhatsapp', true)} onChange={(v) => saveImmediate('registration.approval.notifyAdminWhatsapp', String(v))} label="Notify Admin by WhatsApp (Approval Link)" tone="success" />
-          <ErpToggleSwitch checked={flagOn('registration.decision.notifyUserEmail', true)} onChange={(v) => saveImmediate('registration.decision.notifyUserEmail', String(v))} label="Notify Applicant by Email (Approved / Denied)" tone="info" />
-          <ErpToggleSwitch checked={flagOn('registration.decision.notifyUserWhatsapp', true)} onChange={(v) => saveImmediate('registration.decision.notifyUserWhatsapp', String(v))} label="Notify Applicant by WhatsApp (Approved / Denied)" tone="teal" />
+          <ErpToggleSwitch checked={flagOn('registration.approval.notifyAdminEmail', true)} disabled={!canEditAdmin} onChange={(v) => saveImmediate('registration.approval.notifyAdminEmail', String(v))} label="Notify Admin by Email (Approval Link)" tone="purple" />
+          <ErpToggleSwitch checked={flagOn('registration.approval.notifyAdminWhatsapp', true)} disabled={!canEditAdmin} onChange={(v) => saveImmediate('registration.approval.notifyAdminWhatsapp', String(v))} label="Notify Admin by WhatsApp (Approval Link)" tone="success" />
+          <ErpToggleSwitch checked={flagOn('registration.decision.notifyUserEmail', true)} disabled={!canEditAdmin} onChange={(v) => saveImmediate('registration.decision.notifyUserEmail', String(v))} label="Notify Applicant by Email (Approved / Denied)" tone="info" />
+          <ErpToggleSwitch checked={flagOn('registration.decision.notifyUserWhatsapp', true)} disabled={!canEditAdmin} onChange={(v) => saveImmediate('registration.decision.notifyUserWhatsapp', String(v))} label="Notify Applicant by WhatsApp (Approved / Denied)" tone="teal" />
         </div>
       </div>
 
@@ -264,12 +359,14 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
           <div className="flex flex-wrap items-center gap-2">
             {mcForm ? (
               <ErpToggleSwitch
-                checked={CORE_MC_KEYS.every((m) => findRule(m.key)?.enabled)}
+                checked={mcForm.masterEnabled && CORE_MC_KEYS.every((m) => findRule(m.key)?.enabled)}
+                disabled={!canEditAdmin}
                 onChange={(v) =>
                   setMcForm((prev) =>
                     prev
                       ? {
                           ...prev,
+                          masterEnabled: v,
                           modules: prev.modules.map((mod) =>
                             CORE_MC_KEYS.some((c) => c.key === mod.moduleKey.toUpperCase())
                               ? { ...mod, enabled: v }
@@ -351,7 +448,7 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
               })}
             </div>
             <div className="flex justify-end">
-              <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveMcMut.isPending} onClick={() => saveMcMut.mutate(mcForm)}>
+              <ErpButton roleVariant="save" size="sm" icon="save" disabled={!canEditAdmin || saveMcMut.isPending} onClick={() => saveMcMut.mutate(mcForm)}>
                 Save Core Maker/Checker Policy
               </ErpButton>
             </div>
@@ -367,23 +464,79 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-bold text-sm">Document Numbering &amp; Reference Formats</div>
-            <div className="erp-field-hint erp-mono">Active Pattern: PREFIX / DD-MM-YYYY / XXXX (e.g. IN/01-11-2026/0001)</div>
+            <div className="erp-field-hint erp-mono">Active Pattern: {activeSalesFormat}</div>
           </div>
-          <ErpButton roleVariant="secondary" size="sm" icon="refresh" disabled={syncRefsMut.isPending} onClick={() => syncRefsMut.mutate()}>
-            Synchronize Reference Formats
-          </ErpButton>
+          <div className="flex flex-wrap gap-2">
+            <ErpButton roleVariant="secondary" size="sm" icon="view" onClick={() => setSyncGuideOpen(true)}>
+              How Sync Works
+            </ErpButton>
+            <ErpButton roleVariant="secondary" size="sm" icon="refresh" disabled={!canEditAdmin || syncRefsMut.isPending} onClick={() => setSyncModalOpen(true)}>
+              Synchronize Reference Formats
+            </ErpButton>
+          </div>
         </div>
       </div>
 
       <div className="erp-settings-section">
         <ErpToggleSwitch
           checked={flagOn('ui.diagnostics.enabled', false)}
+          disabled={!canEditAdmin}
           onChange={(v) => saveImmediate('ui.diagnostics.enabled', String(v))}
           label="Enable UI Diagnostics"
           description="Show diagnostic telemetry overlays and advanced troubleshooting controls."
           tone="warning"
         />
       </div>
+
+      <ModalFrame
+        open={syncModalOpen}
+        title="Synchronize Document Reference Formats"
+        subtitle="Standardize All 27 Document & Master Reference Formats"
+        icon="refresh"
+        size="sm"
+        onClose={() => setSyncModalOpen(false)}
+        footer={
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" size="sm" onClick={() => setSyncModalOpen(false)}>Cancel</ErpButton>
+            <ErpButton roleVariant="save" size="sm" icon="refresh" disabled={syncRefsMut.isPending} onClick={() => syncRefsMut.mutate()}>
+              {syncRefsMut.isPending ? 'Synchronizing...' : 'Synchronize All Formats'}
+            </ErpButton>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <FormField label="Date / Year Scheme" htmlFor="sec-rf-pat">
+            <ErpSelect id="sec-rf-pat" value={syncPattern} onChange={(e) => setSyncPattern(e.target.value)}>
+              {REF_SCHEMES.map((s) => <option key={s} value={s}>{s}</option>)}
+            </ErpSelect>
+          </FormField>
+          <FormField label="Delimiter" htmlFor="sec-rf-del">
+            <ErpSelect id="sec-rf-del" value={syncDelimiter} onChange={(e) => setSyncDelimiter(e.target.value)}>
+              {REF_DELIMITERS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+            </ErpSelect>
+          </FormField>
+          <FormField label="Sequence Width" htmlFor="sec-rf-seq">
+            <ErpSelect id="sec-rf-seq" value={syncSeqWidth} onChange={(e) => setSyncSeqWidth(e.target.value)}>
+              {REF_SEQ_WIDTHS.map((w) => <option key={w.value} value={w.value}>{w.label}</option>)}
+            </ErpSelect>
+          </FormField>
+          <div className="erp-settings-subcard space-y-1">
+            <div className="erp-field-hint">Live Pattern Preview</div>
+            <div className="erp-mono font-bold erp-fg-primary">
+              Pattern: IN{syncPattern === 'NONE' ? '' : `${syncDelimiter}${syncPattern}`}{syncDelimiter}{syncSeqWidth}
+            </div>
+            <div className="erp-mono">
+              Sample: {buildSampleRef(syncPattern, syncDelimiter, syncSeqWidth)}
+            </div>
+          </div>
+        </div>
+      </ModalFrame>
+
+      <ModalFrame open={syncGuideOpen} title="How Reference Synchronization Works" icon="view" size="sm" onClose={() => setSyncGuideOpen(false)}>
+        <p className="text-xs m-0 leading-relaxed">
+          Synchronizing updates every active document and master numbering scheme atomically on the server while keeping each module prefix (IN, PU, QTN, RSP, PRC, etc.) and historical document numbers intact.
+        </p>
+      </ModalFrame>
 
       <ModalFrame
         open={fullMatrixOpen}

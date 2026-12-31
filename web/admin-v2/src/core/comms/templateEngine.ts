@@ -377,20 +377,28 @@ export function resolveEmailTemplate(
   const rawFormat = getSetting(emailFormatKey(tplKey), 'INHERIT').toUpperCase();
   const formatMode: 'HTML' | 'STANDARD' = rawFormat === 'HTML' || rawFormat === 'STANDARD' ? rawFormat : globalFormat;
 
-  const globalSig = getSetting('email.signature.enabled', 'true') !== 'false';
+  const globalSig = getSetting('email.signature.attachToEmail', 'true') !== 'false';
   const rawSig = getSetting(emailSignatureKey(tplKey), 'INHERIT').toUpperCase();
   const attachSignature = rawSig === 'ON' ? true : rawSig === 'OFF' ? false : globalSig;
 
-  const signatureText = attachSignature ? getSetting('email.signature.text', `Regards,\n${tokens.CompanyName || ''}`) : '';
+  const signatureText = attachSignature ? getSetting('email.signature', `Regards,\n${tokens.CompanyName || ''}`) : '';
   const mergedTokens = { ...tokens, Signature: signatureText };
 
   const rawSubject = getSetting(emailSubjectKey(tplKey), '').trim() || spec.defaultEmailSubject;
   const rawBody = getSetting(emailBodyKey(tplKey), '').trim() || spec.defaultEmailBody;
 
+  const DEPT_KEY_MAP: Record<string, string> = {
+    SALES: 'sale',
+    QUOTATION: 'quote',
+    PURCHASE: 'purchase',
+    RETURNS: 'return',
+    ACCOUNTS: 'accounts',
+  };
+  const deptKey = DEPT_KEY_MAP[spec.department.toUpperCase()] ?? spec.department.toLowerCase();
   const routingOn = getSetting('email.activityRouting.enabled', 'false') === 'true';
-  const deptEnabled = routingOn && getSetting(`email.profile.${spec.department}.enabled`, 'false') === 'true';
-  const senderEmail = deptEnabled ? getSetting(`email.profile.${spec.department}.email`, '').trim() || undefined : undefined;
-  const senderDisplayName = deptEnabled ? getSetting(`email.profile.${spec.department}.name`, '').trim() || undefined : undefined;
+  const deptEnabled = routingOn && (getSetting(`email.profile.${deptKey}.enabled`, 'false') === 'true' || Boolean(getSetting(`email.profile.${deptKey}.email`, '').trim()));
+  const senderEmail = deptEnabled ? getSetting(`email.profile.${deptKey}.email`, '').trim() || undefined : undefined;
+  const senderDisplayName = deptEnabled ? getSetting(`email.profile.${deptKey}.name`, '').trim() || undefined : undefined;
 
   return {
     subject: substituteTokens(rawSubject, mergedTokens),
@@ -410,12 +418,12 @@ export function resolveWhatsappTemplate(
   tokens: Record<string, string>
 ): { message: string; attachSignature: boolean } {
   const spec = resolveTemplateSpec(tplKey);
-  const globalSig = getSetting('whatsapp.signature.enabled', 'false') === 'true';
+  const globalSig = getSetting('email.signature.attachToWhatsapp', 'false') === 'true';
   const rawSig = getSetting(whatsappSignatureKey(tplKey), 'INHERIT').toUpperCase();
   const attachSignature = rawSig === 'ON' ? true : rawSig === 'OFF' ? false : globalSig;
   const rawBody = getSetting(whatsappBodyKey(tplKey), '').trim() || spec.defaultWhatsappBody;
   const base = substituteTokens(rawBody, { ...tokens, Signature: '' }).trim();
-  const sig = attachSignature ? getSetting('whatsapp.signature.text', tokens.CompanyName || '') : '';
+  const sig = attachSignature ? getSetting('email.signature', tokens.CompanyName || '') : '';
   return {
     message: sig ? `${base}\n\n${sig}` : base,
     attachSignature,

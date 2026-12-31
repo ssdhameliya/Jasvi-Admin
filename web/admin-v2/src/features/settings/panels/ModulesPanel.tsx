@@ -73,7 +73,7 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
     gspClientId: '',
     irpUsername: '',
     ewayAutomationEnabled: false,
-    gstr2bEnhancedImport: true,
+    gstr2bEnhancedImport: false,
     monthlyPackEnabled: false,
     monthlyPackDayOfMonth: 10,
     monthlyPackEmails: '',
@@ -126,7 +126,10 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
   });
 
   const testGspMut = useMutation({
-    mutationFn: async () => apiRequest<{ success?: boolean; message?: string }>('/api/gst/einvoice/config/test', { method: 'POST' }),
+    mutationFn: async () => {
+      await saveEinvoiceMut.mutateAsync();
+      return apiRequest<{ success?: boolean; message?: string }>('/api/gst/einvoice/config/test', { method: 'POST' });
+    },
     onSuccess: (res) =>
       pushToast({
         tone: res.data?.success ? 'success' : 'warning',
@@ -137,16 +140,27 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
   });
 
   const runPackMut = useMutation({
-    mutationFn: async () => apiRequest<{ message?: string }>('/api/gst/monthly-pack/run', { method: 'POST' }),
-    onSuccess: (res) => pushToast({ tone: 'success', title: 'Monthly GST Pack Triggered', body: res.data?.message ?? 'Dispatched' }),
+    mutationFn: async () => {
+      await saveEinvoiceMut.mutateAsync();
+      return apiRequest<{ summaryMessage?: string; archiveDirectory?: string; filesGenerated?: number; emailsDispatched?: number; message?: string }>('/api/gst/monthly-pack/run', { method: 'POST' });
+    },
+    onSuccess: (res) =>
+      pushToast({
+        tone: 'success',
+        title: 'Monthly GST Pack Triggered',
+        body: res.data?.summaryMessage ?? res.data?.message ?? res.data?.archiveDirectory ?? 'Dispatched',
+      }),
     onError: (err) => pushToast({ tone: 'danger', title: 'Monthly Pack Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const testBriefingMut = useMutation({
-    mutationFn: async () =>
-      apiRequest<{ success?: boolean; message?: string }>('/api/support/executive-briefing/trigger?test=true&cadence=DAILY', {
+    mutationFn: async () => {
+      const order = ['DAILY', 'WEEKLY', 'MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'YEARLY'];
+      const picked = order.find((c) => activeCadences.has(c)) ?? 'DAILY';
+      return apiRequest<{ success?: boolean; message?: string }>(`/api/support/executive-briefing/trigger?test=true&cadence=${picked}`, {
         method: 'POST',
-      }),
+      });
+    },
     onSuccess: (res) =>
       pushToast({
         tone: res.data?.success ? 'success' : 'warning',
@@ -204,9 +218,9 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
           <ErpToggleSwitch checked={flagOn('module.gst.enabled', true)} onChange={(v) => toggleFlag('module.gst.enabled', v)} label="Enable GST Engine" tone="warning" />
         </div>
         <div className="flex flex-wrap gap-6">
-          <ErpToggleSwitch checked={flagOn('module.gst.auto2bMatch', false)} onChange={(v) => toggleFlag('module.gst.auto2bMatch', v)} label="Auto-Reconcile GSTR-2B Purchases" tone="success" />
+          <ErpToggleSwitch checked={flagOn('module.gst.auto2bMatch', true)} onChange={(v) => toggleFlag('module.gst.auto2bMatch', v)} label="Auto-Reconcile GSTR-2B Purchases" tone="success" />
           <ErpToggleSwitch checked={flagOn('module.gst.posGating', true)} onChange={(v) => toggleFlag('module.gst.posGating', v)} label="Strict Place of Supply Gating" tone="info" />
-          <ErpToggleSwitch checked={flagOn('module.tds.enabled', false)} onChange={(v) => toggleFlag('module.tds.enabled', v)} label="TDS / TCS Withholding (Sec 194Q & 206C)" tone="purple" />
+          <ErpToggleSwitch checked={flagOn('module.tds.enabled', true)} onChange={(v) => toggleFlag('module.tds.enabled', v)} label="TDS / TCS Withholding (Sec 194Q & 206C)" tone="purple" />
         </div>
       </div>
 
@@ -216,9 +230,9 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
           <span>3. Smart Operational Automations Suite</span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <ErpToggleSwitch checked={flagOn('module.automation.threeWayMatch', false)} onChange={(v) => toggleFlag('module.automation.threeWayMatch', v)} label="Smart 3-Way Purchase Matching (PO vs GRN vs Bill)" tone="teal" />
-          <ErpToggleSwitch checked={flagOn('module.automation.stockAutoReorder', false)} onChange={(v) => toggleFlag('module.automation.stockAutoReorder', v)} label="Dynamic Safety Stock & Auto-Reorder Alerts" tone="info" />
-          <ErpToggleSwitch checked={flagOn('module.automation.autoDraftDebitNote', false)} onChange={(v) => toggleFlag('module.automation.autoDraftDebitNote', v)} label="Auto-generate draft debit notes for short shipments" tone="warning" />
+          <ErpToggleSwitch checked={flagOn('module.automation.threeWayMatch', true)} onChange={(v) => toggleFlag('module.automation.threeWayMatch', v)} label="Smart 3-Way Purchase Matching (PO vs GRN vs Bill)" tone="teal" />
+          <ErpToggleSwitch checked={flagOn('module.automation.stockAutoReorder', true)} onChange={(v) => toggleFlag('module.automation.stockAutoReorder', v)} label="Dynamic Safety Stock & Auto-Reorder Alerts" tone="info" />
+          <ErpToggleSwitch checked={flagOn('module.automation.autoDraftDebitNote', true)} onChange={(v) => toggleFlag('module.automation.autoDraftDebitNote', v)} label="Auto-generate draft debit notes for short shipments" tone="warning" />
           <ErpToggleSwitch checked={flagOn('module.automation.creditHardStop', false)} onChange={(v) => toggleFlag('module.automation.creditHardStop', v)} label="Customer Overdue Credit Hard Stop (Block Invoicing)" tone="danger" />
         </div>
       </div>
@@ -241,13 +255,13 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="erp-settings-subcard space-y-2">
-            <ErpToggleSwitch checked={flagOn('module.briefing.whatsapp', false)} onChange={(v) => toggleFlag('module.briefing.whatsapp', v)} label="WhatsApp Channel (WAHA)" tone="success" />
+            <ErpToggleSwitch checked={flagOn('module.briefing.whatsapp', true)} onChange={(v) => toggleFlag('module.briefing.whatsapp', v)} label="WhatsApp Channel (WAHA)" tone="success" />
             <FormField label="Executive Mobile Numbers" icon="phone" htmlFor="br-phones">
               <ErpInput id="br-phones" value={getVal(values, draft, 'module.briefing.phone')} placeholder="+91 9009839193, +91 9876543210" onChange={(e) => setField('module.briefing.phone', e.target.value)} />
             </FormField>
           </div>
           <div className="erp-settings-subcard space-y-2">
-            <ErpToggleSwitch checked={flagOn('module.briefing.email', false)} onChange={(v) => toggleFlag('module.briefing.email', v)} label="Email Channel (SMTP)" tone="purple" />
+            <ErpToggleSwitch checked={flagOn('module.briefing.email', true)} onChange={(v) => toggleFlag('module.briefing.email', v)} label="Email Channel (SMTP)" tone="purple" />
             <FormField label="Executive Email Addresses" icon="email" htmlFor="br-emails">
               <ErpInput id="br-emails" value={getVal(values, draft, 'module.briefing.emails')} placeholder="director@company.in, accounts@company.in" onChange={(e) => setField('module.briefing.emails', e.target.value)} />
             </FormField>
@@ -307,12 +321,12 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
           <ErpToggleSwitch checked={flagOn('module.collections.enabled', true)} onChange={(v) => toggleFlag('module.collections.enabled', v)} label="Enable Collections Dispatch" tone="success" />
         </div>
         <div className="flex flex-wrap items-end gap-5">
-          <ErpToggleSwitch checked={flagOn('module.collections.whatsapp', true)} onChange={(v) => toggleFlag('module.collections.whatsapp', v)} label="WhatsApp Dispatch (WAHA)" tone="success" />
-          <ErpToggleSwitch checked={flagOn('module.collections.email', true)} onChange={(v) => toggleFlag('module.collections.email', v)} label="Email Dispatch (SMTP)" tone="purple" />
-          <ErpToggleSwitch checked={flagOn('module.collections.attachStatementPdf', true)} onChange={(v) => toggleFlag('module.collections.attachStatementPdf', v)} label="Auto-Attach Statement PDF" tone="info" />
+          <ErpToggleSwitch checked={flagOn('module.collections.whatsapp', true)} disabled={!flagOn('module.collections.enabled', true)} onChange={(v) => toggleFlag('module.collections.whatsapp', v)} label="WhatsApp Dispatch (WAHA)" tone="success" />
+          <ErpToggleSwitch checked={flagOn('module.collections.email', true)} disabled={!flagOn('module.collections.enabled', true)} onChange={(v) => toggleFlag('module.collections.email', v)} label="Email Dispatch (SMTP)" tone="purple" />
+          <ErpToggleSwitch checked={flagOn('module.collections.attachStatementPdf', true)} disabled={!flagOn('module.collections.enabled', true)} onChange={(v) => toggleFlag('module.collections.attachStatementPdf', v)} label="Auto-Attach Statement PDF" tone="info" />
           <div className="w-36">
             <FormField label="Cooldown Guard (hrs)" icon="clock" htmlFor="col-cd">
-              <ErpSelect id="col-cd" value={getVal(values, draft, 'module.collections.cooldownHours', '48')} onChange={(e) => setField('module.collections.cooldownHours', e.target.value)}>
+              <ErpSelect id="col-cd" disabled={!flagOn('module.collections.enabled', true)} value={getVal(values, draft, 'module.collections.cooldownHours', '48')} onChange={(e) => setField('module.collections.cooldownHours', e.target.value)}>
                 {COOLDOWN_OPTIONS.map((h) => <option key={h} value={h}>{h} Hours</option>)}
               </ErpSelect>
             </FormField>
@@ -337,9 +351,9 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
           <ErpToggleSwitch checked={flagOn('module.bankRules.enabled', true)} onChange={(v) => toggleFlag('module.bankRules.enabled', v)} label="Enable Smart Bank Rules" tone="teal" />
         </div>
         <div className="flex flex-wrap gap-6">
-          <ErpToggleSwitch checked={flagOn('module.bankRules.suggestOnImport', true)} onChange={(v) => toggleFlag('module.bankRules.suggestOnImport', v)} label="Auto-Suggest Matches on Import" tone="info" />
-          <ErpToggleSwitch checked={flagOn('module.bankRules.autoApplyOnImport', false)} onChange={(v) => toggleFlag('module.bankRules.autoApplyOnImport', v)} label="Allow Auto-Apply Rules on Import" tone="warning" />
-          <ErpToggleSwitch checked={flagOn('module.bankRules.promptSaveOnAction', true)} onChange={(v) => toggleFlag('module.bankRules.promptSaveOnAction', v)} label="Show Remember Rule in Action Dialogs" tone="primary" />
+          <ErpToggleSwitch checked={flagOn('module.bankRules.suggestOnImport', true)} disabled={!flagOn('module.bankRules.enabled', true)} onChange={(v) => toggleFlag('module.bankRules.suggestOnImport', v)} label="Auto-Suggest Matches on Import" tone="info" />
+          <ErpToggleSwitch checked={flagOn('module.bankRules.autoApplyOnImport', false)} disabled={!flagOn('module.bankRules.enabled', true)} onChange={(v) => toggleFlag('module.bankRules.autoApplyOnImport', v)} label="Allow Auto-Apply Rules on Import" tone="warning" />
+          <ErpToggleSwitch checked={flagOn('module.bankRules.promptSaveOnAction', true)} disabled={!flagOn('module.bankRules.enabled', true)} onChange={(v) => toggleFlag('module.bankRules.promptSaveOnAction', v)} label="Show Remember Rule in Action Dialogs" tone="primary" />
         </div>
         <div className="settings-impact-box">
           <div className="settings-impact-row"><span className="settings-impact-tag-on">WHEN ON</span><span>Bank Statement shows Reconciliation Rules manager, Run Rules action, and &ldquo;Remember Rule&rdquo; inside action modals.</span></div>
@@ -364,7 +378,7 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
         <div className="flex flex-wrap gap-5">
           <ErpToggleSwitch checked={einvoice.pdfQrEnabled} onChange={(v) => setEinvoice((p) => ({ ...p, pdfQrEnabled: v }))} label="Print IRN & QR on Sales PDF" tone="primary" />
           <ErpToggleSwitch checked={einvoice.liveApiEnabled} onChange={(v) => setEinvoice((p) => ({ ...p, liveApiEnabled: v }))} label="Enable Live GSP/IRP API" tone="success" />
-          <ErpToggleSwitch checked={einvoice.autoGenerateOnPost} onChange={(v) => setEinvoice((p) => ({ ...p, autoGenerateOnPost: v }))} label="Auto-Generate Live IRN on Invoice Post" tone="warning" />
+          <ErpToggleSwitch checked={einvoice.autoGenerateOnPost} disabled={!einvoice.liveApiEnabled} onChange={(v) => setEinvoice((p) => ({ ...p, autoGenerateOnPost: v }))} label="Auto-Generate Live IRN on Invoice Post" tone="warning" />
           <ErpToggleSwitch checked={einvoice.ewayAutomationEnabled} onChange={(v) => setEinvoice((p) => ({ ...p, ewayAutomationEnabled: v }))} label="Enable E-Way Bill Automation" tone="teal" />
           <ErpToggleSwitch checked={einvoice.gstr2bEnhancedImport} onChange={(v) => setEinvoice((p) => ({ ...p, gstr2bEnhancedImport: v }))} label="Allow GSTR-2B Excel (.xlsx) Import" tone="info" />
           <ErpToggleSwitch checked={einvoice.monthlyPackEnabled} onChange={(v) => setEinvoice((p) => ({ ...p, monthlyPackEnabled: v }))} label="Schedule Monthly GST & TDS Pack" tone="purple" />
@@ -402,13 +416,13 @@ export function ModulesPanel({ values, draft, setField, saveImmediate }: Setting
             </FormField>
           </div>
           <FormField label="Monthly Pack Day (1–28)" icon="calendar" htmlFor="mp-day">
-            <ErpInput id="mp-day" type="number" min={1} max={28} value={String(einvoice.monthlyPackDayOfMonth ?? 10)} onChange={(e) => setEinvoice((p) => ({ ...p, monthlyPackDayOfMonth: Math.max(1, Math.min(28, Number(e.target.value) || 10)) }))} />
+            <ErpInput id="mp-day" disabled={!einvoice.monthlyPackEnabled} type="number" min={1} max={28} value={String(einvoice.monthlyPackDayOfMonth ?? 10)} onChange={(e) => setEinvoice((p) => ({ ...p, monthlyPackDayOfMonth: Math.max(1, Math.min(28, Number(e.target.value) || 10)) }))} />
           </FormField>
           <FormField label="Monthly Pack Recipients (Emails)" icon="email" htmlFor="mp-emails">
-            <ErpInput id="mp-emails" value={einvoice.monthlyPackEmails ?? ''} placeholder="ca@company.com, accounts@company.com" onChange={(e) => setEinvoice((p) => ({ ...p, monthlyPackEmails: e.target.value }))} />
+            <ErpInput id="mp-emails" disabled={!einvoice.monthlyPackEnabled} value={einvoice.monthlyPackEmails ?? ''} placeholder="ca@company.com, accounts@company.com" onChange={(e) => setEinvoice((p) => ({ ...p, monthlyPackEmails: e.target.value }))} />
           </FormField>
           <div className="flex flex-wrap items-end gap-2">
-            <ErpButton roleVariant="secondary" size="sm" icon="activity" disabled={testGspMut.isPending} onClick={() => testGspMut.mutate()}>Test GSP Connection</ErpButton>
+            <ErpButton roleVariant="secondary" size="sm" icon="activity" disabled={!einvoice.liveApiEnabled || testGspMut.isPending} onClick={() => testGspMut.mutate()}>Test GSP Connection</ErpButton>
             <ErpButton roleVariant="primary" size="sm" icon="send" disabled={runPackMut.isPending} onClick={() => runPackMut.mutate()}>Run Monthly Pack Now</ErpButton>
           </div>
         </div>

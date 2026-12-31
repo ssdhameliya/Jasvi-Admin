@@ -199,4 +199,71 @@ describe('Settings Desktop Parity Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(mod).not.toContain('ADAEQURE');
     expect(mod).not.toContain('CALENDAR');
   });
+
+  it('Waves 1–3 critical API, security, key & Master Data parity locks', () => {
+    const np = readSrc('features/settings/panels/NotificationsPanel.tsx');
+    expect(np).toContain('categories: Record<string, boolean>');
+    expect(np).toContain('toasts: next.toasts');
+    expect(np).not.toContain('toastsEnabled');
+
+    const wa = readSrc('features/settings/panels/WhatsappPanel.tsx');
+    expect(wa).toContain('qrImageBase64');
+    expect(wa).toContain('serverVersion');
+    expect(wa).toContain("useLookupValues('WHATSAPP_SENDER')");
+    expect(wa).not.toContain("useLookupValues('WHATSAPP_SENDERS')");
+
+    const em = readSrc('features/settings/panels/EmailPanel.tsx');
+    expect(em).toContain("key: 'sale'");
+    expect(em).toContain("key: 'quote'");
+    expect(em).toContain("key: 'return'");
+    expect(em).not.toContain("key: 'SALES'");
+    expect(em).toContain("size: '100'");
+
+    const te = readSrc('core/comms/templateEngine.ts');
+    expect(te).toContain('email.signature.attachToEmail');
+    expect(te).toContain('email.signature.attachToWhatsapp');
+    expect(te).toContain("getSetting('email.signature'");
+    expect(te).not.toContain('email.signature.enabled');
+    expect(te).not.toContain('whatsapp.signature.enabled');
+
+    const sp = readSrc('features/settings/SettingsPage.tsx');
+    expect(sp).toContain("panel === 'EMAIL'");
+    expect(sp).toContain("panel === 'WHATSAPP'");
+    expect(sp).toContain("panel !== 'SHORTCUTS'");
+    expect(sp).toContain('STABLE and BETA channels');
+
+    const sec = readSrc('features/settings/panels/SecurityPanel.tsx');
+    expect(sec).toContain('isSuperAdmin ?');
+    expect(sec).toContain('Swap: Not configured');
+    expect(sec).toContain('SERVER UNREACHABLE');
+    expect(sec).toContain('useReferenceFormats');
+    expect(sec).toContain('REF_SCHEMES');
+    expect(sec).toContain('XXXXXX');
+
+    const ws = readSrc('features/settings/panels/WorkspacePanel.tsx');
+    expect(ws).toContain('Confirm Storage Cleanup');
+    expect(ws).toContain('cleanConfirmOpen');
+
+    const mod = readSrc('features/settings/panels/ModulesPanel.tsx');
+    expect(mod).toContain('summaryMessage');
+    expect(mod).toContain("flagOn('module.gst.auto2bMatch', true)");
+    expect(mod).toContain("flagOn('module.tds.enabled', true)");
+
+    const hubs = readSrc('features/superadmin/ClientRegistryHubs.tsx');
+    expect(hubs).toContain('CompanyTemplateMappingRow');
+    expect(hubs).toContain('row.operationType');
+    expect(hubs).toContain('Reset to Jasvi Defaults');
+
+    const md = readSrc('features/masters/MasterDataPage.tsx');
+    expect(md).toContain('MASTERS.CREATE_LOOKUP');
+    expect(md).toContain('MASTERS.EXPORT');
+    expect(md).toContain("pill: 'Groups'");
+    expect(md).toContain('Master Records');
+    expect(md).toContain('triggerXlsxDownload');
+    expect(md).not.toContain('Sync All Schemes');
+
+    const app = readSrc('App.tsx');
+    expect(app).toContain("hasPermission('MASTERS.VIEW')");
+    expect(app).toContain("hasPermission('INVENTORY.VIEW')");
+  });
 });

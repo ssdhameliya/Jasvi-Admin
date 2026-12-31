@@ -232,6 +232,8 @@ function AuthenticatedShell({
       if (id === 'remote-access') return canViewRemote;
       if (id === 'server-telemetry') return canViewTelemetry;
       if (id === 'access') return canViewUsers;
+      if (id === 'masters') return isAdmin || hasPermission('MASTERS.VIEW');
+      if (id === 'items') return isAdmin || hasPermission('INVENTORY.VIEW');
       if (id === 'settings' || id === 'governance' || id === 'audit-trail' || id === 'automation' || id === 'backup-restore' || id === 'diagnostics' || id === 'maker-checker') {
         return canViewSettings;
       }

@@ -75,10 +75,10 @@ export function InvoicePanel({ values, draft, setField, saveImmediate }: Setting
           </FormField>
 
           <FormField label="Business Tagline" icon="tag" htmlFor="inv-tag">
-            <ErpInput id="inv-tag" value={getVal(values, draft, 'company.tagline')} placeholder="Enter business tagline" onChange={(e) => setField('company.tagline', e.target.value)} />
+            <ErpInput id="inv-tag" value={getVal(values, draft, 'company.tagline', 'Business Solution - Simplified')} placeholder="Enter business tagline" onChange={(e) => setField('company.tagline', e.target.value)} />
           </FormField>
           <FormField label="Public URL for HTML View" icon="link" htmlFor="inv-puburl">
-            <ErpInput id="inv-puburl" value={getVal(values, draft, 'company.publicPortalUrl')} placeholder="https://api.jasviindustries.in" onChange={(e) => setField('company.publicPortalUrl', e.target.value)} />
+            <ErpInput id="inv-puburl" value={getVal(values, draft, 'company.publicPortalUrl')} placeholder="https://api.jasviindustries.in" onChange={(e) => setField('company.publicPortalUrl', e.target.value.replace(/\/+$/, ''))} />
           </FormField>
 
           <FormField

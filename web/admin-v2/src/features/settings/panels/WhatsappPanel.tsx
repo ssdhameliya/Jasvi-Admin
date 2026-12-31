@@ -31,8 +31,26 @@ interface WaChannelDto {
   displayName?: string;
   phoneNumber?: string;
   sessionName?: string;
+  connectionStatus?: string;
   isDefault?: boolean;
   isActive?: boolean;
+}
+
+interface WaHealthDto {
+  connected?: boolean;
+  message?: string;
+  serverVersion?: string;
+  sessions?: number;
+}
+
+interface WaQrDto {
+  qrImageBase64?: string;
+  session?: string;
+  status?: string;
+  message?: string;
+  qr?: string;
+  dataUrl?: string;
+  image?: string;
 }
 
 interface WaRoutingDto {
@@ -49,12 +67,14 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
   const [routing, setRouting] = useState<WaRoutingDto>({});
   const [channelsModalOpen, setChannelsModalOpen] = useState(false);
   const [qrImage, setQrImage] = useState<string | null>(null);
+  const [qrStatus, setQrStatus] = useState<string | null>(null);
+  const [qrSession, setQrSession] = useState<string | undefined>(undefined);
   const [studioOpen, setStudioOpen] = useState(false);
   const [testWaOpen, setTestWaOpen] = useState(false);
   const [testPhone, setTestPhone] = useState('');
   const [testMessage, setTestMessage] = useState('Jasvi ERP WhatsApp diagnostic test message.');
 
-  const sendersQuery = useLookupValues('WHATSAPP_SENDERS');
+  const sendersQuery = useLookupValues('WHATSAPP_SENDER');
 
   const waQuery = useQuery({
     queryKey: ['authority', 'whatsapp', 'settings'],
@@ -83,23 +103,41 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
     mutationFn: async () => {
       await apiRequest('/api/authority/whatsapp/settings', { method: 'PUT', body: waDraft });
       await apiRequest('/api/authority/whatsapp/routing', { method: 'PUT', body: routing });
+      // Mirror canonical keys to application_setting (Desktop parity)
+      const mirror: Record<string, string> = {
+        'whatsapp.waha.endpoint': waDraft.endpoint ?? '',
+        'whatsapp.waha.enabled': String(Boolean(waDraft.enabled)),
+        'whatsapp.waha.disconnected_message': waDraft.disconnectedMessage ?? '',
+      };
+      const chList = waChannelsQuery.data ?? [];
+      const chLabel = (id?: number | null) => {
+        const found = chList.find((c) => c.id === id);
+        return found ? (found.displayName || found.channelCode || '') : '';
+      };
+      mirror['whatsapp.channel.sales_name'] = chLabel(routing.salesChannelId);
+      mirror['whatsapp.channel.purchase_name'] = chLabel(routing.purchaseChannelId);
+      mirror['whatsapp.channel.quotation_name'] = chLabel(routing.quotationChannelId);
+      await apiRequest('/api/support/settings', { method: 'PUT', body: { values: mirror } });
     },
     onSuccess: () => {
       pushToast({ tone: 'success', title: 'WhatsApp Settings Saved' });
       void qc.invalidateQueries({ queryKey: ['authority', 'whatsapp', 'settings'] });
       void qc.invalidateQueries({ queryKey: ['authority', 'whatsapp', 'routing'] });
+      void qc.invalidateQueries({ queryKey: ['support', 'settings'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'WhatsApp Save Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const testMut = useMutation({
-    mutationFn: async () => apiRequest<{ connected?: boolean; status?: string; message?: string }>('/api/authority/whatsapp/test', { method: 'POST' }),
-    onSuccess: (res) =>
+    mutationFn: async () => apiRequest<WaHealthDto>('/api/authority/whatsapp/test', { method: 'POST' }),
+    onSuccess: (res) => {
+      const ver = res.data?.serverVersion ? ` (v${res.data.serverVersion})` : '';
       pushToast({
         tone: res.data?.connected ? 'success' : 'warning',
-        title: `WAHA Status: ${res.data?.status ?? 'Checked'}`,
+        title: res.data?.connected ? `WAHA Connected${ver}` : `WAHA Offline${ver}`,
         body: res.data?.message ?? '',
-      }),
+      });
+    },
     onError: (err) => pushToast({ tone: 'danger', title: 'Status Check Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
@@ -150,17 +188,32 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
     onError: (err) => pushToast({ tone: 'danger', title: 'Update Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const loadQr = async (session?: string) => {
+  const loadQr = async (session?: string, silent = false) => {
     try {
       const url = session ? `/api/authority/whatsapp/qr/${encodeURIComponent(session)}` : '/api/authority/whatsapp/qr';
-      const res = await apiRequest<{ qr?: string; dataUrl?: string; image?: string }>(url);
-      const img = res.data?.dataUrl ?? res.data?.qr ?? res.data?.image ?? null;
+      const res = await apiRequest<WaQrDto>(url);
+      const d = res.data ?? {};
+      const img = d.qrImageBase64 ?? d.dataUrl ?? d.qr ?? d.image ?? null;
+      setQrSession(session);
+      setQrStatus(d.status ? `${d.status}${d.message ? ` — ${d.message}` : ''}` : (d.message ?? null));
       setQrImage(img);
-      if (!img) pushToast({ tone: 'info', title: 'No QR returned', body: 'Session may already be connected or WAHA is offline.' });
+      if (!img && !silent) {
+        pushToast({ tone: d.status === 'WORKING' || d.status === 'CONNECTED' ? 'success' : 'info', title: d.status || 'No QR returned', body: d.message || 'Session may already be connected or WAHA is offline.' });
+      }
     } catch (err) {
-      pushToast({ tone: 'danger', title: 'QR Fetch Failed', body: err instanceof Error ? err.message : 'Error' });
+      if (!silent) pushToast({ tone: 'danger', title: 'QR Fetch Failed', body: err instanceof Error ? err.message : 'Error' });
     }
   };
+
+  // Auto-poll QR pairing status every 2.5s while QR panel is visible (Desktop parity)
+  useEffect(() => {
+    if (!channelsModalOpen || !qrImage) return;
+    const timer = window.setInterval(() => {
+      void loadQr(qrSession, true);
+    }, 2500);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelsModalOpen, qrImage, qrSession]);
 
   const channels = waChannelsQuery.data ?? [];
   const payWaOn = isBool(getVal(values, draft, 'whatsapp.paymentConfirmation.enabled', 'true'), true);
@@ -312,11 +365,12 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
             <ErpButton roleVariant="secondary" size="sm" icon="qr" onClick={() => void loadQr()}>Scan Default QR</ErpButton>
           </div>
 
-          {qrImage ? (
+          {qrImage || qrStatus ? (
             <div className="erp-settings-subcard flex flex-col items-center gap-2">
               <div className="font-bold text-xs">Scan with WhatsApp Linked Devices</div>
-              <img src={qrImage.startsWith('data:') ? qrImage : `data:image/png;base64,${qrImage}`} alt="WhatsApp Pairing QR" className="max-h-56" />
-              <ErpButton roleVariant="ghost" size="sm" onClick={() => setQrImage(null)}>Close QR</ErpButton>
+              {qrStatus ? <StatusBadge status={qrStatus} tone={qrStatus.includes('WORKING') || qrStatus.includes('CONNECTED') ? 'success' : 'info'} /> : null}
+              {qrImage ? <img src={qrImage.startsWith('data:') ? qrImage : `data:image/png;base64,${qrImage}`} alt="WhatsApp Pairing QR" className="max-h-56" /> : null}
+              <ErpButton roleVariant="ghost" size="sm" onClick={() => { setQrImage(null); setQrStatus(null); }}>Close QR</ErpButton>
             </div>
           ) : null}
 
@@ -326,12 +380,12 @@ export function WhatsappPanel({ values, draft, setField, saveImmediate }: Settin
                 <div>
                   <div className="font-bold flex items-center gap-2">
                     <span>{ch.displayName || ch.channelCode}</span>
-                    {ch.isDefault ? <StatusBadge status="DEFAULT" tone="primary" /> : null}
+                    {ch.isDefault ? <StatusBadge status="PRIMARY" tone="primary" /> : null}
                   </div>
                   <div className="erp-field-hint erp-mono">{ch.phoneNumber} • {ch.sessionName}</div>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <StatusBadge status={ch.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                  <StatusBadge status={ch.connectionStatus || (ch.isActive ? 'ACTIVE' : 'INACTIVE')} tone={(ch.connectionStatus ?? '').toUpperCase().includes('WORK') || (ch.connectionStatus ?? '').toUpperCase().includes('CONNECT') ? 'success' : undefined} />
                   <ErpButton roleVariant="secondary" size="sm" icon="edit" onClick={() => setNewChannel({ ...ch })}>Edit</ErpButton>
                   {ch.sessionName ? <ErpButton roleVariant="secondary" size="sm" icon="qr" onClick={() => void loadQr(ch.sessionName)}>QR</ErpButton> : null}
                   {ch.id !== undefined && !ch.isDefault ? (
