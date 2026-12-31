@@ -15,7 +15,6 @@ import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { AuditTimelineDrawer, ModalFrame } from '../../components/erp/dialogs/ErpModals';
-import { WorkspaceSplitTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest, downloadAuthenticatedFile, uploadBinary } from '../../core/api/httpClient';
 import type {
   AuditEventRow,
@@ -78,8 +77,8 @@ function fmtBytes(bytes?: number): string {
   return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function GovernancePage() {
-  const [tab, setTab] = useState<GovTab>('AUDIT');
+export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }) {
+  const tab = initialTab;
   const [autoTab, setAutoTab] = useState<AutoSubTab>('MATCHES');
 
   // Audit filters
@@ -553,11 +552,14 @@ export function GovernancePage() {
 
   return (
     <>
-      <WorkspaceSplitTemplate
-        title="Governance, Audit, Backups & Diagnostics"
-        subtitle="1:1 Jasvi-Desktop Global Audit, Smart Automation, Backup & Restore, and Diagnostics"
-        icon="audit"
-        actions={
+      <div className="erp-page-fullwidth">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="m-0 text-lg font-extrabold">
+              {tab === 'AUDIT' ? 'Global Audit Trail' : tab === 'AUTOMATION' ? 'Smart Operations & Automation Center' : tab === 'BACKUPS' ? 'Backup & Restore' : tab === 'DIAGNOSTICS' ? 'System Diagnostics' : 'Downloads Center'}
+            </h1>
+            <div className="text-xs erp-fg-neutral">1:1 Jasvi-Desktop {tab === 'AUDIT' ? 'GlobalAudit' : tab === 'AUTOMATION' ? 'AutomationCenter' : tab === 'BACKUPS' ? 'BackupRestore' : tab === 'DIAGNOSTICS' ? 'SystemDiagnostics' : 'Downloads'} workspace</div>
+          </div>
           <div className="flex flex-wrap gap-2">
             {tab === 'AUDIT' ? <ExportMenu onExportExcel={exportAuditCsv} onExportPdf={exportAuditPdf} /> : null}
             {tab === 'BACKUPS' ? (
@@ -582,26 +584,10 @@ export function GovernancePage() {
             ) : null}
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void qc.invalidateQueries()}>Refresh</ErpButton>
           </div>
-        }
-        listPane={
-          <div className="flex flex-col gap-1.5">
-            {(
-              [
-                ['AUDIT', 'Global Audit Trail'],
-                ['AUTOMATION', 'Automation Center'],
-                ['BACKUPS', 'Backup & Restore'],
-                ['DIAGNOSTICS', 'Server Diagnostics'],
-                ['DOWNLOADS', 'Downloads Center'],
-              ] as const
-            ).map(([k, label]) => (
-              <ErpButton key={k} roleVariant={tab === k ? 'primary' : 'ghost'} size="sm" className="w-full justify-start" onClick={() => setTab(k)}>
-                {label}
-              </ErpButton>
-            ))}
-          </div>
-        }
-        editorPane={
-          tab === 'AUDIT' ? (
+        </div>
+
+        <section className="erp-card p-4">
+          {tab === 'AUDIT' ? (
             <div className="space-y-3">
               <KpiCardRow items={[
                 { id: 'tot', label: 'Business Events', value: String(auditQ.data?.total ?? 0), icon: 'audit', tone: 'primary', sublabel: 'All normalized events' },
@@ -735,9 +721,9 @@ export function GovernancePage() {
                 Open Downloads &amp; Transfer Center
               </ErpButton>
             </div>
-          )
-        }
-      />
+          )}
+        </section>
+      </div>
 
       <AuditTimelineDrawer
         open={Boolean(timelineTarget)}

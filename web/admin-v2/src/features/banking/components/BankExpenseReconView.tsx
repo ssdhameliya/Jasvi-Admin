@@ -29,8 +29,8 @@ import type {
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
 import { triggerCsvDownload } from '../../../core/export/exportCsv';
 
-export function BankExpenseView() {
-  const [mode, setMode] = useState<'BANK' | 'EXPENSE'>('BANK');
+export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK' | 'EXPENSE' }) {
+  const [mode, setMode] = useState<'BANK' | 'EXPENSE'>(initialMode);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [editItem, setEditItem] = useState<Partial<FinanceEntryDto> | null>(null);

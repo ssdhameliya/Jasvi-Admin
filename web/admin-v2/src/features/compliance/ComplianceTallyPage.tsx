@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ErpButton, ErpInput, FormField, StatusBadge } from '../../components/erp/ErpControls';
+import { ErpButton, ErpInput, StatusBadge } from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
-import { WorkspaceSplitTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest, downloadAuthenticatedFile } from '../../core/api/httpClient';
 import type { Gstr2bMetricsDto, Gstr2bRecordDto, Gstr3bSummaryDto } from '../../core/api/bankingTypes';
 import { formatBusinessDate, formatInr } from '../../core/clock/businessClock';
@@ -16,8 +15,8 @@ function defaultPeriod(): string {
   return `${String(now.getMonth() + 1).padStart(2, '0')}${now.getFullYear()}`;
 }
 
-export function ComplianceTallyPage() {
-  const [tab, setTab] = useState<CompTab>('GSTR2B');
+export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: CompTab }) {
+  const [tab, setTab] = useState<CompTab>(initialTab);
   const [period, setPeriod] = useState(defaultPeriod);
   const { pushToast } = useToast();
 
@@ -75,12 +74,19 @@ export function ComplianceTallyPage() {
   const m2b = gstr2bMetricsQ.data;
 
   return (
-    <WorkspaceSplitTemplate
-      title="GST, GSTR-2B, E-Way Bill & Bill to Tally"
-      subtitle="Live statutory compliance via /api/gst/*, /api/eway-bill/*, and /api/tally-automation/*"
-      icon="tax"
-      actions={
-        <div className="flex gap-2">
+    <div className="erp-page-fullwidth">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="font-extrabold text-lg">
+            {tab === 'GSTR2B' ? 'GSTR-2B ITC Reconciliation' : tab === 'GSTR3B' ? 'GSTR-3B Tax Set-Off' : tab === 'GSTR1' ? 'GSTR-1 Return' : tab === 'EWAY' ? 'E-Way Bill & E-Invoice' : 'Bill to Tally Batches'}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {(tab === 'GSTR2B' || tab === 'GSTR1' || tab === 'GSTR3B') ? (
+            <div className="w-40">
+              <ErpInput id="gst-per" aria-label="GST Period (MMYYYY)" value={period} placeholder="MMYYYY" onChange={(e) => setPeriod(e.target.value)} />
+            </div>
+          ) : null}
           {tab === 'GSTR1' ? (
             <ErpButton size="sm" roleVariant="export" icon="export" onClick={() => { void downloadAuthenticatedFile(`/api/gst/gstr1/${encodeURIComponent(period)}/json`, `gstr1-${period}.json`); }}>
               Export GSTR-1 JSON
@@ -92,31 +98,24 @@ export function ComplianceTallyPage() {
             </ErpButton>
           ) : null}
         </div>
-      }
-      listPane={
-        <div className="flex flex-col gap-1.5">
-          {([
-            ['GSTR2B', 'GSTR-2B ITC Recon'],
-            ['GSTR3B', 'GSTR-3B Set-Off'],
-            ['GSTR1', 'GSTR-1 Return'],
-            ['EWAY', 'E-Way Bills'],
-            ['TALLY', 'Bill to Tally Batches'],
-          ] as const).map(([k, label]) => (
-            <ErpButton key={k} roleVariant={tab === k ? 'primary' : 'ghost'} size="sm" className="w-full justify-start" onClick={() => setTab(k)}>
-              {label}
-            </ErpButton>
-          ))}
-          {(tab === 'GSTR2B' || tab === 'GSTR1' || tab === 'GSTR3B') ? (
-            <div className="pt-2">
-              <FormField label="GST Period (MMYYYY)" icon="calendar" htmlFor="gst-per">
-                <ErpInput id="gst-per" value={period} onChange={(e) => setPeriod(e.target.value)} />
-              </FormField>
-            </div>
-          ) : null}
-        </div>
-      }
-      editorPane={
-        tab === 'GSTR2B' ? (
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {([
+          ['GSTR2B', 'GSTR-2B ITC Recon'],
+          ['GSTR3B', 'GSTR-3B Set-Off'],
+          ['GSTR1', 'GSTR-1 Return'],
+          ['EWAY', 'E-Way Bills'],
+          ['TALLY', 'Bill to Tally Batches'],
+        ] as const).map(([k, label]) => (
+          <ErpButton key={k} roleVariant={tab === k ? 'primary' : 'ghost'} size="sm" onClick={() => setTab(k)}>
+            {label}
+          </ErpButton>
+        ))}
+      </div>
+
+      <section className="erp-card p-4">
+        {tab === 'GSTR2B' ? (
           <div className="space-y-3">
             <KpiCardRow items={[
               { id: 'el', label: 'Eligible ITC', value: formatInr(m2b?.eligibleItcAmount ?? 0), icon: 'approve', tone: 'success' },
@@ -177,8 +176,8 @@ export function ComplianceTallyPage() {
           <pre className="erp-mono text-xs whitespace-pre-wrap break-all m-0">
             {JSON.stringify(gstr1Q.data ?? {}, null, 2)}
           </pre>
-        )
-      }
-    />
+        )}
+      </section>
+    </div>
   );
 }

@@ -50,8 +50,8 @@ const DESKTOP_TABS: readonly { key: PanelKey; label: string; icon: IconKey; tone
   { key: 'SHOWCASE', label: 'Website Catalog', icon: 'tag', tone: 'indigo', guide: 'Edit public showcase products, categories, Hero 3D slider, company contacts, branding/social links, and Engineering Lab reference tables.' },
 ];
 
-export function SettingsPage() {
-  const [panel, setPanel] = useState<PanelKey>('COMPANY');
+export function SettingsPage({ initialPanel = 'COMPANY' }: { initialPanel?: PanelKey }) {
+  const [panel, setPanel] = useState<PanelKey>(initialPanel);
   const [draftValues, setDraftValues] = useState<Record<string, string>>({});
   const [guideOpen, setGuideOpen] = useState(false);
   const [testEmailOpen, setTestEmailOpen] = useState(false);

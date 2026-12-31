@@ -4,8 +4,8 @@ import { AppShell, type NavItem } from './components/layout/AppShell';
 import { ToastProvider, useToast } from './components/erp/ToastProvider';
 import { ErrorBoundary } from './components/erp/ErrorBoundary';
 import { AuthProvider, useAuth, type AuthSession } from './core/auth/permissions';
-import { ModalFrame } from './components/erp/dialogs/ErpModals';
-import { ErpButton, ErpInput, StatusBadge } from './components/erp/ErpControls';
+import { GlobalSearchModal } from './components/erp/GlobalSearchModal';
+import { NotificationCenterModal } from './components/erp/NotificationCenterModal';
 import {
   fetchEffectiveSession,
   getStoredToken,
@@ -17,7 +17,7 @@ import { apiRequest, configureHttpClient } from './core/api/httpClient';
 import { SettingsProvider, useSettings } from './core/settings/settingsStore';
 import { ThemeProvider } from './core/ui/ThemeProvider';
 import { WorkspaceTabsProvider, useWorkspaceTabs } from './core/navigation/workspaceTabs';
-import { DeepLinkProvider, parseHashRoute, useDeepLink, writeHashRoute, type DeepLinkView } from './core/navigation/deepLinkRouter';
+import { DeepLinkProvider, parseHashRoute, writeHashRoute, type DeepLinkView } from './core/navigation/deepLinkRouter';
 import { useGlobalShortcuts } from './core/keyboard/shortcuts';
 import { LoginPage } from './features/auth/LoginPage';
 import { ReauthModal } from './features/auth/ReauthModal';
@@ -74,11 +74,28 @@ type AppView =
   | 'barcode'
   | 'import'
   | 'finance'
+  | 'general-ledger'
+  | 'financial-statements'
+  | 'aging-analysis'
+  | 'settlements'
   | 'banking'
+  | 'bank-entry'
+  | 'expense-entry'
+  | 'bank-statement'
+  | 'bank-brs'
+  | 'purchase-recon'
+  | 'recon-supplier'
   | 'compliance'
+  | 'gst-compliance'
+  | 'eway-bill'
+  | 'tally-batches'
   | 'collab'
   | 'maker-checker'
   | 'governance'
+  | 'audit-trail'
+  | 'automation'
+  | 'backup-restore'
+  | 'diagnostics'
   | 'downloads'
   | 'superadmin'
   | 'settings'
@@ -115,13 +132,11 @@ function AuthenticatedShell({
   const [editingPurchase, setEditingPurchase] = useState<PurchaseDto | undefined>(undefined);
   const [uiKitSubView, setUiKitSubView] = useState('register');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchText, setSearchText] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
   const { pushToast } = useToast();
   const { hydrateFromServer } = useSettings();
   const { tabs, activateTab } = useWorkspaceTabs();
   const { isSuperAdmin, isAdmin, hasPermission } = useAuth();
-  const { openDeepLink } = useDeepLink();
   const hydratedRef = useRef(false);
 
   const navigateView = useCallback((v: AppView) => {
@@ -165,60 +180,61 @@ function AuthenticatedShell({
       (await apiRequest<Record<string, number>>('/api/insights/shell-counts', { signal })).data,
   });
 
-  const searchQ = useQuery({
-    queryKey: ['support', 'search', searchText],
-    enabled: searchOpen && searchText.trim().length >= 2,
-    queryFn: async ({ signal }) =>
-      (await apiRequest<{ module?: string; moduleKey?: string; targetFxml?: string; recordId?: number; reference?: string; description?: string; detail?: string }[]>(`/api/support/search?q=${encodeURIComponent(searchText.trim())}`, { signal })).data ?? [],
-  });
-
-  const notifQ = useQuery({
-    queryKey: ['insights', 'notifications', 'center'],
-    enabled: notifOpen,
-    queryFn: async ({ signal }) =>
-      (await apiRequest<{ id?: number; title?: string; message?: string; severity?: string; category?: string; moduleKey?: string; targetFxml?: string; recordId?: number; referenceNo?: string; read?: boolean }[]>('/api/insights/notifications', { signal })).data ?? [],
-  });
-
   const navItems = useMemo<NavItem[]>(() => {
     const canView = (id: AppView): boolean => {
       if (id === 'superadmin') return isSuperAdmin;
-      if (id === 'access' || id === 'settings' || id === 'governance' || id === 'maker-checker') {
+      if (id === 'access' || id === 'settings' || id === 'governance' || id === 'audit-trail' || id === 'automation' || id === 'backup-restore' || id === 'diagnostics' || id === 'maker-checker') {
         return isAdmin || hasPermission('SETTINGS.VIEW') || hasPermission('USER_ACCESS.VIEW');
       }
       if (id === 'ui-kit') return isAdmin;
       return true;
     };
+    // Exact 1:1 Jasvi-Desktop Dashboard.fxml sidebar hierarchy:
+    // direct top-level links + collapsible parent accordion groups (no nested page sub-sidebars).
     const all: NavItem[] = [
-      { id: 'dashboard', label: 'Dashboard', group: 'Insights', icon: 'dashboard', badge: shellCounts.data?.notifications },
-      { id: 'sales', label: 'Sales Register', group: 'Sales & CRM', icon: 'sales' },
-      { id: 'sale-editor', label: 'Create Sale', group: 'Sales & CRM', icon: 'create' },
-      { id: 'quotations', label: 'Quotations', group: 'Sales & CRM', icon: 'quotation' },
-      { id: 'enquiries', label: 'Enquiries', group: 'Sales & CRM', icon: 'chat' },
-      { id: 'sales-returns', label: 'Sales Returns', group: 'Sales & CRM', icon: 'return' },
-      { id: 'credit-notes', label: 'Credit Notes', group: 'Sales & CRM', icon: 'wallet' },
-      { id: 'customers', label: 'Customers & 360', group: 'Sales & CRM', icon: 'customer' },
-      { id: 'purchases', label: 'Purchases', group: 'Operations', icon: 'purchase' },
-      { id: 'purchase-editor', label: 'Create Purchase', group: 'Operations', icon: 'create' },
-      { id: 'purchase-returns', label: 'Purchase Returns', group: 'Operations', icon: 'return' },
-      { id: 'debit-notes', label: 'Debit Notes', group: 'Operations', icon: 'wallet' },
-      { id: 'suppliers', label: 'Suppliers & 360', group: 'Operations', icon: 'supplier' },
-      { id: 'items', label: 'Item Master', group: 'Warehouse', icon: 'item' },
-      { id: 'inventory', label: 'Godowns & BOM', group: 'Warehouse', icon: 'warehouse' },
-      { id: 'barcode', label: 'Barcode Studio', group: 'Warehouse', icon: 'barcode' },
-      { id: 'import', label: 'Import Templates', group: 'Warehouse', icon: 'import' },
-      { id: 'finance', label: 'Finance & GL', group: 'Finance', icon: 'ledger' },
-      { id: 'banking', label: 'Banking & Recon', group: 'Finance', icon: 'bank' },
-      { id: 'compliance', label: 'GST, E-Way & Tally', group: 'Compliance', icon: 'tax' },
-      { id: 'collab', label: 'Team Chat & AI', group: 'Collaboration', icon: 'ai' },
-      { id: 'maker-checker', label: 'Maker/Checker Queue', group: 'Governance', icon: 'makerChecker' },
-      { id: 'downloads', label: 'Downloads & Transfers', group: 'Governance', icon: 'export' },
-      { id: 'governance', label: 'Audit, Backup & Logs', group: 'Governance', icon: 'audit' },
-      { id: 'superadmin', label: 'Super Admin & Cloud', group: 'Super Admin', icon: 'company' },
-      { id: 'masters', label: 'Master Data', group: 'Control Plane', icon: 'folder' },
-      { id: 'access', label: 'Users & RBAC (51)', group: 'Control Plane', icon: 'userCheck', badge: shellCounts.data?.reminders },
-      { id: 'settings', label: 'Settings & Flags', group: 'Control Plane', icon: 'settings' },
-      { id: 'profile', label: session.displayName, group: 'Account', icon: 'customer' },
-      { id: 'ui-kit', label: 'UI Kit Sandbox', group: 'Platform', icon: 'layers' },
+      { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', badge: shellCounts.data?.notifications },
+      { id: 'sales', label: 'Sales Register', group: 'Sales', icon: 'sales' },
+      { id: 'sale-editor', label: 'Create Sale', group: 'Sales', icon: 'create' },
+      { id: 'sales-returns', label: 'Sales Return Register', group: 'Sales', icon: 'return' },
+      { id: 'credit-notes', label: 'Credit Note Register', group: 'Sales', icon: 'wallet' },
+      { id: 'quotations', label: 'Quotations', group: 'Sales', icon: 'quotation' },
+      { id: 'enquiries', label: 'Website Enquiries', group: 'Sales', icon: 'chat' },
+      { id: 'purchases', label: 'Purchase Register', group: 'Purchase', icon: 'purchase' },
+      { id: 'purchase-editor', label: 'Create Purchase', group: 'Purchase', icon: 'create' },
+      { id: 'purchase-returns', label: 'Purchase Return Register', group: 'Purchase', icon: 'return' },
+      { id: 'debit-notes', label: 'Debit Note Register', group: 'Purchase', icon: 'wallet' },
+      { id: 'items', label: 'Item Master', icon: 'item' },
+      { id: 'masters', label: 'Masters', icon: 'folder' },
+      { id: 'bank-entry', label: 'Bank Entry', group: 'Bank & Expense', icon: 'bank' },
+      { id: 'expense-entry', label: 'Expense Entry', group: 'Bank & Expense', icon: 'payment' },
+      { id: 'bank-statement', label: 'Bank Statement', group: 'Bank & Expense', icon: 'reconcile' },
+      { id: 'bank-brs', label: 'BRS Reconciliation', group: 'Bank & Expense', icon: 'statement' },
+      { id: 'purchase-recon', label: 'Purchase Recon', group: 'Bank & Expense', icon: 'approve' },
+      { id: 'recon-supplier', label: 'Recon Supplier', group: 'Bank & Expense', icon: 'supplier' },
+      { id: 'tally-batches', label: 'Bill to Tally', group: 'Bill to Tally', icon: 'transfer' },
+      { id: 'general-ledger', label: 'General Ledger', group: 'Finance & Accounts', icon: 'ledger' },
+      { id: 'financial-statements', label: 'Financial Statements', group: 'Finance & Accounts', icon: 'statement' },
+      { id: 'aging-analysis', label: 'Aging Analysis', group: 'Finance & Accounts', icon: 'clock' },
+      { id: 'settlements', label: 'Bill-by-Bill Settlements', group: 'Finance & Accounts', icon: 'payment' },
+      { id: 'gst-compliance', label: 'GST Compliance', group: 'GST & Compliance', icon: 'tax' },
+      { id: 'eway-bill', label: 'E-Way Bill & E-Invoice', group: 'GST & Compliance', icon: 'challan' },
+      { id: 'automation', label: 'Automation Center', icon: 'activity' },
+      { id: 'import', label: 'Data Import', icon: 'import' },
+      { id: 'inventory', label: 'Inventory', icon: 'warehouse' },
+      { id: 'barcode', label: 'Barcode Studio', icon: 'barcode' },
+      { id: 'customers', label: 'CRM / Customers', icon: 'customer' },
+      { id: 'suppliers', label: 'HRM / Suppliers', icon: 'supplier' },
+      { id: 'downloads', label: 'Downloads', icon: 'export' },
+      { id: 'maker-checker', label: 'Maker / Checker Queue', icon: 'makerChecker' },
+      { id: 'access', label: 'User Access', icon: 'userCheck', badge: shellCounts.data?.reminders },
+      { id: 'audit-trail', label: 'Audit Trail', icon: 'audit' },
+      { id: 'diagnostics', label: 'System Diagnostics', icon: 'diagnostic' },
+      { id: 'collab', label: 'Communication & AI', icon: 'ai' },
+      { id: 'settings', label: 'Settings', icon: 'settings' },
+      { id: 'backup-restore', label: 'Backup & Restore', icon: 'database' },
+      { id: 'superadmin', label: 'Super Admin & Cloud', icon: 'company' },
+      { id: 'profile', label: session.displayName, icon: 'customer' },
+      { id: 'ui-kit', label: 'UI Kit Sandbox', icon: 'layers' },
     ];
     return all.filter((item) => canView(item.id as AppView));
   }, [session.displayName, shellCounts.data, isSuperAdmin, isAdmin, hasPermission]);
@@ -264,13 +280,26 @@ function AuthenticatedShell({
         {activeView === 'inventory' ? <InventoryGodownPage /> : null}
         {activeView === 'barcode' ? <BarcodeStudioPage /> : null}
         {activeView === 'import' ? <DataImportPage /> : null}
-        {activeView === 'finance' ? <FinancePage /> : null}
-        {activeView === 'banking' ? <BankingReconPage /> : null}
-        {activeView === 'compliance' ? <ComplianceTallyPage /> : null}
+        {activeView === 'finance' || activeView === 'general-ledger' ? <FinancePage key="GL" view="GL" /> : null}
+        {activeView === 'financial-statements' ? <FinancePage key="STATEMENTS" view="STATEMENTS" /> : null}
+        {activeView === 'aging-analysis' ? <FinancePage key="AGING" view="AGING" /> : null}
+        {activeView === 'settlements' ? <FinancePage key="SETTLEMENTS" view="SETTLEMENTS" /> : null}
+        {activeView === 'banking' || activeView === 'bank-statement' ? <BankingReconPage key="STATEMENT" view="STATEMENT" /> : null}
+        {activeView === 'bank-brs' ? <BankingReconPage key="BRS" view="BRS" /> : null}
+        {activeView === 'bank-entry' ? <BankingReconPage key="BANK_ENTRY" view="BANK_ENTRY" /> : null}
+        {activeView === 'expense-entry' ? <BankingReconPage key="EXPENSE_ENTRY" view="EXPENSE_ENTRY" /> : null}
+        {activeView === 'purchase-recon' ? <BankingReconPage key="PURCHASE_RECON" view="PURCHASE_RECON" /> : null}
+        {activeView === 'recon-supplier' ? <BankingReconPage key="RECON_SUPPLIERS" view="RECON_SUPPLIERS" /> : null}
+        {activeView === 'compliance' || activeView === 'gst-compliance' ? <ComplianceTallyPage key="GSTR2B" initialTab="GSTR2B" /> : null}
+        {activeView === 'eway-bill' ? <ComplianceTallyPage key="EWAY" initialTab="EWAY" /> : null}
+        {activeView === 'tally-batches' ? <ComplianceTallyPage key="TALLY" initialTab="TALLY" /> : null}
         {activeView === 'collab' ? <CollabAiPage /> : null}
         {activeView === 'maker-checker' ? <MakerCheckerPage /> : null}
         {activeView === 'downloads' ? <DownloadsPage /> : null}
-        {activeView === 'governance' ? <GovernancePage /> : null}
+        {activeView === 'governance' || activeView === 'audit-trail' ? <GovernancePage key="AUDIT" initialTab="AUDIT" /> : null}
+        {activeView === 'automation' ? <GovernancePage key="AUTOMATION" initialTab="AUTOMATION" /> : null}
+        {activeView === 'backup-restore' ? <GovernancePage key="BACKUPS" initialTab="BACKUPS" /> : null}
+        {activeView === 'diagnostics' ? <GovernancePage key="DIAGNOSTICS" initialTab="DIAGNOSTICS" /> : null}
         {activeView === 'superadmin' ? <SuperAdminPage /> : null}
         {activeView === 'settings' ? <SettingsPage /> : null}
         {activeView === 'masters' ? <MasterDataPage /> : null}
@@ -278,87 +307,8 @@ function AuthenticatedShell({
         {activeView === 'profile' ? <ProfilePage onLogout={onLogout} /> : null}
         {activeView === 'ui-kit' ? <UiKitPage activeView={uiKitSubView} onSelectView={setUiKitSubView} /> : null}
       </Suspense>
-      <ModalFrame open={searchOpen} size="lg" title="Global ERP Search (Ctrl+K)" icon="search" onClose={() => setSearchOpen(false)}>
-        <div className="space-y-3">
-          <ErpInput placeholder="Type at least 2 characters (invoice, party, item, quote)..." value={searchText} onChange={(e) => setSearchText(e.target.value)} autoFocus />
-          <div className="space-y-1.5 max-h-80 overflow-y-auto text-xs">
-            {(searchQ.data ?? []).map((hit, i) => (
-              <div key={`${hit.module ?? 'm'}-${hit.reference ?? i}`} className="erp-card p-2.5 flex items-center justify-between gap-2">
-                <div>
-                  <div className="font-bold erp-mono erp-fg-primary">{hit.reference}</div>
-                  <div className="erp-fg-neutral">{hit.description} {hit.detail ? `• ${hit.detail}` : ''}</div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StatusBadge status={hit.module ?? 'ERP'} tone="info" />
-                  <ErpButton
-                    size="sm"
-                    roleVariant="view"
-                    icon="view"
-                    onClick={() => {
-                      const ok = openDeepLink({
-                        moduleKey: hit.moduleKey ?? hit.module,
-                        targetFxml: hit.targetFxml,
-                        reference: hit.reference,
-                        recordId: hit.recordId,
-                        source: 'Global Search',
-                      });
-                      if (!ok) {
-                        pushToast({ tone: 'warning', title: 'Route Unavailable', body: `Could not resolve ${hit.module ?? hit.reference ?? 'record'}.` });
-                      }
-                      setSearchOpen(false);
-                    }}
-                  >
-                    Open
-                  </ErpButton>
-                </div>
-              </div>
-            ))}
-            {searchText.trim().length >= 2 && !searchQ.isLoading && (searchQ.data ?? []).length === 0 ? (
-              <p className="text-xs erp-fg-neutral m-0">No matching records found.</p>
-            ) : null}
-          </div>
-        </div>
-      </ModalFrame>
-      <ModalFrame open={notifOpen} size="lg" title="Notification Center" icon="notification" onClose={() => setNotifOpen(false)}>
-        <div className="space-y-2 text-xs">
-          {notifQ.isLoading ? <p className="erp-fg-neutral m-0">Loading notifications...</p> : null}
-          {(notifQ.data ?? []).length === 0 && !notifQ.isLoading ? (
-            <p className="erp-fg-neutral m-0">No notifications returned by backend.</p>
-          ) : null}
-          {(notifQ.data ?? []).map((n, idx) => (
-            <div key={String(n.id ?? idx)} className="erp-card p-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5 min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <strong className="erp-fg-primary">{n.title ?? 'Notification'}</strong>
-                  <StatusBadge status={n.severity ?? (n.read ? 'READ' : 'UNREAD')} />
-                  {n.referenceNo ? <StatusBadge status={n.referenceNo} tone="indigo" /> : null}
-                </div>
-                {n.message ? <div className="erp-fg-neutral">{n.message}</div> : null}
-              </div>
-              {n.referenceNo || n.targetFxml || n.moduleKey ? (
-                <ErpButton
-                  size="sm"
-                  roleVariant="view"
-                  icon="link"
-                  onClick={() => {
-                    const ok = openDeepLink({
-                      moduleKey: n.moduleKey ?? n.category,
-                      targetFxml: n.targetFxml,
-                      reference: n.referenceNo,
-                      recordId: n.recordId,
-                      source: `Notification #${n.id ?? ''}`,
-                    });
-                    if (ok) setNotifOpen(false);
-                    else pushToast({ tone: 'warning', title: 'No Deep Link Target', body: n.referenceNo ?? n.title ?? '' });
-                  }}
-                >
-                  Open Record
-                </ErpButton>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      </ModalFrame>
+      <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <NotificationCenterModal open={notifOpen} onClose={() => setNotifOpen(false)} />
     </AppShell>
   );
 }

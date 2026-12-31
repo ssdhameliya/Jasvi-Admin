@@ -8,6 +8,7 @@ export interface ShortcutDefinition {
 
 export const SHORTCUT_CATALOG: readonly ShortcutDefinition[] = [
   { combo: 'Ctrl+K', description: 'Open global search & command palette', scope: 'Global' },
+  { combo: 'Ctrl+B', description: 'Pin / Auto-hide navigation sidebar', scope: 'Global' },
   { combo: 'Ctrl+,', description: 'Open Settings', scope: 'Global' },
   { combo: 'Ctrl+S', description: 'Save current document', scope: 'Editor' },
   { combo: 'F2', description: 'Focus primary quick-action / new record', scope: 'Register' },
@@ -48,6 +49,7 @@ export function useGlobalShortcuts(handlers: {
   onHelp?: () => void;
   onSearch?: () => void;
   onSettings?: () => void;
+  onToggleSidebar?: () => void;
   onEscape?: () => void;
   onSwitchTabIndex?: (index: number) => void;
 }) {
@@ -59,6 +61,9 @@ export function useGlobalShortcuts(handlers: {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         handlers.onSearch?.();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        handlers.onToggleSidebar?.();
       } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
         e.preventDefault();
         handlers.onSettings?.();

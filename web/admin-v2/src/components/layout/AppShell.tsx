@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Bell, HelpCircle, Menu, Moon, Search, Sun, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Bell, ChevronDown, ChevronRight, HelpCircle, Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { useTheme } from '../../core/ui/ThemeProvider';
 import { useSettings } from '../../core/settings/settingsStore';
 import { useWorkspaceTabs } from '../../core/navigation/workspaceTabs';
@@ -7,13 +7,14 @@ import { formatBusinessDateTime } from '../../core/clock/businessClock';
 import { getIconEntry, type IconKey } from '../../core/ui/iconRegistry';
 import { ErpButton } from '../erp/ErpControls';
 
-const SIDEBAR_PREF_KEY = 'jasvi.admin.sidebarVisible';
+const SIDEBAR_PREF_KEY = 'jasvi.admin.sidebarVisible.v2';
+const HOVER_EDGE_TRIGGER_X = 14;
 const HOVER_HIDE_DELAY_MS = 250;
 
 export interface NavItem {
   id: string;
   label: string;
-  group: string;
+  group?: string;
   icon: IconKey;
   badge?: number;
 }
@@ -40,6 +41,7 @@ export function AppShell({
   const { theme, toggleTheme } = useTheme();
   const { state: settings } = useSettings();
   const { tabs, activeId, activateTab, closeTab } = useWorkspaceTabs();
+
   const [sidebarVisible, setSidebarVisible] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem(SIDEBAR_PREF_KEY);
@@ -49,25 +51,29 @@ export function AppShell({
     }
   });
   const [hoverPeek, setHoverPeek] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const hoverHideTimerRef = useRef<number | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const toggleBtnRef = useRef<HTMLDivElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
   const [now, setNow] = useState(() => new Date());
 
-  const cancelHoverHide = () => {
+  const cancelHoverHide = useCallback(() => {
     if (hoverHideTimerRef.current !== null) {
       window.clearTimeout(hoverHideTimerRef.current);
       hoverHideTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const scheduleHoverHide = () => {
+  const scheduleHoverHide = useCallback(() => {
     cancelHoverHide();
     hoverHideTimerRef.current = window.setTimeout(() => {
       setHoverPeek(false);
       hoverHideTimerRef.current = null;
     }, HOVER_HIDE_DELAY_MS);
-  };
+  }, [cancelHoverHide]);
 
-  const toggleSidebar = () => {
+  const toggleSidebar = useCallback(() => {
     cancelHoverHide();
     setHoverPeek(false);
     setSidebarVisible((prev) => {
@@ -75,11 +81,71 @@ export function AppShell({
       try {
         window.localStorage.setItem(SIDEBAR_PREF_KEY, String(next));
       } catch {
-        // Ignore storage quota / privacy mode errors
+        // Ignore storage quota / privacy errors
       }
       return next;
     });
-  };
+  }, [cancelHoverHide]);
+
+  // Exact Desktop DashboardController.java:1709-1744 global mousemove edge trigger,
+  // click-outside dismiss, and Ctrl/Cmd+B toggle.
+  useEffect(() => {
+    const collapsed = !sidebarVisible;
+    const onMouseMove = (e: MouseEvent) => {
+      if (!collapsed) return;
+      const topbarHeight = 54;
+      const sidebarWidth = sidebarRef.current?.getBoundingClientRect().width || 248;
+      const toggleRect = toggleBtnRef.current?.getBoundingClientRect();
+      const overToggle = Boolean(
+        toggleRect &&
+        e.clientX >= toggleRect.left &&
+        e.clientX <= toggleRect.right &&
+        e.clientY >= toggleRect.top &&
+        e.clientY <= toggleRect.bottom
+      );
+      if (!hoverPeek) {
+        if (e.clientX <= HOVER_EDGE_TRIGGER_X || overToggle) {
+          cancelHoverHide();
+          setHoverPeek(true);
+        }
+      } else {
+        const insideSidebar = e.clientX <= sidebarWidth && e.clientY >= topbarHeight;
+        if (insideSidebar || overToggle) {
+          cancelHoverHide();
+        } else {
+          scheduleHoverHide();
+        }
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (!collapsed || !hoverPeek) return;
+      const target = e.target as Node | null;
+      if (sidebarRef.current?.contains(target) || toggleBtnRef.current?.contains(target)) return;
+      cancelHoverHide();
+      setHoverPeek(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sidebarVisible, hoverPeek, cancelHoverHide, scheduleHoverHide, toggleSidebar]);
+
+  // Reset scroll to top whenever the active view changes so page headers are never clipped
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+  }, [activeNavId]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -87,10 +153,31 @@ export function AppShell({
       window.clearInterval(timer);
       cancelHoverHide();
     };
-  }, []);
+  }, [cancelHoverHide]);
 
   const collapsed = !sidebarVisible;
-  const groups = Array.from(new Set(navItems.map((i) => i.group)));
+
+  // Build ordered blocks preserving exact Desktop Dashboard.fxml sequence:
+  // direct top-level items & collapsible accordion parent groups.
+  const blocks: ({ kind: 'item'; item: NavItem } | { kind: 'group'; group: string; items: NavItem[] })[] = [];
+  const seenGroups = new Map<string, NavItem[]>();
+  for (const item of navItems) {
+    if (!item.group) {
+      blocks.push({ kind: 'item', item });
+    } else {
+      let arr = seenGroups.get(item.group);
+      if (!arr) {
+        arr = [];
+        seenGroups.set(item.group, arr);
+        blocks.push({ kind: 'group', group: item.group, items: arr });
+      }
+      arr.push(item);
+    }
+  }
+
+  const toggleGroup = (g: string) => {
+    setExpandedGroups((prev) => ({ ...prev, [g]: !prev[g] }));
+  };
 
   return (
     <div className="erp-shell" data-collapsed={collapsed}>
@@ -106,6 +193,7 @@ export function AppShell({
       ) : null}
 
       <aside
+        ref={sidebarRef}
         className="erp-sidebar"
         aria-label="Primary navigation"
         data-hidden={collapsed && !hoverPeek}
@@ -124,8 +212,8 @@ export function AppShell({
           </div>
           <button
             type="button"
-            aria-label="Auto-hide sidebar"
-            title={sidebarVisible ? 'Auto-hide sidebar (hover left edge to peek)' : 'Pin sidebar open'}
+            aria-label={sidebarVisible ? 'Auto-hide sidebar' : 'Pin sidebar open'}
+            title={sidebarVisible ? 'Auto-hide sidebar (Ctrl+B)' : 'Pin sidebar open (Ctrl+B)'}
             className="erp-btn erp-btn-ghost erp-btn-sm"
             style={{ color: 'var(--text-sidebar)' }}
             onClick={toggleSidebar}
@@ -135,57 +223,101 @@ export function AppShell({
         </div>
 
         <nav className="erp-sidebar-nav">
-          {groups.map((group) => (
-            <div key={group}>
-              <div style={{ fontSize: '0.66rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', padding: '0 0.6rem 0.25rem' }}>
-                {group}
+          {blocks.map((block) => {
+            if (block.kind === 'item') {
+              const item = block.item;
+              const Icon = getIconEntry(item.icon).icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="erp-sidebar-item"
+                  data-active={item.id === activeNavId}
+                  onClick={() => {
+                    onSelectNav(item.id);
+                    if (collapsed && hoverPeek) {
+                      cancelHoverHide();
+                      setHoverPeek(false);
+                    }
+                  }}
+                >
+                  <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
+                  {item.badge !== undefined && item.badge > 0 ? (
+                    <span className="erp-badge erp-tone-warning">{item.badge}</span>
+                  ) : null}
+                </button>
+              );
+            }
+
+            const hasActiveChild = block.items.some((i) => i.id === activeNavId);
+            const isOpen = expandedGroups[block.group] ?? hasActiveChild;
+            return (
+              <div key={block.group}>
+                <button
+                  type="button"
+                  className="erp-sidebar-group-btn"
+                  aria-expanded={isOpen}
+                  onClick={() => toggleGroup(block.group)}
+                >
+                  <span>{block.group}</span>
+                  {isOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+                </button>
+                {isOpen ? (
+                  <div className="erp-sidebar-children">
+                    {block.items.map((item) => {
+                      const Icon = getIconEntry(item.icon).icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className="erp-sidebar-item"
+                          data-active={item.id === activeNavId}
+                          onClick={() => {
+                            onSelectNav(item.id);
+                            if (collapsed && hoverPeek) {
+                              cancelHoverHide();
+                              setHoverPeek(false);
+                            }
+                          }}
+                        >
+                          <Icon size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+                          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
+                          {item.badge !== undefined && item.badge > 0 ? (
+                            <span className="erp-badge erp-tone-warning">{item.badge}</span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-                {navItems
-                  .filter((i) => i.group === group)
-                  .map((item) => {
-                    const Icon = getIconEntry(item.icon).icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="erp-sidebar-item"
-                        data-active={item.id === activeNavId}
-                        onClick={() => {
-                          onSelectNav(item.id);
-                          if (collapsed && hoverPeek) {
-                            cancelHoverHide();
-                            setHoverPeek(false);
-                          }
-                        }}
-                      >
-                        <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
-                        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
-                        {item.badge !== undefined && item.badge > 0 ? (
-                          <span className="erp-badge erp-tone-warning">{item.badge}</span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </nav>
       </aside>
 
       <header className="erp-topbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
-          {collapsed ? (
+          <div
+            ref={toggleBtnRef}
+            onMouseEnter={() => {
+              if (collapsed) {
+                cancelHoverHide();
+                setHoverPeek(true);
+              }
+            }}
+          >
             <ErpButton
               roleVariant="ghost"
               size="sm"
-              aria-label="Show sidebar navigation"
-              title="Pin sidebar open (or hover left edge to peek)"
+              aria-label={sidebarVisible ? 'Hide navigation sidebar' : 'Show navigation sidebar'}
+              title={sidebarVisible ? 'Hide navigation (Ctrl/Cmd + B)' : 'Pin sidebar open or hover left edge (Ctrl/Cmd + B)'}
               onClick={toggleSidebar}
             >
               <Menu size={16} />
             </ErpButton>
-          ) : null}
+          </div>
           <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>{settings.companyName}</span>
           <span className={`erp-env-pill ${settings.environment === 'PROD' ? 'erp-env-prod' : 'erp-env-uat'}`}>
             {settings.environment}
@@ -244,7 +376,7 @@ export function AppShell({
         })}
       </div>
 
-      <main className="erp-main">{children}</main>
+      <main ref={mainRef} className="erp-main">{children}</main>
 
       <footer className="erp-footer">
         <span>{settings.companyName} • Baseline v12.0.24 • Admin v2 (12.0.25-dev)</span>
