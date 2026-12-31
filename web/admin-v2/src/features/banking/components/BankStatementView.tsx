@@ -526,7 +526,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       {/* Header matching BankStatement.fxml */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-2 items-center">
-          <ErpSelect value={selectedImportId} onChange={(e) => { setSelectedImportId(e.target.value); setPage(1); setSelectedIds([]); }}>
+          <ErpSelect className="erp-w-batch" value={selectedImportId} onChange={(e) => { setSelectedImportId(e.target.value); setPage(1); setSelectedIds([]); }}>
             <option value="">All Statements (Consolidated)</option>
             {(batchesQ.data ?? []).map((bt) => (
               <option key={bt.id} value={String(bt.id)}>
@@ -569,19 +569,19 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
         <StatusBadge status={m?.balanceVerified ? 'BALANCE VERIFIED' : `VARIANCE: ${formatInr(m?.balanceVariance ?? 0)}`} tone={m?.balanceVerified ? 'success' : 'warning'} />
       </div>
 
-      {/* Filters */}
+      {/* Filters — Desktop BankStatement.fxml compact single-row sizing */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex-1 min-w-52"><ErpInput placeholder="Search narration, ref, amount..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
-        <ErpSelect value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+        <div className="erp-w-search-md"><ErpInput placeholder="Search narration, ref, amount..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
+        <ErpSelect className="erp-w-filter-md" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
           <option value="">All Status</option>
           {['UNMATCHED', 'SUGGESTED', 'PENDING_APPROVAL', 'MATCHED', 'EXPENSE', 'REVIEW', 'IGNORED'].map((s) => <option key={s} value={s}>{s}</option>)}
         </ErpSelect>
-        <ErpSelect value={dirFilter} onChange={(e) => { setDirFilter(e.target.value); setPage(1); }}>
+        <ErpSelect className="erp-w-filter-xs" value={dirFilter} onChange={(e) => { setDirFilter(e.target.value); setPage(1); }}>
           <option value="">All Types</option>
           <option value="CREDIT">Credit</option>
           <option value="DEBIT">Debit</option>
         </ErpSelect>
-        <ErpSelect value={channelFilter} onChange={(e) => { setChannelFilter(e.target.value); setPage(1); }}>
+        <ErpSelect className="erp-w-filter-sm" value={channelFilter} onChange={(e) => { setChannelFilter(e.target.value); setPage(1); }}>
           <option value="">All Channels</option>
           {['UPI', 'NEFT', 'IMPS', 'RTGS', 'CHQ', 'ACH', 'POS', 'CHARGES'].map((c) => <option key={c} value={c}>{c}</option>)}
         </ErpSelect>
