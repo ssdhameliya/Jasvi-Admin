@@ -19,11 +19,28 @@ export type DeepLinkView =
   | 'barcode'
   | 'import'
   | 'finance'
+  | 'general-ledger'
+  | 'financial-statements'
+  | 'aging-analysis'
+  | 'settlements'
   | 'banking'
+  | 'bank-entry'
+  | 'expense-entry'
+  | 'bank-statement'
+  | 'bank-brs'
+  | 'purchase-recon'
+  | 'recon-supplier'
   | 'compliance'
+  | 'gst-compliance'
+  | 'eway-bill'
+  | 'tally-batches'
   | 'collab'
   | 'maker-checker'
   | 'governance'
+  | 'audit-trail'
+  | 'automation'
+  | 'backup-restore'
+  | 'diagnostics'
   | 'downloads'
   | 'superadmin'
   | 'settings'
@@ -103,11 +120,32 @@ export function resolveDeepLinkTarget(input: {
     view = 'items';
     canonical = 'ITEM';
   } else if (rawMod.includes('BANK') || fxml.includes('bankstatement')) {
-    view = 'banking';
+    view = 'bank-statement';
     canonical = 'BANK_STATEMENT';
-  } else if (rawMod.includes('FINANCE') || rawMod.includes('EXPENSE') || fxml.includes('bankexpense')) {
-    view = 'finance';
+  } else if (rawMod.includes('EXPENSE') || fxml.includes('bankexpense')) {
+    view = 'expense-entry';
+    canonical = 'EXPENSE';
+  } else if (rawMod.includes('FINANCE') || rawMod.includes('LEDGER')) {
+    view = 'general-ledger';
     canonical = 'FINANCE';
+  } else if (rawMod.includes('GST')) {
+    view = 'gst-compliance';
+    canonical = 'GST';
+  } else if (rawMod.includes('EWAY')) {
+    view = 'eway-bill';
+    canonical = 'EWAY';
+  } else if (rawMod.includes('TALLY')) {
+    view = 'tally-batches';
+    canonical = 'TALLY';
+  } else if (rawMod.includes('AUTOMAT')) {
+    view = 'automation';
+    canonical = 'AUTOMATION';
+  } else if (rawMod.includes('BACKUP')) {
+    view = 'backup-restore';
+    canonical = 'BACKUP';
+  } else if (rawMod.includes('DIAG')) {
+    view = 'diagnostics';
+    canonical = 'DIAGNOSTICS';
   } else if (rawMod.includes('APPROV') || rawMod.includes('MAKER')) {
     view = 'maker-checker';
     canonical = 'APPROVAL';
@@ -115,7 +153,7 @@ export function resolveDeepLinkTarget(input: {
     view = 'downloads';
     canonical = 'DOWNLOAD';
   } else if (rawMod.includes('AUDIT') || rawMod.includes('GOVERN')) {
-    view = 'governance';
+    view = 'audit-trail';
     canonical = 'AUDIT';
   } else if (rawMod.includes('USER') || fxml.includes('useraccess')) {
     view = 'access';
@@ -156,8 +194,12 @@ export function parseHashRoute(): { view: DeepLinkView | null; ref: string; id: 
   const validViews = new Set<string>([
     'dashboard', 'sales', 'sale-editor', 'quotations', 'enquiries', 'sales-returns', 'credit-notes',
     'customers', 'purchases', 'purchase-editor', 'purchase-returns', 'debit-notes', 'suppliers',
-    'items', 'inventory', 'barcode', 'import', 'finance', 'banking', 'compliance', 'collab',
-    'maker-checker', 'governance', 'downloads', 'superadmin', 'settings', 'masters', 'access', 'profile', 'ui-kit',
+    'items', 'inventory', 'barcode', 'import', 'finance', 'general-ledger', 'financial-statements',
+    'aging-analysis', 'settlements', 'banking', 'bank-entry', 'expense-entry', 'bank-statement',
+    'bank-brs', 'purchase-recon', 'recon-supplier', 'compliance', 'gst-compliance', 'eway-bill',
+    'tally-batches', 'collab', 'maker-checker', 'governance', 'audit-trail', 'automation',
+    'backup-restore', 'diagnostics', 'downloads', 'superadmin', 'settings', 'masters', 'access',
+    'profile', 'ui-kit',
   ]);
   const v = viewPart && validViews.has(viewPart) ? (viewPart as DeepLinkView) : null;
   return { view: v, ref: params.get('ref') ?? '', id: params.get('id') };

@@ -260,7 +260,7 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
       'User',
       'Actions',
     ]);
-    expect(readSrc('App.tsx')).toContain('Downloads & Transfers');
+    expect(readSrc('App.tsx')).toContain("label: 'Downloads'");
     expect(readSrc('features/purchases/PurchasesRegisterPage.tsx')).not.toContain('setPdfDoc(rows[0])');
     expect(readSrc('features/purchases/PurchasesRegisterPage.tsx')).toContain('<ExportMenu');
     expect(readSrc('features/sales/SalesRegisterPage.tsx')).toContain('<ExportMenu');
@@ -274,17 +274,21 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(readSrc('features/downloads/DownloadsPage.tsx')).toContain('hideCsvButton');
   });
 
-  it('AppShell matches Desktop auto-hide sidebar (default hidden, 0px, full-height 14px hover-peek, 250ms delay, slim scrollbar)', () => {
+  it('AppShell matches Desktop auto-hide sidebar (default hidden, 0px, global mousemove 14px, Ctrl+B, accordions, scroll reset)', () => {
     const shell = readSrc('components/layout/AppShell.tsx');
     const css = readSrc('styles/dialogs.css');
-    expect(shell).toContain('jasvi.admin.sidebarVisible');
+    expect(shell).toContain('jasvi.admin.sidebarVisible.v2');
     expect(shell).toContain('saved === null ? false');
+    expect(shell).toContain('HOVER_EDGE_TRIGGER_X = 14');
     expect(shell).toContain('HOVER_HIDE_DELAY_MS = 250');
-    expect(shell).toContain('erp-sidebar-edge-trigger');
+    expect(shell).toContain("window.addEventListener('mousemove'");
+    expect(shell).toContain("window.addEventListener('mousedown'");
+    expect(shell).toContain('erp-sidebar-group-btn');
+    expect(shell).toContain('mainRef.current.scrollTop = 0');
     expect(css).toContain('grid-template-columns: 0 1fr');
-    expect(css).toContain('top: 0;\n  bottom: 0;');
     expect(css).toContain('width: 14px');
     expect(css).toContain('scrollbar-width: thin');
+    expect(css).toContain('erp-page-fullwidth');
   });
 
   it('Central Template Engine (20 canonical keys), TemplatesStudioModal, EmailPanel Outbox fix & WhatsappPanel Test WA are locked', () => {
@@ -378,6 +382,7 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(fin).toContain('FinancialStatementsView');
     expect(fin).toContain('AgingAnalysisView');
     expect(fin).toContain('SettlementsView');
+    expect(fin).not.toContain('WorkspaceSplitTemplate');
 
     const gl = readSrc('features/finance/components/GeneralLedgerView.tsx');
     expect(gl).toContain('/api/accounting/journal-entries/page');
@@ -393,6 +398,7 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(bnk).toContain('BankExpenseView');
     expect(bnk).toContain('PurchaseReconView');
     expect(bnk).toContain('ReconSupplierView');
+    expect(bnk).not.toContain('WorkspaceSplitTemplate');
 
     const bs = readSrc('features/banking/components/BankStatementView.tsx');
     expect(bs).toContain('sourceFileName');
