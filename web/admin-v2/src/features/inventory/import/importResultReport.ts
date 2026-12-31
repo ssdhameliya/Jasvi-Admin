@@ -17,6 +17,7 @@ export function downloadImportResultReport(moduleName: string, result: Execution
     ['Total Processed', result.total],
     ['Created / Imported', result.imported],
     ['Updated', result.updated],
+    ['Staged (Maker/Checker)', result.staged],
     ['Skipped', result.skipped],
     ['Failed', result.failed],
   ];

@@ -10,7 +10,7 @@ export type ImportModuleKey =
   | 'purchase_recon'
   | 'bank_statement';
 
-export type ImportMode = 'SKIP_EXISTING' | 'UPDATE_EXISTING' | 'UPDATE_NON_BLANK';
+export type ImportMode = 'UPDATE_NON_BLANK' | 'SKIP_EXISTING' | 'UPDATE_EXISTING';
 
 export type ImportFieldDataType = 'Date' | 'Number' | 'Boolean' | 'Email' | 'Phone' | 'Text';
 
@@ -29,14 +29,15 @@ export interface ImportModuleDef {
 }
 
 export const IMPORT_MODE_OPTIONS: ReadonlyArray<{ value: ImportMode; label: string }> = [
+  { value: 'UPDATE_NON_BLANK', label: 'Update non-blank fields (recommended)' },
   { value: 'SKIP_EXISTING', label: 'Skip existing records (create new only)' },
   { value: 'UPDATE_EXISTING', label: 'Update existing records (overwrite mapped)' },
-  { value: 'UPDATE_NON_BLANK', label: 'Update existing (non-blank cells only)' },
 ];
 
 const ITEM_FIELDS = [
   'item_code', 'description', 'category', 'brand', 'material', 'size', 'unit', 'hsn', 'gst',
-  'discount_percent', 'purchase_price', 'selling_price', 'remarks', 'opening_stock', 'minimum_stock', 'location',
+  'discount_percent', 'purchase_price', 'selling_price', 'remarks', 'opening_stock', 'minimum_stock',
+  'location', 'is_active',
 ] as const;
 
 const PARTY_FIELDS = [
@@ -63,7 +64,7 @@ const BANK_STATEMENT_FIELDS = [
   'transaction_date', 'value_date', 'description', 'reference', 'debit', 'credit', 'amount', 'direction', 'balance',
 ] as const;
 
-/** Exact mirror of Desktop ImportModuleRegistry.java (8 modules). */
+/** Mirror of Desktop ImportModuleRegistry.java (8 modules) + server TemplateExportService compatibility. */
 export const IMPORT_MODULES: readonly ImportModuleDef[] = [
   {
     key: 'items',
@@ -75,8 +76,8 @@ export const IMPORT_MODULES: readonly ImportModuleDef[] = [
     targetView: 'items',
     fields: ITEM_FIELDS,
     requiredFields: ['item_code', 'description', 'unit', 'hsn', 'remarks'],
-    guidance: 'item_code identifies the item to create, update or skip. Opening stock is preserved on existing items.',
-    exampleRow: ['ITEM-0001', 'MS Round Pipe', 'Pipe', 'Jasvi', 'Mild Steel', '25 mm', 'Nos', '73063000', '18', '0', '1200', '1500', 'Sample item', '0', '10', 'Main Warehouse'],
+    guidance: 'item_code identifies the item to create, update or skip. Opening stock is preserved on existing items. Active defaults to true when omitted.',
+    exampleRow: ['ITEM-0001', 'MS Round Pipe', 'Pipe', 'Jasvi', 'Mild Steel', '25 mm', 'Nos', '73063000', '18', '0', '1200', '1500', 'Sample item', '0', '10', 'Main Warehouse', 'true'],
   },
   {
     key: 'customers',
@@ -147,13 +148,13 @@ export const IMPORT_MODULES: readonly ImportModuleDef[] = [
     key: 'purchase_recon',
     label: 'Purchase Recon',
     desktopName: 'Purchase Recon',
-    desc: 'Import reconciliation invoices and auto-create missing Recon Suppliers.',
+    desc: 'Import reconciliation invoices across all matching sheets and auto-create missing Recon Suppliers.',
     icon: 'reconcile',
     tone: 'success',
     targetView: 'purchase-recon',
     fields: PURCHASE_RECON_FIELDS,
     requiredFields: ['supplier_name', 'supplier_invoice_no', 'invoice_date', 'invoice_value'],
-    guidance: 'Recon Supplier is matched by GSTIN first, then normalized name; duplicate invoice + FY rows are skipped by server.',
+    guidance: 'Recon Supplier is matched by GSTIN first, then normalized name; all matching worksheets in the workbook are scanned.',
     exampleRow: ['Shree Ram Engineering Works', '24APCPJ0791E1Z9', '25/26/61', '2026-07-28', '10620.00', '955.80', '955.80', '0.00', '12532.00'],
   },
   {
@@ -166,7 +167,7 @@ export const IMPORT_MODULES: readonly ImportModuleDef[] = [
     targetView: 'bank-statement',
     fields: BANK_STATEMENT_FIELDS,
     requiredFields: ['transaction_date', 'description'],
-    guidance: 'Provide either Debit/Credit columns or Amount + Direction (DR/CR). Source fingerprint protects against duplicates.',
+    guidance: 'Provide either Debit/Credit columns or Amount + Direction (DR/CR). SHA-256 fingerprint protects against duplicate imports.',
     exampleRow: ['2026-07-28', '2026-07-28', 'NEFT-INWARD-CUSTOMER-SETTLEMENT', 'UTR9928374829', '0.00', '50000.00', '50000.00', 'CR', '150000.00'],
   },
 ];
@@ -227,9 +228,7 @@ export function humanizeField(field: string): string {
     .filter(Boolean)
     .map((word) => {
       const lower = word.toLowerCase();
-      if (lower === 'gst' || lower === 'gstin' || lower === 'hsn' || lower === 'cgst' || lower === 'sgst' || lower === 'igst') {
-        return lower.toUpperCase();
-      }
+      if (['gst', 'gstin', 'hsn', 'cgst', 'sgst', 'igst'].includes(lower)) return lower.toUpperCase();
       return lower.charAt(0).toUpperCase() + lower.slice(1);
     })
     .join(' ');
@@ -239,21 +238,39 @@ export function normalizeHeader(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-/** Exact alias rules matching Desktop ImportMappingSupport.java. */
+/** Combined alias rules from Desktop ImportMappingSupport.java, SpreadsheetLayoutDetector.java & server TemplateExportService.java. */
 export function areKnownAliases(normalizedField: string, normalizedHeader: string): boolean {
   switch (normalizedField) {
+    case 'itemcode':
+      return ['sku', 'productcode', 'itemno', 'itemnumber', 'code'].includes(normalizedHeader);
+    case 'hsn':
+      return ['hsncode', 'hsnsac', 'hsnsaccode', 'sac', 'saccode'].includes(normalizedHeader);
+    case 'purchaseprice':
+      return ['purchaserate', 'costprice', 'buyingprice', 'purchasecost'].includes(normalizedHeader);
+    case 'sellingprice':
+      return ['salerate', 'sellingrate', 'mrp', 'price', 'salesprice', 'unitprice'].includes(normalizedHeader);
+    case 'minimumstock':
+      return ['minstock', 'reorderlevel', 'minqty', 'reorderqty'].includes(normalizedHeader);
+    case 'openingstock':
+      return ['opstock', 'initialstock', 'openingqty', 'stock'].includes(normalizedHeader);
+    case 'discountpercent':
+      return ['discount', 'disc', 'discpercent', 'discountrate'].includes(normalizedHeader);
     case 'gst':
-      return normalizedHeader === 'gstpercent' || normalizedHeader === 'gstrate' || normalizedHeader === 'taxrate';
+      return ['gstpercent', 'gstrate', 'tax', 'taxpercent', 'taxrate'].includes(normalizedHeader);
     case 'gstpercent':
-      return normalizedHeader === 'gst' || normalizedHeader === 'gstrate' || normalizedHeader === 'taxpercent';
+      return ['gst', 'gstrate', 'tax', 'taxpercent', 'taxrate'].includes(normalizedHeader);
     case 'partycode':
-      return normalizedHeader === 'customercode' || normalizedHeader === 'suppliercode' || normalizedHeader === 'partyid';
+      return ['customercode', 'suppliercode', 'partyid', 'vendorcode'].includes(normalizedHeader);
+    case 'name':
+      return ['customer', 'supplier', 'customername', 'suppliername', 'partyname', 'vendorname'].includes(normalizedHeader);
     case 'description':
-      return normalizedHeader === 'itemname' || normalizedHeader === 'name' || normalizedHeader === 'narration' || normalizedHeader === 'particulars' || normalizedHeader === 'details';
+      return ['itemname', 'itemdescription', 'name', 'narration', 'particulars', 'details'].includes(normalizedHeader);
+    case 'remarks':
+      return ['note', 'notes', 'comment', 'comments', 'itemremarks', 'remark'].includes(normalizedHeader);
     case 'invoiceno':
-      return normalizedHeader === 'billno' || normalizedHeader === 'documentno' || normalizedHeader === 'invoicenumber';
+      return ['invoice', 'billno', 'documentno', 'invoicenumber', 'saleno', 'purchaseno', 'invno'].includes(normalizedHeader);
     case 'invoicedate':
-      return normalizedHeader === 'billdate' || normalizedHeader === 'documentdate';
+      return ['billdate', 'documentdate', 'date', 'invdate'].includes(normalizedHeader);
     case 'suppliername':
       return ['tradelegalname', 'tradename', 'legalname', 'supplier', 'suppliername'].includes(normalizedHeader);
     case 'suppliergstin':
@@ -261,7 +278,7 @@ export function areKnownAliases(normalizedField: string, normalizedHeader: strin
     case 'supplierinvoiceno':
       return ['invoicenumber', 'invoiceno', 'billno', 'supplierinvoiceno'].includes(normalizedHeader);
     case 'taxablevalue':
-      return normalizedHeader === 'taxablevalue' || normalizedHeader === 'taxableamount';
+      return ['taxablevalue', 'taxableamount'].includes(normalizedHeader);
     case 'cgst':
       return ['centraltax', 'cgst', 'cgstamount'].includes(normalizedHeader);
     case 'sgst':
@@ -271,11 +288,11 @@ export function areKnownAliases(normalizedField: string, normalizedHeader: strin
     case 'invoicevalue':
       return ['invoicevalue', 'invoicetotal', 'totalinvoicevalue'].includes(normalizedHeader);
     case 'isactive':
-      return normalizedHeader === 'active' || normalizedHeader === 'status';
+      return ['active', 'status'].includes(normalizedHeader);
     case 'transactiondate':
       return ['transactiondate', 'date', 'txndate', 'paymentdate', 'postingdate'].includes(normalizedHeader);
     case 'valuedate':
-      return normalizedHeader === 'valuedate' || normalizedHeader === 'valdate';
+      return ['valuedate', 'valdate'].includes(normalizedHeader);
     case 'reference':
       return ['chqrefno', 'referenceno', 'utr', 'chequeno', 'refno', 'chqno'].includes(normalizedHeader);
     case 'debit':
@@ -283,7 +300,7 @@ export function areKnownAliases(normalizedField: string, normalizedHeader: strin
     case 'credit':
       return ['credit', 'creditamount', 'deposit', 'depositamt', 'cr'].includes(normalizedHeader);
     case 'amount':
-      return normalizedHeader === 'amount' || normalizedHeader === 'txnamount';
+      return ['amount', 'txnamount'].includes(normalizedHeader);
     case 'direction':
       return ['drcr', 'debitcredit', 'type', 'crdr'].includes(normalizedHeader);
     case 'balance':
@@ -311,21 +328,37 @@ export function areKnownAliases(normalizedField: string, normalizedHeader: strin
   }
 }
 
+/**
+ * Two-pass auto-mapping (prevents weaker aliases from shadowing exact matches):
+ * Pass 1: exact normalized matches (e.g. `description` claims `description`, not `name`).
+ * Pass 2: alias matches on remaining unclaimed columns.
+ */
 export function autoMapColumns(domainFields: readonly string[], headers: readonly string[]): Record<string, string> {
   const result: Record<string, string> = {};
   const normalizedHeaders = headers.map((raw) => ({ raw, norm: normalizeHeader(raw) }));
+  const claimedHeaders = new Set<string>();
+
+  // Pass 1: exact matches
   for (const field of domainFields) {
     const nf = normalizeHeader(field);
-    const exact = normalizedHeaders.find((h) => h.norm === nf);
+    const exact = normalizedHeaders.find((h) => !claimedHeaders.has(h.raw) && h.norm === nf);
     if (exact) {
       result[field] = exact.raw;
-      continue;
-    }
-    const alias = normalizedHeaders.find((h) => areKnownAliases(nf, h.norm));
-    if (alias) {
-      result[field] = alias.raw;
+      claimedHeaders.add(exact.raw);
     }
   }
+
+  // Pass 2: alias matches for remaining unmapped fields
+  for (const field of domainFields) {
+    if (result[field]) continue;
+    const nf = normalizeHeader(field);
+    const alias = normalizedHeaders.find((h) => !claimedHeaders.has(h.raw) && areKnownAliases(nf, h.norm));
+    if (alias) {
+      result[field] = alias.raw;
+      claimedHeaders.add(alias.raw);
+    }
+  }
+
   return result;
 }
 
