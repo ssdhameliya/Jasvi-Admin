@@ -6,11 +6,14 @@ import { ErrorBoundary } from './components/erp/ErrorBoundary';
 import { AuthProvider, useAuth, type AuthSession } from './core/auth/permissions';
 import { GlobalSearchModal } from './components/erp/GlobalSearchModal';
 import { NotificationCenterModal } from './components/erp/NotificationCenterModal';
+import { ModalFrame } from './components/erp/dialogs/ErpModals';
+import type { ActionMenuItem } from './components/erp/ActionMenu';
 import {
   fetchEffectiveSession,
   getStoredToken,
   logoutSession,
   setStoredToken,
+  type LicenseStatusDto,
   type LoginUserPayload,
 } from './core/auth/authApi';
 import { apiRequest, configureHttpClient } from './core/api/httpClient';
@@ -20,8 +23,10 @@ import { WorkspaceTabsProvider, useWorkspaceTabs } from './core/navigation/works
 import { DeepLinkProvider, parseHashRoute, writeHashRoute, type DeepLinkView } from './core/navigation/deepLinkRouter';
 import { useGlobalShortcuts } from './core/keyboard/shortcuts';
 import { LoginPage } from './features/auth/LoginPage';
+import { LicenseActivationModal } from './features/auth/AuthDialogs';
 import { ReauthModal } from './features/auth/ReauthModal';
 import { StartupSplash, type StartupProbeResult } from './features/auth/StartupSplash';
+import type { MakerCheckerSummaryDto } from './core/api/governanceTypes';
 import type { SaleDto } from './features/sales/SalesRegisterPage';
 import type { PurchaseDto } from './features/purchases/PurchasesRegisterPage';
 
@@ -55,6 +60,7 @@ const BankingReconPage = lazy(() => import('./features/banking/BankingReconPage'
 const ComplianceTallyPage = lazy(() => import('./features/compliance/ComplianceTallyPage').then((m) => ({ default: m.ComplianceTallyPage })));
 const CollabAiPage = lazy(() => import('./features/collab/CollabAiPage').then((m) => ({ default: m.CollabAiPage })));
 const SuperAdminPage = lazy(() => import('./features/superadmin/SuperAdminPage').then((m) => ({ default: m.SuperAdminPage })));
+const RemindersPage = lazy(() => import('./features/reminders/RemindersPage').then((m) => ({ default: m.RemindersPage })));
 
 type AppView =
   | 'dashboard'
@@ -98,6 +104,9 @@ type AppView =
   | 'backup-restore'
   | 'diagnostics'
   | 'downloads'
+  | 'reminders'
+  | 'remote-access'
+  | 'server-telemetry'
   | 'superadmin'
   | 'settings'
   | 'masters'
@@ -134,7 +143,10 @@ function AuthenticatedShell({
   const [uiKitSubView, setUiKitSubView] = useState('register');
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [licenseOpen, setLicenseOpen] = useState(false);
   const { pushToast } = useToast();
+  const qc = useQueryClient();
   const { hydrateFromServer } = useSettings();
   const { tabs, activateTab } = useWorkspaceTabs();
   const { isSuperAdmin, isAdmin, hasPermission } = useAuth();
@@ -181,9 +193,31 @@ function AuthenticatedShell({
       (await apiRequest<Record<string, number>>('/api/insights/shell-counts', { signal })).data,
   });
 
+  const mcSummary = useQuery({
+    queryKey: ['maker-checker', 'summary', 'shell'],
+    refetchInterval: 30_000,
+    enabled: isAdmin || hasPermission('SETTINGS.VIEW') || hasPermission('USER_ACCESS.VIEW'),
+    queryFn: async ({ signal }) =>
+      (await apiRequest<MakerCheckerSummaryDto>('/api/maker-checker/summary', { signal })).data,
+  });
+
+  const profileMeta = useQuery({
+    queryKey: ['profile', 'avatar-meta'],
+    staleTime: 60_000,
+    queryFn: async ({ signal }) =>
+      (await apiRequest<{ avatarData?: string }>('/api/profile', { signal })).data,
+  });
+
+  const licenseQuery = useQuery({
+    queryKey: ['license', 'status'],
+    enabled: licenseOpen,
+    queryFn: async ({ signal }) =>
+      (await apiRequest<LicenseStatusDto>('/api/license/status', { signal })).data ?? null,
+  });
+
   const navItems = useMemo<NavItem[]>(() => {
     const canView = (id: AppView): boolean => {
-      if (id === 'superadmin') return isSuperAdmin;
+      if (id === 'superadmin' || id === 'remote-access' || id === 'server-telemetry') return isSuperAdmin;
       if (id === 'access' || id === 'settings' || id === 'governance' || id === 'audit-trail' || id === 'automation' || id === 'backup-restore' || id === 'diagnostics' || id === 'maker-checker') {
         return isAdmin || hasPermission('SETTINGS.VIEW') || hasPermission('USER_ACCESS.VIEW');
       }
@@ -193,7 +227,8 @@ function AuthenticatedShell({
     // Exact 1:1 Jasvi-Desktop Dashboard.fxml sidebar hierarchy:
     // direct top-level links + collapsible parent accordion groups (no nested page sub-sidebars).
     const all: NavItem[] = [
-      { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', badge: shellCounts.data?.notifications },
+      { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+      { id: 'reminders', label: 'Reminder Center', icon: 'clock', badge: shellCounts.data?.reminders },
       { id: 'sales', label: 'Sales Register', group: 'Sales', icon: 'sales' },
       { id: 'sale-editor', label: 'Create Sale', group: 'Sales', icon: 'create' },
       { id: 'sales-returns', label: 'Sales Return Register', group: 'Sales', icon: 'return' },
@@ -226,19 +261,49 @@ function AuthenticatedShell({
       { id: 'customers', label: 'CRM / Customers', icon: 'customer' },
       { id: 'suppliers', label: 'HRM / Suppliers', icon: 'supplier' },
       { id: 'downloads', label: 'Downloads', icon: 'export' },
-      { id: 'maker-checker', label: 'Maker / Checker Queue', icon: 'makerChecker' },
-      { id: 'access', label: 'User Access', icon: 'userCheck', badge: shellCounts.data?.reminders },
+      { id: 'maker-checker', label: 'Maker / Checker Queue', icon: 'makerChecker', badge: mcSummary.data?.totalPending },
+      { id: 'access', label: 'User Access', icon: 'userCheck' },
       { id: 'audit-trail', label: 'Audit Trail', icon: 'audit' },
       { id: 'diagnostics', label: 'System Diagnostics', icon: 'diagnostic' },
       { id: 'collab', label: 'Communication & AI', icon: 'ai' },
       { id: 'settings', label: 'Settings', icon: 'settings' },
       { id: 'backup-restore', label: 'Backup & Restore', icon: 'database' },
       { id: 'superadmin', label: 'Super Admin & Cloud', icon: 'company' },
+      { id: 'remote-access', label: 'Remote Branch Gateway', icon: 'transfer' },
+      { id: 'server-telemetry', label: 'Server Telemetry', icon: 'activity' },
       { id: 'profile', label: session.displayName, icon: 'customer' },
       { id: 'ui-kit', label: 'UI Kit Sandbox', icon: 'layers' },
     ];
     return all.filter((item) => canView(item.id as AppView));
-  }, [session.displayName, shellCounts.data, isSuperAdmin, isAdmin, hasPermission]);
+  }, [session.displayName, shellCounts.data, mcSummary.data?.totalPending, isSuperAdmin, isAdmin, hasPermission]);
+
+  const userMenuItems = useMemo<ActionMenuItem[]>(() => {
+    const items: ActionMenuItem[] = [];
+    if (isSuperAdmin) {
+      items.push({ id: 'sa-registry', label: 'Master Client Registry', icon: 'company', onSelect: () => navigateView('superadmin') });
+    }
+    items.push(
+      { id: 'my-profile', label: 'My Profile', icon: 'customer', dividerBefore: isSuperAdmin, onSelect: () => navigateView('profile') },
+      { id: 'settings', label: 'Settings', icon: 'settings', onSelect: () => navigateView('settings') },
+      { id: 'backup-restore', label: 'Backup & Restore', icon: 'database', onSelect: () => navigateView('backup-restore') },
+      { id: 'downloads', label: 'Downloads & Transfers', icon: 'export', onSelect: () => navigateView('downloads') },
+      ...(isSuperAdmin
+        ? [
+            { id: 'remote-gateway', label: 'Remote Branch Gateway...', icon: 'transfer' as const, onSelect: () => navigateView('remote-access') },
+            { id: 'telemetry', label: 'Server Telemetry', icon: 'activity' as const, onSelect: () => navigateView('server-telemetry') },
+          ]
+        : []),
+      { id: 'reminders', label: 'Reminder Center', icon: 'clock', onSelect: () => navigateView('reminders') },
+      ...(isAdmin || hasPermission('USER_ACCESS.VIEW')
+        ? [{ id: 'user-access', label: 'User Access', icon: 'userCheck' as const, onSelect: () => navigateView('access') }]
+        : []),
+      { id: 'data-import', label: 'Data Import', icon: 'import', onSelect: () => navigateView('import') },
+      { id: 'subscription', label: 'Subscription & Licensing', icon: 'key', dividerBefore: true, onSelect: () => setLicenseOpen(true) },
+      { id: 'change-password', label: 'Change Password', icon: 'lock', onSelect: () => navigateView('profile') },
+      { id: 'logout', label: 'Logout', icon: 'logout', dividerBefore: true, onSelect: onLogout }
+    );
+    return items;
+  }, [isSuperAdmin, isAdmin, hasPermission, navigateView, onLogout]);
 
   const shortcuts = useMemo(
     () => ({
@@ -260,8 +325,23 @@ function AuthenticatedShell({
       activeNavId={activeView}
       onSelectNav={(id) => navigateView(id as AppView)}
       onOpenSearch={shortcuts.onSearch}
+      onNewSale={() => { setEditingSale(undefined); navigateView('sale-editor'); }}
+      onOpenReminders={() => navigateView('reminders')}
       onOpenNotifications={() => setNotifOpen(true)}
+      onOpenEmailCenter={() => navigateView('collab')}
+      onOpenDiagnostics={isAdmin || hasPermission('SETTINGS.VIEW') ? () => navigateView('diagnostics') : undefined}
+      onOpenMakerChecker={isAdmin || hasPermission('SETTINGS.VIEW') ? () => navigateView('maker-checker') : undefined}
+      onOpenShortcuts={() => setShortcutsOpen(true)}
       notificationCount={shellCounts.data?.notifications ?? 0}
+      reminderCount={shellCounts.data?.reminders ?? 0}
+      emailCount={shellCounts.data?.emails ?? 0}
+      makerCheckerCount={mcSummary.data?.totalPending ?? 0}
+      userMenu={{
+        displayName: session.displayName,
+        username: session.username,
+        avatarData: profileMeta.data?.avatarData ?? null,
+        menuItems: userMenuItems,
+      }}
     >
       <Suspense fallback={LOADING_FALLBACK}>
         {activeView === 'dashboard' ? <DashboardPage /> : null}
@@ -297,19 +377,37 @@ function AuthenticatedShell({
         {activeView === 'collab' ? <CollabAiPage /> : null}
         {activeView === 'maker-checker' ? <MakerCheckerPage /> : null}
         {activeView === 'downloads' ? <DownloadsPage /> : null}
+        {activeView === 'reminders' ? <RemindersPage /> : null}
         {activeView === 'governance' || activeView === 'audit-trail' ? <GovernancePage key="AUDIT" initialTab="AUDIT" /> : null}
         {activeView === 'automation' ? <GovernancePage key="AUTOMATION" initialTab="AUTOMATION" /> : null}
         {activeView === 'backup-restore' ? <GovernancePage key="BACKUPS" initialTab="BACKUPS" /> : null}
         {activeView === 'diagnostics' ? <GovernancePage key="DIAGNOSTICS" initialTab="DIAGNOSTICS" /> : null}
-        {activeView === 'superadmin' ? <SuperAdminPage /> : null}
+        {activeView === 'superadmin' ? <SuperAdminPage key="CLIENTS" initialView="CLIENTS" /> : null}
+        {activeView === 'remote-access' ? <SuperAdminPage key="REMOTE" initialView="REMOTE" /> : null}
+        {activeView === 'server-telemetry' ? <SuperAdminPage key="TELEMETRY" initialView="TELEMETRY" /> : null}
         {activeView === 'settings' ? <SettingsPage /> : null}
         {activeView === 'masters' ? <MasterDataPage /> : null}
         {activeView === 'access' ? <UserAccessPage /> : null}
-        {activeView === 'profile' ? <ProfilePage onLogout={onLogout} /> : null}
+        {activeView === 'profile' ? <ProfilePage onLogout={onLogout} onAvatarChanged={() => void qc.invalidateQueries({ queryKey: ['profile', 'avatar-meta'] })} /> : null}
         {activeView === 'ui-kit' ? <UiKitPage activeView={uiKitSubView} onSelectView={setUiKitSubView} /> : null}
       </Suspense>
       <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
       <NotificationCenterModal open={notifOpen} onClose={() => setNotifOpen(false)} />
+      <LicenseActivationModal
+        open={licenseOpen}
+        license={licenseQuery.data ?? null}
+        onRefreshed={() => void qc.invalidateQueries({ queryKey: ['license', 'status'] })}
+        onClose={() => setLicenseOpen(false)}
+      />
+      <ModalFrame open={shortcutsOpen} title="Keyboard Shortcuts" icon="key" size="sm" onClose={() => setShortcutsOpen(false)}>
+        <div className="space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-2"><span>Global Search</span><span className="erp-mono font-bold">Ctrl + K</span></div>
+          <div className="flex items-center justify-between gap-2"><span>Toggle Sidebar Pin</span><span className="erp-mono font-bold">Ctrl + B</span></div>
+          <div className="flex items-center justify-between gap-2"><span>Open Settings</span><span className="erp-mono font-bold">Ctrl + ,</span></div>
+          <div className="flex items-center justify-between gap-2"><span>Switch Workspace Tab</span><span className="erp-mono font-bold">Ctrl + 1..9</span></div>
+          <div className="flex items-center justify-between gap-2"><span>Close Active Modal</span><span className="erp-mono font-bold">Esc</span></div>
+        </div>
+      </ModalFrame>
     </AppShell>
   );
 }

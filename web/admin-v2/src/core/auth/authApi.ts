@@ -159,17 +159,19 @@ export interface SetupStatusDto {
 
 export interface LicenseStatusDto {
   status?: string;
-  plan?: string;
+  licenseKey?: string;
   companyName?: string;
+  companyCode?: string;
   machineId?: string;
-  maxSeats?: number;
-  activeSeats?: number;
-  expiresAt?: string;
+  currentMachineId?: string;
+  tier?: string;
+  maxUsers?: number;
+  validUntil?: string;
   daysRemaining?: number;
-  writeAllowed?: boolean;
   isWriteAllowed?: boolean;
-  deploymentMode?: string;
+  writeAllowed?: boolean;
   message?: string;
+  features?: string;
 }
 
 /** Exact server shape: List<AuthDtos.EffectivePermission> */

@@ -409,4 +409,47 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(comp).toContain('/api/gst/reconciliation/');
     expect(comp).toContain('/api/gst/gstr3b/');
   });
+
+  it('ProfilePage, RemindersPage, AppShell menuUser, SuperAdminPage, LicenseStatusDto & UserAccessPage match Desktop v12.0.24', () => {
+    const profile = readSrc('features/profile/ProfilePage.tsx');
+    expect(profile).toContain('rowVersion');
+    expect(profile).toContain('/api/profile/avatar');
+    expect(profile).toContain('changeOwnPassword');
+    expect(profile).toContain('setStoredToken');
+
+    const shell = readSrc('components/layout/AppShell.tsx');
+    expect(shell).toContain('New Sale');
+    expect(shell).toContain('Reminder Center');
+    expect(shell).toContain('userMenu');
+
+    const app = readSrc('App.tsx');
+    expect(app).toContain('Master Client Registry');
+    expect(app).toContain('Remote Branch Gateway');
+    expect(app).toContain('RemindersPage');
+    expect(app).toContain('Subscription & Licensing');
+    expect(app).not.toContain("{ id: 'access', label: 'User Access', icon: 'userCheck', badge: shellCounts.data?.reminders }");
+    expect(app).not.toContain("{ id: 'dashboard', label: 'Dashboard', icon: 'dashboard', badge: shellCounts.data?.notifications }");
+
+    const reminders = readSrc('features/reminders/RemindersPage.tsx');
+    expect(reminders).toContain('/api/insights/reminders');
+
+    const sa = readSrc('features/superadmin/SuperAdminPage.tsx');
+    expect(sa).toContain('company_name');
+    expect(sa).toContain('machine_id');
+    expect(sa).toContain('/api/license/registry/clients');
+    expect(sa).not.toContain('WorkspaceSplitTemplate');
+
+    const auth = readSrc('core/auth/authApi.ts');
+    expect(auth).toContain('tier?: string');
+    expect(auth).toContain('maxUsers?: number');
+    expect(auth).toContain('validUntil?: string');
+
+    const ua = readSrc('features/access/UserAccessPage.tsx');
+    expect(ua).toContain('/api/admin/permissions/set');
+    expect(ua).toContain('p.allowed');
+
+    const upd = readSrc('features/settings/panels/UpdatesPanel.tsx');
+    expect(upd).toContain('/api/license/status');
+    expect(upd).toContain('LicenseActivationModal');
+  });
 });
