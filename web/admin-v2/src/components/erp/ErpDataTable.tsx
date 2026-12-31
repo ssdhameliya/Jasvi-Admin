@@ -9,6 +9,7 @@ import {
   type VisibilityState,
 } from '@tanstack/react-table';
 import { Columns3, Download } from 'lucide-react';
+import { computeDynamicColumnWidths, isActionColumn, type DynamicColumnInput } from '../../core/ui/dynamicTableLayout';
 import { ErpButton } from './ErpControls';
 import { Classy3DEmptyState, Classy3DTableSkeleton } from './Classy3DLoading';
 
@@ -66,7 +67,28 @@ export function ErpDataTable<TData extends { id: string | number }>({
   const [colPickerPos, setColPickerPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const colBtnRef = useRef<HTMLDivElement | null>(null);
   const colPopRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const [viewportWidth, setViewportWidth] = useState<number>(0);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const update = () => {
+      const next = Math.floor(el.clientWidth);
+      if (next > 0) {
+        setViewportWidth((prev) => (Math.abs(prev - next) >= 2 ? next : prev));
+      }
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!showColPicker) return;
@@ -136,6 +158,16 @@ export function ErpDataTable<TData extends { id: string | number }>({
   const rangeStart = total === 0 || data.length === 0 ? 0 : (page - 1) * pageSize + 1;
   const rangeEnd = total === 0 || data.length === 0 ? 0 : Math.min(total, rangeStart + data.length - 1);
   const selectedCount = Object.values(rowSelection).filter(Boolean).length;
+  const visibleCols = table.getVisibleLeafColumns();
+  const dynamicInputs: DynamicColumnInput[] = visibleCols.map((col) => {
+    const meta = col.columnDef.meta as ErpColumnMeta | undefined;
+    return {
+      id: col.id,
+      header: typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id,
+      weightHint: meta?.widthPercent,
+    };
+  });
+  const dynamicLayout = viewportWidth > 0 ? computeDynamicColumnWidths(dynamicInputs, viewportWidth) : null;
 
   return (
     <div className="erp-table-card">
@@ -192,13 +224,22 @@ export function ErpDataTable<TData extends { id: string | number }>({
         </div>
       </div>
 
-      <div className="erp-table-scroll">
+      <div ref={scrollRef} className="erp-table-scroll">
         {isLoading && table.getRowModel().rows.length > 0 ? <div className="erp-table-refresh-bar" aria-hidden="true" /> : null}
-        <table className="erp-table">
+        <table
+          className={`erp-table${dynamicLayout ? ' erp-table-dynamic' : ''}`}
+          style={dynamicLayout?.requiresScroll ? { width: `${dynamicLayout.totalWidth}px`, minWidth: '100%' } : undefined}
+        >
           <colgroup>
-            {table.getVisibleLeafColumns().map((col) => {
+            {visibleCols.map((col, idx) => {
+              const px = dynamicLayout?.widths[idx];
               const meta = col.columnDef.meta as ErpColumnMeta | undefined;
-              return <col key={col.id} style={meta?.widthPercent ? { width: `${meta.widthPercent}%` } : undefined} />;
+              const style = px !== undefined
+                ? { width: `${px}px` }
+                : meta?.widthPercent
+                  ? { width: `${meta.widthPercent}%` }
+                  : undefined;
+              return <col key={col.id} style={style} />;
             })}
           </colgroup>
           <thead>
@@ -206,14 +247,14 @@ export function ErpDataTable<TData extends { id: string | number }>({
               <tr key={hg.id}>
                 {hg.headers.map((header) => {
                   const meta = header.column.columnDef.meta as ErpColumnMeta | undefined;
-                  const alignClass =
-                    meta?.align === 'right'
-                      ? 'erp-table-align-right'
-                      : meta?.align === 'center'
-                        ? 'erp-table-align-center'
-                        : '';
+                  const headerLabel = typeof header.column.columnDef.header === 'string' ? header.column.columnDef.header : header.column.id;
+                  const isAct = isActionColumn(header.column.id, headerLabel);
+                  const alignClass = [
+                    meta?.align === 'right' ? 'erp-table-align-right' : meta?.align === 'center' ? 'erp-table-align-center' : '',
+                    isAct ? 'erp-table-col-actions' : '',
+                  ].filter(Boolean).join(' ');
                   return (
-                    <th key={header.id} className={alignClass}>
+                    <th key={header.id} className={alignClass} title={headerLabel}>
                       {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
                     </th>
                   );
@@ -266,14 +307,16 @@ export function ErpDataTable<TData extends { id: string | number }>({
                 >
                   {row.getVisibleCells().map((cell) => {
                     const meta = cell.column.columnDef.meta as ErpColumnMeta | undefined;
-                    const alignClass =
-                      meta?.align === 'right'
-                        ? 'erp-table-align-right'
-                        : meta?.align === 'center'
-                          ? 'erp-table-align-center'
-                          : '';
+                    const headerLabel = typeof cell.column.columnDef.header === 'string' ? cell.column.columnDef.header : cell.column.id;
+                    const isAct = isActionColumn(cell.column.id, headerLabel);
+                    const alignClass = [
+                      meta?.align === 'right' ? 'erp-table-align-right' : meta?.align === 'center' ? 'erp-table-align-center' : '',
+                      isAct ? 'erp-table-col-actions' : '',
+                    ].filter(Boolean).join(' ');
+                    const rawVal = cell.getValue();
+                    const cellTitle = !isAct && (typeof rawVal === 'string' || typeof rawVal === 'number') ? String(rawVal) : undefined;
                     return (
-                      <td key={cell.id} className={alignClass}>
+                      <td key={cell.id} className={alignClass} title={cellTitle}>
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>
                     );

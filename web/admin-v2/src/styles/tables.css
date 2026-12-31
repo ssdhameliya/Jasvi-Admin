@@ -30,6 +30,11 @@
   font-size: 0.84rem;
 }
 
+.erp-table.erp-table-dynamic {
+  width: 100%;
+  table-layout: fixed;
+}
+
 .erp-table thead {
   background: var(--bg-table-header);
   position: sticky;
@@ -38,23 +43,59 @@
 }
 
 .erp-table th {
-  padding: 0.7rem 0.75rem;
+  padding: 0.65rem 0.55rem;
   text-align: left;
   font-weight: 600;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   letter-spacing: 0.02em;
+  line-height: 1.22;
   text-transform: uppercase;
   color: var(--text-secondary);
   border-bottom: 1px solid var(--border-strong);
   white-space: nowrap;
 }
 
+.erp-table.erp-table-dynamic th {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
 .erp-table td {
-  padding: 0.65rem 0.75rem;
+  padding: 0.6rem 0.55rem;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
   vertical-align: middle;
   white-space: nowrap;
+}
+
+.erp-table.erp-table-dynamic td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.erp-table.erp-table-dynamic th.erp-table-col-actions,
+.erp-table.erp-table-dynamic td.erp-table-col-actions {
+  position: sticky;
+  right: 0;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+  z-index: 1;
+  background: var(--bg-surface);
+  box-shadow: -1px 0 0 var(--border-subtle);
+}
+
+.erp-table.erp-table-dynamic thead th.erp-table-col-actions {
+  z-index: 3;
+  background: var(--bg-table-header);
+}
+
+.erp-table.erp-table-dynamic tbody tr:nth-child(even) td.erp-table-col-actions {
+  background: var(--bg-table-stripe);
+}
+
+.erp-table.erp-table-dynamic tbody tr:hover td.erp-table-col-actions {
+  background: var(--bg-table-row-hover);
 }
 
 .erp-table td.erp-cell-wrap {
