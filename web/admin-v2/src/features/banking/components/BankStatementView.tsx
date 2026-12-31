@@ -869,7 +869,15 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
         const extraLinks = (tx.linkedAllocations ?? []).length;
         return ref ? (
           <div className="flex items-center gap-1">
-            <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ reference: ref, source: 'Bank Statement' })}>
+            <ErpButton
+              size="sm"
+              roleVariant="ghost"
+              onClick={() => openDeepLink({
+                moduleKey: tx.linkedTargetType || (tx.financeVoucherNo ? 'BANK_ENTRY' : undefined),
+                reference: ref,
+                source: 'Bank Statement',
+              })}
+            >
               <span className="erp-mono erp-fg-primary font-semibold">{ref}</span>
             </ErpButton>
             {extraLinks > 1 ? (

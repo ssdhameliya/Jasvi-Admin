@@ -112,13 +112,13 @@ export function EnquiriesPage() {
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { hasPermission } = useAuth();
+  const { hasPermission, isAdmin } = useAuth();
   const { getSetting } = useSettings();
   const companyName = getSetting('company.name', '');
 
-  const canUpdateStatus = hasPermission('QUOTATION.EDIT') || hasPermission('QUOTATION.CREATE') || hasPermission('SALES.EDIT');
-  const canConvert = hasPermission('QUOTATION.CREATE');
-  const canComms = hasPermission('COMMUNICATION.CREATE');
+  const canUpdateStatus = isAdmin || hasPermission('QUOTATION.EDIT') || hasPermission('QUOTATION.CREATE') || hasPermission('SALES.EDIT');
+  const canConvert = isAdmin || hasPermission('QUOTATION.CREATE');
+  const canComms = isAdmin || hasPermission('COMMUNICATION.CREATE');
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 280);
@@ -458,9 +458,14 @@ export function EnquiriesPage() {
           },
         ] : []}
         dockActions={inspected ? [
-          ...(canConvert && inspected.enquiryType !== 'FEEDBACK' ? [{ id: 'pq', label: 'Convert to Quotation', icon: 'quotation' as const, roleVariant: 'primary' as const, onClick: () => void startConvertFlow(inspected) }] : []),
-          ...(canComms ? [{ id: 'em', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, onClick: () => setEmailRow(inspected) }] : []),
-          ...(canComms ? [{ id: 'wa', label: 'WhatsApp', icon: 'whatsapp' as const, roleVariant: 'save' as const, onClick: () => setWaRow(inspected) }] : []),
+          ...(inspected.enquiryType !== 'FEEDBACK' ? [
+            inspected.convertedQuotationNo
+              ? { id: 'oq', label: `Open Quotation (${inspected.convertedQuotationNo})`, icon: 'link' as const, roleVariant: 'primary' as const, onClick: () => openDeepLink({ moduleKey: 'QUOTATION', reference: inspected.convertedQuotationNo, source: 'Enquiry Inspector' }) }
+              : { id: 'pq', label: 'Convert to Quotation', icon: 'quotation' as const, roleVariant: 'primary' as const, disabled: !canConvert, onClick: () => void startConvertFlow(inspected) },
+          ] : []),
+          { id: 'saveSt', label: 'Save Status & Notes', icon: 'save', roleVariant: 'save', disabled: !canUpdateStatus || statusMut.isPending, onClick: () => statusMut.mutate({ row: inspected, ...workflowDraft }) },
+          { id: 'em', label: 'Email', icon: 'email', roleVariant: 'comms', disabled: !canComms, onClick: () => setEmailRow(inspected) },
+          { id: 'wa', label: 'WhatsApp', icon: 'whatsapp', roleVariant: 'save', disabled: !canComms, onClick: () => setWaRow(inspected) },
           { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspected(null) },
         ] : []}
       />

@@ -159,6 +159,7 @@ export function LiveOperationModal({
   logs = [],
   statusLabel,
   failed = false,
+  onRetry,
   onCancel,
   onClose,
   children,
@@ -172,6 +173,7 @@ export function LiveOperationModal({
   logs?: readonly string[];
   statusLabel?: string;
   failed?: boolean;
+  onRetry?: () => void;
   onCancel?: () => void;
   onClose: () => void;
   children?: ReactNode;
@@ -208,9 +210,16 @@ export function LiveOperationModal({
             Cancel
           </ErpButton>
         ) : (
-          <ErpButton roleVariant={failed ? 'delete' : stage === 3 ? 'save' : 'secondary'} onClick={onClose}>
-            {stage === 3 ? 'Done' : 'Close'}
-          </ErpButton>
+          <div className="flex items-center gap-2">
+            {failed && onRetry ? (
+              <ErpButton roleVariant="primary" icon="refresh" onClick={onRetry}>
+                Retry
+              </ErpButton>
+            ) : null}
+            <ErpButton roleVariant={failed ? 'delete' : stage === 3 ? 'save' : 'secondary'} onClick={onClose}>
+              {failed ? 'Close' : stage === 3 ? 'Done' : 'Close'}
+            </ErpButton>
+          </div>
         )
       }
     >
@@ -275,6 +284,8 @@ export interface InspectorDockAction {
   label: string;
   icon: IconKey;
   roleVariant: Parameters<typeof ErpButton>[0]['roleVariant'];
+  disabled?: boolean;
+  title?: string;
   onClick: () => void;
 }
 
@@ -288,6 +299,7 @@ export function DocumentInspectionModal({
   overviewCards,
   tabs,
   dockActions,
+  initialTabId,
   onCopyNumber,
   onClose,
 }: {
@@ -300,14 +312,15 @@ export function DocumentInspectionModal({
   overviewCards: readonly InspectorOverviewCard[];
   tabs: readonly InspectorTab[];
   dockActions: readonly InspectorDockAction[];
+  initialTabId?: string;
   onCopyNumber?: () => void;
   onClose: () => void;
 }) {
-  const [activeTabId, setActiveTabId] = useState<string>(tabs[0]?.id ?? '');
+  const [activeTabId, setActiveTabId] = useState<string>(initialTabId || (tabs[0]?.id ?? ''));
   useEffect(() => {
-    setActiveTabId(tabs[0]?.id ?? '');
+    setActiveTabId(initialTabId || (tabs[0]?.id ?? ''));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docNumber]);
+  }, [docNumber, open, initialTabId]);
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
 
   return (
@@ -321,7 +334,15 @@ export function DocumentInspectionModal({
       footer={
         <div className="erp-dock" style={{ width: '100%' }}>
           {dockActions.map((act) => (
-            <ErpButton key={act.id} roleVariant={act.roleVariant} size="sm" icon={act.icon} onClick={act.onClick}>
+            <ErpButton
+              key={act.id}
+              roleVariant={act.roleVariant}
+              size="sm"
+              icon={act.icon}
+              disabled={act.disabled}
+              title={act.title}
+              onClick={act.onClick}
+            >
               {act.label}
             </ErpButton>
           ))}

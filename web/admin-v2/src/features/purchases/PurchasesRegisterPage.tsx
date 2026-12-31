@@ -118,8 +118,9 @@ function isReturnEligiblePurchase(row: PurchaseDto, settlement?: ReturnSettlemen
   const ps = (row.paymentStatus ?? '').toUpperCase();
   const isFullyPaid = ps === 'PAID' || ps === 'SETTLED' || (total > 0 && paid + 0.009 >= total);
   if (!isFullyPaid) return false;
-  const rs = (settlement?.returnStatus ?? '').toUpperCase();
-  if (['FULLY RETURNED', 'RETURNED', 'RETURN APPROVAL PENDING', 'RETURN PENDING', 'RETURN PARTIAL'].some((x) => rs.includes(x) || ps.includes(x))) {
+  const rs = (settlement?.returnStatus ?? '').trim().toUpperCase();
+  const blocked = new Set(['FULLY RETURNED', 'RETURNED', 'RETURN APPROVAL PENDING', 'RETURN PENDING']);
+  if (blocked.has(rs) || blocked.has(ps)) {
     return false;
   }
   return true;
@@ -139,6 +140,7 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
   const [mailFilter, setMailFilter] = useState('');
 
   const [inspected, setInspected] = useState<PurchaseDto | null>(null);
+  const [inspectInitialTab, setInspectInitialTab] = useState<string>('items');
   const [payDoc, setPayDoc] = useState<PurchaseDto | null>(null);
   const [multiBillOpen, setMultiBillOpen] = useState(false);
   const [postingDoc, setPostingDoc] = useState<{ type: string; no: string } | null>(null);
@@ -170,8 +172,8 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
   const canDelete = isAdmin || hasPermission('PURCHASE.DELETE');
   const canApprove = isAdmin || hasPermission('PURCHASE.APPROVE');
   const canExport = isAdmin || hasPermission('PURCHASE.EXPORT');
-  const canEmail = isAdmin || allowedSubSection('PURCHASE', 'EMAIL') || hasPermission('COMMUNICATION.CREATE');
-  const canWhatsapp = isAdmin || hasPermission('PURCHASE.WHATSAPP') || canEmail;
+  const canEmail = isAdmin || hasPermission('PURCHASE.EMAIL') || allowedSubSection('PURCHASE', 'EMAIL') || hasPermission('COMMUNICATION.CREATE');
+  const canWhatsapp = isAdmin || hasPermission('PURCHASE.WHATSAPP') || allowedSubSection('PURCHASE', 'WHATSAPP') || canEmail;
 
   const presetRange = resolveDatePreset(preset);
   const effFrom = fromDate || presetRange.from;
@@ -457,7 +459,7 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
     const isPendingApproval = docStatusOf(r) === 'PENDING APPROVAL';
 
     return [
-      { id: 'view', label: 'View Purchase', icon: 'view', onSelect: () => setInspected(r) },
+      { id: 'view', label: 'View Purchase', icon: 'view', onSelect: () => { setInspectInitialTab('items'); setInspected(r); } },
       { id: 'audit', label: 'Audit Trail', icon: 'audit', onSelect: () => setAuditDoc(r) },
       { id: 'edit', label: 'Edit Purchase', icon: 'edit', disabled: !canEdit || inactive || locked, onSelect: () => onOpenEditor(r) },
       { id: 'dup', label: 'Duplicate Purchase', icon: 'duplicate', disabled: !canCreate, onSelect: () => void duplicatePurchase(r) },
@@ -476,7 +478,7 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
         onSelect: () => openDeepLink({ moduleKey: 'PURCHASE_RETURN', reference: r.invoiceNo, source: 'Purchase Register' }),
       },
       { id: 'notes', label: 'Notes / Remarks', icon: 'edit', onSelect: () => { setNotesDoc(r); setNotesText(r.notes ?? r.remarks ?? ''); } },
-      { id: 'linkages', label: 'View Linkages', icon: 'link', dividerBefore: true, onSelect: () => setInspected(r) },
+      { id: 'linkages', label: 'View Linkages', icon: 'link', dividerBefore: true, onSelect: () => { setInspectInitialTab('linkages'); setInspected(r); } },
       { id: 'attach', label: 'Attach Document...', icon: 'attachment', disabled: !canEdit, onSelect: () => { setAttachDoc(r); setAttachFile(null); } },
       { id: 'posting', label: 'View Posting Flow (GL/Stock/GST)', icon: 'ledger', onSelect: () => setPostingDoc({ type: 'PURCHASE', no: r.invoiceNo }) },
       { id: 'live', label: 'View Live Bill Status', icon: 'view', onSelect: () => setLiveStatusDoc(r) },
@@ -695,6 +697,7 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
       {inspectedFull ? (
         <DocumentInspectionModal
           open
+          initialTabId={inspectInitialTab}
           docNumber={inspectedFull.invoiceNo}
           partyName={`${partyNameOf(inspectedFull.supplier) || '—'}${inspectedFull.supplier?.gstin || inspectedFull.billingGstin ? ` • ${inspectedFull.supplier?.gstin || inspectedFull.billingGstin}` : ''}`}
           status={payStatusOf(inspectedFull)}
@@ -784,66 +787,100 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
               label: 'Linked Records',
               icon: 'link',
               badge: inspectLinkagesQ.data?.linkages?.length ?? 0,
-              content: (
-                <div className="space-y-2 text-xs">
-                  {inspectLinkagesQ.isLoading ? <p className="erp-fg-neutral m-0">Checking bank &amp; voucher linkages...</p> : null}
-                  {!(inspectLinkagesQ.data?.linkages?.length) ? (
-                    <div className="erp-card p-3 erp-fg-neutral">No bank statement or voucher linkages found for {inspectedFull.invoiceNo}.</div>
-                  ) : (
-                    inspectLinkagesQ.data.linkages.map((lk, idx) => (
-                      <div key={`${lk.statementReference ?? 'lk'}-${idx}`} className="erp-card p-3 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="font-bold erp-mono erp-fg-primary">{lk.statementReference || lk.paymentReference || lk.financeVoucherNo || 'LINK'}</div>
-                          <div className="erp-fg-neutral">{lk.bankName || ''} {lk.bankAccount || ''} • {formatBusinessDate(lk.transactionDate)}</div>
+              content: (() => {
+                const retSettle = settlementByInvoice.get(inspectedFull.invoiceNo);
+                return (
+                  <div className="space-y-3 text-xs">
+                    <div className="space-y-1.5">
+                      <strong>Returns &amp; Debit Notes</strong>
+                      {retSettle ? (
+                        <div className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <div>Return Status: <StatusBadge status={retSettle.returnStatus ?? 'N/A'} /> • Approved: <strong className="erp-mono">{formatInr(retSettle.approvedReturnAmount ?? 0)}</strong> • Refunded: <strong className="erp-mono">{formatInr(retSettle.settledAmount ?? 0)}</strong></div>
+                          <ErpButton size="sm" roleVariant="view" icon="link" onClick={() => openDeepLink({ moduleKey: 'PURCHASE_RETURN', reference: inspectedFull.invoiceNo, source: 'Purchase Inspector' })}>Open Returns</ErpButton>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <StatusBadge status={lk.status || 'LINKED'} tone="info" />
-                          <strong className="erp-mono erp-fg-success">{formatInr(lk.allocatedAmount ?? 0)}</strong>
+                      ) : (
+                        <p className="erp-fg-neutral m-0">No purchase returns linked to this bill.</p>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <strong>Bank &amp; Statement Reconciliations ({inspectLinkagesQ.data?.linkages?.length ?? 0})</strong>
+                      {inspectLinkagesQ.isLoading ? (
+                        <p className="erp-fg-neutral m-0">Checking bank &amp; voucher linkages...</p>
+                      ) : inspectLinkagesQ.isError ? (
+                        <div className="erp-card p-3 erp-tone-danger flex items-center justify-between gap-2">
+                          <span>Unable to load bank linkages: {inspectLinkagesQ.error instanceof Error ? inspectLinkagesQ.error.message : 'Check BANK_EXPENSE.VIEW permission.'}</span>
+                          <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void inspectLinkagesQ.refetch()}>Retry</ErpButton>
                         </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              ),
+                      ) : !(inspectLinkagesQ.data?.linkages?.length) ? (
+                        <div className="erp-card p-3 erp-fg-neutral">No bank statement or voucher linkages found for {inspectedFull.invoiceNo}.</div>
+                      ) : (
+                        inspectLinkagesQ.data.linkages.map((lk, idx) => {
+                          const ref = lk.statementReference || lk.paymentReference || lk.financeVoucherNo || '';
+                          const hasStmtTx = lk.statementTransactionId !== null && lk.statementTransactionId !== undefined;
+                          return (
+                            <div key={`${ref || 'lk'}-${idx}`} className="erp-card p-3 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {ref ? (
+                                  <ErpButton
+                                    size="sm"
+                                    roleVariant="ghost"
+                                    onClick={() => {
+                                      if (hasStmtTx) {
+                                        openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: ref, recordId: lk.statementTransactionId, source: 'Purchase Linkages' });
+                                      } else if (lk.financeVoucherNo) {
+                                        openDeepLink({ moduleKey: lk.financeVoucherNo.startsWith('JV') ? 'JOURNAL' : 'BANK_ENTRY', reference: lk.financeVoucherNo, source: 'Purchase Linkages' });
+                                      } else {
+                                        pushToast({ tone: 'info', title: 'Manual / Direct Entry', body: `${ref} is not tied to an imported bank statement line.` });
+                                      }
+                                    }}
+                                  >
+                                    <span className="font-bold erp-mono erp-fg-primary">{ref}</span>
+                                  </ErpButton>
+                                ) : <span>LINK</span>}
+                                <span className="erp-fg-neutral">{lk.bankName || ''} {lk.bankAccount || ''} • {formatBusinessDate(lk.transactionDate)}</span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <StatusBadge status={lk.status || 'LINKED'} tone="info" />
+                                <strong className="erp-mono erp-fg-success">{formatInr(lk.allocatedAmount ?? 0)}</strong>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                );
+              })(),
             },
           ]}
-          dockActions={[
-            ...(canEdit && !isInactivePurchase(inspectedFull) && !isFinanciallyLockedPurchase(inspectedFull)
-              ? [{ id: 'edit', label: 'Edit Purchase', icon: 'edit' as const, roleVariant: 'edit' as const, onClick: () => { setInspected(null); onOpenEditor(inspectedFull); } }]
-              : []),
-            ...(canCreate
-              ? [{ id: 'dup', label: 'Duplicate Purchase', icon: 'duplicate' as const, roleVariant: 'secondary' as const, onClick: () => { setInspected(null); void duplicatePurchase(inspectedFull); } }]
-              : []),
-            { id: 'pdf', label: 'Purchase Order PDF', icon: 'pdf', roleVariant: 'export', onClick: () => setPdfDoc(inspectedFull) },
-            { id: 'barcode', label: 'Barcode', icon: 'barcode', roleVariant: 'secondary', onClick: () => setBarcodeDoc(inspectedFull) },
-            { id: 'excel', label: 'Excel', icon: 'excel', roleVariant: 'export', onClick: () => void handleDownloadExcel(inspectedFull) },
-            ...(canEmail && !isApprovalLockedPurchase(inspectedFull)
-              ? [{ id: 'email', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, onClick: () => setEmailDoc(inspectedFull) }]
-              : []),
-            ...(!isInactivePurchase(inspectedFull) && !isApprovalLockedPurchase(inspectedFull) && payStatusOf(inspectedFull) !== 'PAID'
-              ? [{ id: 'pay', label: 'Record Payment', icon: 'payment' as const, roleVariant: 'save' as const, onClick: () => setPayDoc(inspectedFull) }]
-              : []),
-            {
-              id: 'ret',
-              label: isReturnEligiblePurchase(inspectedFull, settlementByInvoice.get(inspectedFull.invoiceNo)) ? 'Create Return' : 'View Return',
-              icon: 'return',
-              roleVariant: 'secondary',
-              onClick: () => {
-                if (isReturnEligiblePurchase(inspectedFull, settlementByInvoice.get(inspectedFull.invoiceNo))) setReturnDoc(inspectedFull);
-                else openDeepLink({ moduleKey: 'PURCHASE_RETURN', reference: inspectedFull.invoiceNo, source: 'Purchase Inspector' });
-              },
-            },
-            { id: 'audit', label: 'Audit Trail', icon: 'audit', roleVariant: 'secondary', onClick: () => setAuditDoc(inspectedFull) },
-            { id: 'posting', label: 'View Posting Flow', icon: 'ledger', roleVariant: 'secondary', onClick: () => setPostingDoc({ type: 'PURCHASE', no: inspectedFull.invoiceNo }) },
-            { id: 'eway', label: 'E-Way Bill Center', icon: 'challan', roleVariant: 'secondary', onClick: () => openDeepLink({ moduleKey: 'COMPLIANCE', reference: inspectedFull.invoiceNo, source: 'Purchase Inspector' }) },
-            ...(docStatusOf(inspectedFull) === 'PENDING APPROVAL' && canApprove
-              ? [
-                  { id: 'app', label: 'Approve Purchase', icon: 'approve' as const, roleVariant: 'approve' as const, onClick: () => actionMut.mutate({ url: `/api/operations/purchases/approve?invoiceNo=${encodeURIComponent(inspectedFull.invoiceNo)}` }) },
-                  { id: 'rej', label: 'Reject Purchase', icon: 'reject' as const, roleVariant: 'reject' as const, onClick: () => setRejectDoc(inspectedFull) },
-                ]
-              : []),
-            { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspected(null) },
-          ]}
+          dockActions={(() => {
+            const inactive = isInactivePurchase(inspectedFull);
+            const appLocked = isApprovalLockedPurchase(inspectedFull);
+            const finLocked = isFinanciallyLockedPurchase(inspectedFull);
+            const isPaid = payStatusOf(inspectedFull) === 'PAID';
+            const retSettle = settlementByInvoice.get(inspectedFull.invoiceNo);
+            const hasRet = Boolean(retSettle && Number(retSettle.approvedReturnAmount ?? 0) > 0);
+            const retEligible = isReturnEligiblePurchase(inspectedFull, retSettle);
+            return [
+              { id: 'edit', label: 'Edit Purchase', icon: 'edit', roleVariant: 'edit', disabled: !canEdit || inactive || finLocked, title: finLocked ? 'Financially locked bill' : inactive ? 'Inactive bill' : undefined, onClick: () => { setInspected(null); onOpenEditor(inspectedFull); } },
+              { id: 'dup', label: 'Duplicate Purchase', icon: 'duplicate', roleVariant: 'secondary', disabled: !canCreate || inactive, onClick: () => { setInspected(null); void duplicatePurchase(inspectedFull); } },
+              { id: 'pdf', label: 'Purchase Order PDF', icon: 'pdf', roleVariant: 'export', onClick: () => setPdfDoc(inspectedFull) },
+              { id: 'barcode', label: 'Barcode', icon: 'barcode', roleVariant: 'secondary', onClick: () => setBarcodeDoc(inspectedFull) },
+              { id: 'excel', label: 'Excel', icon: 'excel', roleVariant: 'export', onClick: () => void handleDownloadExcel(inspectedFull) },
+              { id: 'email', label: 'Email', icon: 'email', roleVariant: 'comms', disabled: !canEmail || appLocked, title: appLocked ? 'Awaiting approval' : undefined, onClick: () => setEmailDoc(inspectedFull) },
+              { id: 'pay', label: 'Record Payment', icon: 'payment', roleVariant: 'save', disabled: inactive || appLocked || isPaid, title: isPaid ? 'Fully paid' : appLocked ? 'Awaiting approval' : undefined, onClick: () => setPayDoc(inspectedFull) },
+              ...(hasRet ? [{ id: 'viewRet', label: 'View Return', icon: 'view' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'PURCHASE_RETURN', reference: inspectedFull.invoiceNo, source: 'Purchase Inspector' }) }] : []),
+              { id: 'ret', label: hasRet ? 'Return Balance' : 'Create Purchase Return', icon: 'return', roleVariant: 'warning', disabled: !retEligible, title: !retEligible ? 'Not eligible for return (must be approved & fully paid with returnable balance)' : undefined, onClick: () => setReturnDoc(inspectedFull) },
+              { id: 'audit', label: 'Audit Trail', icon: 'audit', roleVariant: 'secondary', onClick: () => setAuditDoc(inspectedFull) },
+              { id: 'posting', label: 'View Posting Flow', icon: 'ledger', roleVariant: 'primary', onClick: () => setPostingDoc({ type: 'PURCHASE', no: inspectedFull.invoiceNo }) },
+              { id: 'eway', label: 'E-Way Bill Center', icon: 'challan', roleVariant: 'secondary', onClick: () => openDeepLink({ moduleKey: 'COMPLIANCE', reference: inspectedFull.invoiceNo, source: 'Purchase Inspector' }) },
+              ...(docStatusOf(inspectedFull) === 'PENDING APPROVAL' ? [
+                { id: 'app', label: 'Approve Purchase', icon: 'approve' as const, roleVariant: 'approve' as const, disabled: !canApprove, onClick: () => actionMut.mutate({ url: `/api/operations/purchases/approve?invoiceNo=${encodeURIComponent(inspectedFull.invoiceNo)}` }) },
+                { id: 'rej', label: 'Reject Purchase', icon: 'reject' as const, roleVariant: 'reject' as const, disabled: !canApprove, onClick: () => setRejectDoc(inspectedFull) },
+              ] : []),
+              { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspected(null) },
+            ];
+          })()}
           onClose={() => setInspected(null)}
         />
       ) : null}

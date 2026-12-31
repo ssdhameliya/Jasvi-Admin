@@ -48,19 +48,19 @@ export function QuotationsPage() {
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { session, hasPermission, allowedSubSection } = useAuth();
+  const { session, hasPermission, isAdmin } = useAuth();
   const { getSetting } = useSettings();
   const companyName = getSetting('company.name', '');
   const actor = session?.displayName || session?.username || 'System';
 
-  const canCreate = hasPermission('QUOTATION.CREATE');
-  const canEdit = hasPermission('QUOTATION.EDIT');
-  const canExport = hasPermission('QUOTATION.EXPORT');
-  const canDelete = hasPermission('QUOTATION.DELETE');
-  const canEmail = allowedSubSection('QUOTATION', 'EMAIL');
-  const canWhatsapp = allowedSubSection('QUOTATION', 'WHATSAPP');
-  const canConvert = allowedSubSection('QUOTATION', 'CONVERT_SALE') && canEdit && hasPermission('SALES.CREATE');
-  const canDuplicate = allowedSubSection('QUOTATION', 'DUPLICATE') && canCreate;
+  const canCreate = isAdmin || hasPermission('QUOTATION.CREATE');
+  const canEdit = isAdmin || hasPermission('QUOTATION.EDIT');
+  const canExport = isAdmin || hasPermission('QUOTATION.EXPORT');
+  const canDelete = isAdmin || hasPermission('QUOTATION.DELETE');
+  const canEmail = isAdmin || hasPermission('QUOTATION.EMAIL') || hasPermission('COMMUNICATION.CREATE');
+  const canWhatsapp = isAdmin || hasPermission('QUOTATION.WHATSAPP') || canEmail;
+  const canConvert = isAdmin || (hasPermission('QUOTATION.CONVERT_SALE') && canEdit && hasPermission('SALES.CREATE'));
+  const canDuplicate = isAdmin || (hasPermission('QUOTATION.DUPLICATE') && canCreate);
   const { openDeepLink, consumeForView } = useDeepLink();
 
   const sourcesQ = useLookupValues('QUOTATION_SOURCE');
@@ -412,11 +412,17 @@ export function QuotationsPage() {
           },
         ] : []}
         dockActions={inspected ? [
-          ...(canEdit && !inspected.converted ? [{ id: 'edit', label: 'Edit', icon: 'edit' as const, roleVariant: 'edit' as const, onClick: () => { setInspected(null); setEditorState({ open: true, id: inspected.id }); } }] : []),
-          ...(canExport ? [{ id: 'pdf', label: 'Preview PDF', icon: 'pdf' as const, roleVariant: 'export' as const, onClick: () => setPreviewNo(inspected.no) }] : []),
-          ...(canEmail ? [{ id: 'em', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, onClick: () => setEmailRow(inspected) }] : []),
-          ...(canWhatsapp ? [{ id: 'wa', label: 'WhatsApp', icon: 'whatsapp' as const, roleVariant: 'save' as const, onClick: () => setWaRow(inspected) }] : []),
-          ...(canConvert && !inspected.converted ? [{ id: 'conv', label: 'Convert to Sale', icon: 'transfer' as const, roleVariant: 'primary' as const, onClick: () => setConvertTarget({ row: inspected, warehouseId: '' }) }] : []),
+          { id: 'edit', label: 'Edit Quotation', icon: 'edit', roleVariant: 'edit', disabled: !canEdit || Boolean(inspected.converted), title: inspected.converted ? 'Converted quotations cannot be edited' : undefined, onClick: () => { setInspected(null); setEditorState({ open: true, id: inspected.id }); } },
+          { id: 'dup', label: 'Duplicate', icon: 'duplicate', roleVariant: 'secondary', disabled: !canDuplicate, onClick: () => { setInspected(null); setEditorState({ open: true, id: inspected.id }); } },
+          { id: 'pdf', label: 'Preview PDF', icon: 'pdf', roleVariant: 'export', disabled: !canExport, onClick: () => setPreviewNo(inspected.no) },
+          { id: 'em', label: 'Email', icon: 'email', roleVariant: 'comms', disabled: !canEmail, onClick: () => setEmailRow(inspected) },
+          { id: 'wa', label: 'WhatsApp', icon: 'whatsapp', roleVariant: 'save', disabled: !canWhatsapp, onClick: () => setWaRow(inspected) },
+          { id: 'fu', label: 'Follow Up', icon: 'clock', roleVariant: 'secondary', disabled: !canEdit, onClick: () => setFollowTarget({ row: inspected, date: inspected.followUp || todayBusinessIso(), notes: inspected.remarks || '' }) },
+          inspected.converted
+            ? { id: 'vs', label: `View Sale (${inspected.converted})`, icon: 'link', roleVariant: 'primary', onClick: () => openDeepLink({ moduleKey: 'SALE', reference: inspected.converted, source: 'Quotation Inspector' }) }
+            : { id: 'conv', label: 'Convert to Sale', icon: 'transfer', roleVariant: 'primary', disabled: !canConvert, onClick: () => setConvertTarget({ row: inspected, warehouseId: '' }) },
+          ...(inspected.sourceEnquiryNo ? [{ id: 'enq', label: `Open Enquiry`, icon: 'link' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'ENQUIRY', reference: inspected.sourceEnquiryNo, source: 'Quotation Inspector' }) }] : []),
+          { id: 'audit', label: 'Audit Trail', icon: 'audit', roleVariant: 'secondary', onClick: () => openDeepLink({ moduleKey: 'AUDIT', reference: inspected.no, source: 'Quotation Inspector' }) },
           { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspected(null) },
         ] : []}
       />

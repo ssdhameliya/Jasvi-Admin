@@ -761,18 +761,76 @@ function esc(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+export interface SenderProfileOption {
+  id: string;
+  label: string;
+  email: string;
+  displayName: string;
+}
+
+export function resolveEntitySenderProfiles(
+  getSetting: (key: string, fallback?: string) => string,
+  companyName: string
+): SenderProfileOption[] {
+  const out: SenderProfileOption[] = [];
+  const masterEmail = getSetting('email.smtp.from', getSetting('email.username', '')).trim();
+  if (masterEmail) {
+    out.push({ id: 'master', label: `Company Master (${masterEmail})`, email: masterEmail, displayName: companyName });
+  }
+  const routingOn = getSetting('email.activityRouting.enabled', 'false') === 'true';
+  if (!routingOn) return out;
+  for (const [k, label] of [
+    ['sale', 'Sales Dept'],
+    ['quote', 'Quotation Dept'],
+    ['purchase', 'Purchase Dept'],
+    ['return', 'Returns Dept'],
+    ['accounts', 'Accounts Dept'],
+  ] as const) {
+    const email = getSetting(`email.profile.${k}.email`, '').trim();
+    const enabled = getSetting(`email.profile.${k}.enabled`, 'false') === 'true' || Boolean(email);
+    if (enabled && email && !out.some((o) => o.email.toLowerCase() === email.toLowerCase())) {
+      const displayName = getSetting(`email.profile.${k}.name`, '').trim() || `${companyName} — ${label}`;
+      out.push({ id: k, label: `${label} (${email})`, email, displayName });
+    }
+  }
+  return out;
+}
+
 export function buildExecutiveEmailHtml(opts: {
   companyName: string;
+  tagline?: string;
   entityType: string;
   referenceNo: string;
   recipient: string;
   subject: string;
   body: string;
   formatMode: 'HTML' | 'STANDARD';
+  documentDate?: string;
+  totalAmount?: string;
+  paidAmount?: string;
+  balanceAmount?: string;
+  statusBadge?: string;
+  publicStatusUrl?: string;
+  signatureDataUrl?: string;
 }): string {
   if (opts.formatMode === 'STANDARD') {
     return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(opts.subject)}</title></head><body style="font-family:system-ui,sans-serif;padding:24px;white-space:pre-wrap;">${esc(opts.body)}</body></html>`;
   }
   const paragraphs = esc(opts.body).replace(/\n/g, '<br/>');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(opts.subject)}</title><style>body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:24px;background:Canvas;color:CanvasText;}.card{max-width:680px;margin:0 auto;border:1px solid ButtonBorder;border-radius:12px;overflow:hidden;}.hero{padding:18px 24px;border-bottom:2px solid ButtonBorder;display:flex;justify-content:space-between;align-items:center;}.badge{font-size:11px;font-weight:700;padding:4px 10px;border:1px solid ButtonBorder;border-radius:999px;}.content{padding:24px;line-height:1.6;font-size:14px;}.footer{padding:14px 24px;border-top:1px solid ButtonBorder;font-size:11px;opacity:.75;}</style></head><body><div class="card"><div class="hero"><div><div style="font-size:17px;font-weight:800;">${esc(opts.companyName)}</div><div style="font-size:12px;opacity:.75;">To: ${esc(opts.recipient)}</div></div><span class="badge">${esc(opts.entityType)} • ${esc(opts.referenceNo)}</span></div><div class="content"><div style="font-weight:700;margin-bottom:12px;font-size:15px;">${esc(opts.subject)}</div><div>${paragraphs}</div></div><div class="footer">Dispatched by ${esc(opts.companyName)} Enterprise ERP</div></div></body></html>`;
+  const kpiCells: string[] = [];
+  if (opts.documentDate) kpiCells.push(`<div><div style="font-size:10px;opacity:.65;text-transform:uppercase;">Date</div><strong>${esc(opts.documentDate)}</strong></div>`);
+  if (opts.totalAmount) kpiCells.push(`<div><div style="font-size:10px;opacity:.65;text-transform:uppercase;">Total Value</div><strong>${esc(opts.totalAmount)}</strong></div>`);
+  if (opts.paidAmount) kpiCells.push(`<div><div style="font-size:10px;opacity:.65;text-transform:uppercase;">Paid</div><strong>${esc(opts.paidAmount)}</strong></div>`);
+  if (opts.balanceAmount) kpiCells.push(`<div><div style="font-size:10px;opacity:.65;text-transform:uppercase;">Balance</div><strong>${esc(opts.balanceAmount)}</strong></div>`);
+  if (opts.statusBadge) kpiCells.push(`<div><div style="font-size:10px;opacity:.65;text-transform:uppercase;">Status</div><strong>${esc(opts.statusBadge)}</strong></div>`);
+  const kpiBlock = kpiCells.length > 0
+    ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;padding:14px 24px;border-bottom:1px solid ButtonBorder;font-size:12px;">${kpiCells.join('')}</div>`
+    : '';
+  const ctaBlock = opts.publicStatusUrl
+    ? `<div style="margin-top:18px;"><a href="${esc(opts.publicStatusUrl)}" style="display:inline-block;padding:10px 18px;border-radius:8px;border:1px solid ButtonBorder;text-decoration:none;font-weight:700;font-size:12px;color:CanvasText;">View Live Payment &amp; Document Status</a></div>`
+    : '';
+  const sigBlock = opts.signatureDataUrl
+    ? `<div style="margin-top:18px;padding-top:12px;border-top:1px dashed ButtonBorder;"><img src="${esc(opts.signatureDataUrl)}" alt="Authorized Signature" style="max-height:54px;max-width:180px;object-fit:contain;" /></div>`
+    : '';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(opts.subject)}</title><style>body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:24px;background:Canvas;color:CanvasText;}.card{max-width:680px;margin:0 auto;border:1px solid ButtonBorder;border-radius:12px;overflow:hidden;}.hero{padding:18px 24px;border-bottom:2px solid ButtonBorder;display:flex;justify-content:space-between;align-items:center;gap:12px;}.badge{font-size:11px;font-weight:700;padding:4px 10px;border:1px solid ButtonBorder;border-radius:999px;white-space:nowrap;}.content{padding:24px;line-height:1.6;font-size:14px;}.footer{padding:14px 24px;border-top:1px solid ButtonBorder;font-size:11px;opacity:.75;}</style></head><body><div class="card"><div class="hero"><div><div style="font-size:17px;font-weight:800;">${esc(opts.companyName)}</div>${opts.tagline ? `<div style="font-size:11px;opacity:.7;">${esc(opts.tagline)}</div>` : ''}<div style="font-size:12px;opacity:.75;">To: ${esc(opts.recipient)}</div></div><span class="badge">${esc(opts.entityType)} • ${esc(opts.referenceNo)}</span></div>${kpiBlock}<div class="content"><div style="font-weight:700;margin-bottom:12px;font-size:15px;">${esc(opts.subject)}</div><div>${paragraphs}</div>${ctaBlock}${sigBlock}</div><div class="footer">Dispatched by ${esc(opts.companyName)} Enterprise ERP</div></div></body></html>`;
 }

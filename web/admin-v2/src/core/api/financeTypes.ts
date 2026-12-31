@@ -183,6 +183,25 @@ export interface PeriodLockDto {
   active?: boolean;
 }
 
+export interface ReconciliationControlRow {
+  area?: string;
+  accountCode?: string;
+  accountName?: string;
+  glBalance?: number;
+  subledgerBalance?: number;
+  variance?: number;
+  status?: string;
+}
+
+export interface UnpostedDocRow {
+  docType?: string;
+  docId?: number;
+  docNo?: string;
+  date?: string;
+  amount?: number;
+  status?: string;
+}
+
 export interface ReconciliationHealthCheckDto {
   healthy?: boolean;
   mismatchCount?: number;
@@ -192,8 +211,8 @@ export interface ReconciliationHealthCheckDto {
   draftJournalCount?: number;
   uncostedSaleLinesCount?: number;
   varianceNotes?: string[];
-  controls?: { controlName?: string; expectedAmount?: number; actualAmount?: number; difference?: number; status?: string }[];
-  unpostedDocuments?: { documentType?: string; documentNo?: string; documentDate?: string; amount?: number }[];
+  controls?: ReconciliationControlRow[];
+  unpostedDocuments?: UnpostedDocRow[];
 }
 
 export interface ThreeTierStatementDto {
@@ -350,6 +369,7 @@ export interface SettlementHistoryDto {
   createdBy?: string;
   partyEmail?: string;
   partyPhone?: string;
+  partyGstin?: string;
 }
 
 export interface AllocationDetailDto {

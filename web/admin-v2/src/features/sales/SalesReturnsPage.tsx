@@ -56,14 +56,14 @@ export function SalesReturnsPage() {
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { session, hasPermission } = useAuth();
-  const canEdit = hasPermission('SALES.EDIT');
-  const canApprove = hasPermission('SALES.APPROVE');
-  const canDelete = hasPermission('SALES.DELETE');
-  const canExport = hasPermission('SALES.EXPORT');
-  const canEmail = hasPermission('SALES.TAB_EMAIL') || hasPermission('COMMUNICATION.CREATE');
-  const canWhatsapp = hasPermission('SALES.WHATSAPP') || canEmail;
-  const canCancelPerm = hasPermission('SALES.TAB_CANCEL') || canEdit;
+  const { session, hasPermission, isAdmin } = useAuth();
+  const canEdit = isAdmin || hasPermission('SALES.EDIT');
+  const canApprove = isAdmin || hasPermission('SALES.APPROVE');
+  const canDelete = isAdmin || hasPermission('SALES.DELETE');
+  const canExport = isAdmin || hasPermission('SALES.EXPORT');
+  const canEmail = isAdmin || hasPermission('SALES.EMAIL') || hasPermission('COMMUNICATION.CREATE');
+  const canWhatsapp = isAdmin || hasPermission('SALES.WHATSAPP') || canEmail;
+  const canCancelPerm = isAdmin || hasPermission('SALES.CANCEL') || canEdit;
   const { openDeepLink, consumeForView } = useDeepLink();
 
   const modesQ = useLookupValues('PAYMENT_MODE');
@@ -551,11 +551,29 @@ export function SalesReturnsPage() {
             ),
           },
         ] : []}
-        dockActions={[
-          ...(detailQ.data ? [
-            { id: 'pdf', label: 'Preview PDF', icon: 'pdf' as const, roleVariant: 'export' as const, onClick: () => setPreviewNo(detailQ.data?.no ?? null) },
-            { id: 'flow', label: 'Posting Flow', icon: 'ledger' as const, roleVariant: 'primary' as const, onClick: () => setPostingNo(detailQ.data?.no ?? null) },
-          ] : []),
+        dockActions={detailQ.data ? (() => {
+          const det = detailQ.data;
+          const rowMatch = (query.data?.rows ?? []).find((x) => x.no === det.no);
+          const st = (det.status ?? '').toUpperCase();
+          const isPending = st.includes('PENDING');
+          const isCancelled = st.includes('CANCEL') || st.includes('REJECT');
+          const isApproved = st === 'APPROVED' || st.includes('SETTLED') || st.includes('PARTIAL');
+          return [
+            { id: 'edit', label: 'Edit Reason', icon: 'edit' as const, roleVariant: 'edit' as const, disabled: !canEdit || isCancelled || !rowMatch, title: isCancelled ? 'Cancelled returns cannot be edited' : undefined, onClick: () => { if (rowMatch) void openEditReason(rowMatch); } },
+            { id: 'orig', label: det.invoice ? `Original Invoice (${det.invoice})` : 'Original Invoice', icon: 'sales' as const, roleVariant: 'secondary' as const, disabled: !det.invoice, onClick: () => openDeepLink({ moduleKey: 'SALE', reference: det.invoice, source: 'Sales Return Inspector' }) },
+            { id: 'refund', label: 'Record Refund', icon: 'payment' as const, roleVariant: 'save' as const, disabled: !canEdit || !isApproved || !rowMatch, title: !isApproved ? 'Approve return before recording refund' : undefined, onClick: () => { if (rowMatch) setRefundTarget(rowMatch); } },
+            { id: 'pdf', label: 'Preview PDF', icon: 'pdf' as const, roleVariant: 'export' as const, onClick: () => setPreviewNo(det.no) },
+            { id: 'email', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, disabled: !canEmail || !rowMatch, onClick: () => { if (rowMatch) void openEmailFlow(rowMatch); } },
+            { id: 'wa', label: 'WhatsApp', icon: 'whatsapp' as const, roleVariant: 'save' as const, disabled: !canWhatsapp || !rowMatch, onClick: () => { if (rowMatch) void openWaFlow(rowMatch); } },
+            { id: 'flow', label: 'Posting Flow', icon: 'ledger' as const, roleVariant: 'primary' as const, onClick: () => setPostingNo(det.no) },
+            { id: 'eway', label: 'E-Way Bill Center', icon: 'challan' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'COMPLIANCE', reference: det.no, source: 'Sales Return Inspector' }) },
+            ...(isPending ? [
+              { id: 'app', label: 'Approve Return', icon: 'approve' as const, roleVariant: 'approve' as const, disabled: !canApprove, onClick: () => actionMut.mutate({ url: `/api/returns/approve-by-no?no=${encodeURIComponent(det.no)}`, method: 'POST' }) },
+              { id: 'rej', label: 'Reject Return', icon: 'reject' as const, roleVariant: 'reject' as const, disabled: !canApprove, onClick: () => setReasonTarget({ no: det.no, mode: 'REJECT', value: '', rowVersion: det.rowVersion }) },
+            ] : []),
+            { id: 'close', label: 'Close', icon: 'cancel' as const, roleVariant: 'ghost' as const, onClick: () => setInspectedNo(null) },
+          ];
+        })() : [
           { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspectedNo(null) },
         ]}
       />

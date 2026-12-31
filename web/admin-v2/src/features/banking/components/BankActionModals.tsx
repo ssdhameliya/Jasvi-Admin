@@ -1169,6 +1169,10 @@ export function QuickBankEntryModal({
 
 export function LinkedRecordsModal({
   txId,
+  financeId,
+  docType,
+  docId,
+  docNo,
   bankRef,
   bankAmount,
   postingDate,
@@ -1177,6 +1181,10 @@ export function LinkedRecordsModal({
   onClose,
 }: {
   txId: number | null;
+  financeId?: number | null;
+  docType?: string;
+  docId?: number | null;
+  docNo?: string;
   bankRef?: string;
   bankAmount?: number;
   postingDate?: string;
@@ -1185,10 +1193,19 @@ export function LinkedRecordsModal({
   onClose: () => void;
 }) {
   const { openDeepLink } = useDeepLink();
+  const hasTarget = Boolean(txId || financeId || docId || (docNo && docNo.trim()));
   const linkageQ = useQuery({
-    queryKey: ['bank', 'linkage', txId],
-    enabled: Boolean(txId),
-    queryFn: async ({ signal }) => (await apiRequest<BankDocumentLinkageDto>(`/api/bank-statements/linkage?transactionId=${txId}`, { signal })).data ?? null,
+    queryKey: ['bank', 'linkage', txId, financeId ?? null, docType ?? '', docId ?? null, docNo ?? ''],
+    enabled: hasTarget,
+    queryFn: async ({ signal }) => {
+      const sp = new URLSearchParams();
+      if (txId) sp.set('transactionId', String(txId));
+      if (financeId) sp.set('financeId', String(financeId));
+      if (docType) sp.set('type', docType);
+      if (docId) sp.set('id', String(docId));
+      if (docNo && docNo.trim()) sp.set('docNo', docNo.trim());
+      return (await apiRequest<BankDocumentLinkageDto>(`/api/bank-statements/linkage?${sp.toString()}`, { signal })).data ?? null;
+    },
   });
 
   const rows = linkageQ.data?.linkages ?? [];
@@ -1197,14 +1214,14 @@ export function LinkedRecordsModal({
 
   const kpiItems = entryTitle
     ? [
-        { id: 'ln-ref', label: 'Voucher Ref', value: bankRef || linkageQ.data?.queryRef || `#${txId ?? ''}`, icon: 'bank' as const, tone: 'indigo' as const },
+        { id: 'ln-ref', label: 'Voucher Ref', value: bankRef || linkageQ.data?.queryRef || `#${txId ?? financeId ?? docId ?? ''}`, icon: 'bank' as const, tone: 'indigo' as const },
         { id: 'ln-dt', label: 'Posting Date', value: postingDate ? formatBusinessDate(postingDate) : '—', icon: 'calendar' as const, tone: 'purple' as const },
         { id: 'ln-cnt', label: 'Linked Count', value: String(rows.length), icon: 'link' as const, tone: 'primary' as const },
         { id: 'ln-amt', label: 'Entry Amount', value: formatInr(bankAmount ?? totalAllocated), icon: 'amount' as const, tone: 'success' as const },
         { id: 'ln-st', label: 'Reconciliation', value: reconciliationLabel || (rows.length > 0 ? 'MATCHED' : 'UNMATCHED'), icon: 'reconcile' as const, tone: (reconciliationLabel === 'RECONCILED' || rows.length > 0 ? 'success' : 'warning') as 'success' | 'warning' },
       ]
     : [
-        { id: 'ln-ref', label: 'Bank Ref', value: bankRef || linkageQ.data?.queryRef || `#${txId ?? ''}`, icon: 'bank' as const, tone: 'indigo' as const },
+        { id: 'ln-ref', label: 'Bank Ref', value: bankRef || linkageQ.data?.queryRef || `#${txId ?? financeId ?? docId ?? ''}`, icon: 'bank' as const, tone: 'indigo' as const },
         { id: 'ln-cnt', label: 'Linked Count', value: String(rows.length), icon: 'link' as const, tone: 'primary' as const },
         { id: 'ln-tot', label: 'Allocated Total', value: formatInr(totalAllocated), icon: 'amount' as const, tone: 'success' as const },
         { id: 'ln-df', label: 'Difference', value: formatInr(diff), icon: 'reconcile' as const, tone: (Math.abs(diff) <= 0.01 ? 'success' : 'warning') as 'success' | 'warning' },
@@ -1212,15 +1229,21 @@ export function LinkedRecordsModal({
 
   return (
     <ModalFrame
-      open={Boolean(txId)}
+      open={hasTarget}
       size="xl"
       title={entryTitle ? `Linked Transactions - ${entryTitle}` : 'Linked Transactions'}
-      subtitle={entryTitle ? 'View and navigate to all ERP & Finance records linked to this bank entry/expense.' : (bankRef || `Tx #${txId ?? ''}`)}
+      subtitle={entryTitle ? 'View and navigate to all ERP & Finance records linked to this bank entry/expense.' : (bankRef || docNo || `Tx #${txId ?? financeId ?? ''}`)}
       icon="link"
       onClose={onClose}
     >
       <div className="space-y-3 text-xs">
         <KpiCardRow items={kpiItems} />
+        {linkageQ.isError ? (
+          <div className="erp-card p-3 erp-tone-danger flex items-center justify-between gap-2">
+            <span>Unable to load linked records: {linkageQ.error instanceof Error ? linkageQ.error.message : 'Request failed (check BANK_EXPENSE.VIEW permission).'}</span>
+            <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void linkageQ.refetch()}>Retry</ErpButton>
+          </div>
+        ) : null}
         <ErpDataTable
           data={rows.map((l, i) => ({ ...l, id: i }))}
           isLoading={linkageQ.isLoading}

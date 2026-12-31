@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
@@ -74,23 +74,28 @@ export function CreditNotesPage() {
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { session, hasPermission, allowedSubSection } = useAuth();
-  const canCreate = hasPermission('CREDIT_NOTE.CREATE') || hasPermission('SALES_RETURNS.CREATE') || hasPermission('SALES.EDIT') || hasPermission('GENERAL_LEDGER.EDIT');
-  const canEdit = hasPermission('CREDIT_NOTE.EDIT');
-  const canCancel = allowedSubSection('CREDIT_NOTE', 'CANCEL') || canEdit;
-  const canDelete = hasPermission('CREDIT_NOTE.DELETE');
-  const canPrint = hasPermission('CREDIT_NOTE.PRINT');
-  const canEmail = allowedSubSection('SALES', 'EMAIL') || hasPermission('COMMUNICATION.CREATE');
-  const canWhatsapp = hasPermission('SALES.WHATSAPP');
+  const { session, hasPermission, isAdmin } = useAuth();
+  const canCreate = isAdmin || hasPermission('CREDIT_NOTE.CREATE') || hasPermission('SALES_RETURNS.CREATE') || hasPermission('SALES.EDIT') || hasPermission('GENERAL_LEDGER.EDIT');
+  const canEdit = isAdmin || hasPermission('CREDIT_NOTE.EDIT');
+  const canCancel = isAdmin || hasPermission('CREDIT_NOTE.CANCEL') || canEdit;
+  const canDelete = isAdmin || hasPermission('CREDIT_NOTE.DELETE');
+  const canPrint = isAdmin || hasPermission('CREDIT_NOTE.PRINT');
+  const canEmail = isAdmin || hasPermission('SALES.EMAIL') || hasPermission('COMMUNICATION.CREATE');
+  const canWhatsapp = isAdmin || hasPermission('SALES.WHATSAPP') || canEmail;
 
   const reasonLookupsQ = useLookupValues('CREDIT_NOTE_REASON');
   const gstLookupsQ = useLookupValues('GST');
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
 
   const query = useQuery({
     queryKey: ['credit-notes'],
     queryFn: async ({ signal }) => (await apiRequest<CreditNoteDto[]>('/api/credit-notes', { signal })).data ?? [],
   });
+
+  useEffect(() => {
+    const dl = consumeForView('credit-notes');
+    if (dl?.reference) setSearch(dl.reference);
+  }, [pending, consumeForView]);
 
   const detailQ = useQuery({
     queryKey: ['credit-note', inspectedRow?.id],
@@ -474,8 +479,14 @@ export function CreditNotesPage() {
           },
         ] : []}
         dockActions={[
-          ...(inspected?.creditNoteNo ? [{ id: 'flow', label: 'Posting Flow', icon: 'ledger' as const, roleVariant: 'primary' as const, onClick: () => setPostingCnNo(inspected.creditNoteNo ?? null) }] : []),
-          ...(inspected && canPrint ? [{ id: 'bc', label: 'Barcode', icon: 'barcode' as const, roleVariant: 'secondary' as const, onClick: () => setBarcodeNote(inspected) }] : []),
+          ...(inspected ? [
+            { id: 'flow', label: 'Posting Flow', icon: 'ledger' as const, roleVariant: 'primary' as const, disabled: !inspected.creditNoteNo, onClick: () => setPostingCnNo(inspected.creditNoteNo ?? null) },
+            { id: 'bc', label: 'Barcode', icon: 'barcode' as const, roleVariant: 'secondary' as const, disabled: !canPrint, onClick: () => setBarcodeNote(inspected) },
+            { id: 'em', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, disabled: !canEmail || !extractReturnRef(inspected.notes), title: !extractReturnRef(inspected.notes) ? 'Only return-linked credit notes can be emailed' : undefined, onClick: () => { const retNo = extractReturnRef(inspected.notes); if (retNo) setEmailCtx({ note: inspected, returnNo: retNo, entityId: inspected.id ?? 0, recipient: '' }); } },
+            { id: 'wa', label: 'WhatsApp', icon: 'whatsapp' as const, roleVariant: 'save' as const, disabled: !canWhatsapp || !extractReturnRef(inspected.notes), title: !extractReturnRef(inspected.notes) ? 'Only return-linked credit notes can be sent via WhatsApp' : undefined, onClick: () => { const retNo = extractReturnRef(inspected.notes); if (retNo) setWaCtx({ note: inspected, returnNo: retNo, docId: inspected.id ?? 0, rowVersion: inspected.rowVersion ?? 0, phone: '' }); } },
+            { id: 'audit', label: 'Audit Trail', icon: 'audit' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'AUDIT', reference: inspected.creditNoteNo ?? '', source: 'Credit Note Inspector' }) },
+            { id: 'eway', label: 'E-Way Bill Center', icon: 'challan' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'COMPLIANCE', reference: inspected.creditNoteNo ?? '', source: 'Credit Note Inspector' }) },
+          ] : []),
           { id: 'close', label: 'Close', icon: 'cancel', roleVariant: 'ghost', onClick: () => setInspectedRow(null) },
         ]}
       />

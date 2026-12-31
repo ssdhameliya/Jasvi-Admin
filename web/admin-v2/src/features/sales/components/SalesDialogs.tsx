@@ -2,12 +2,24 @@ import { useEffect, useMemo, useState, type DragEvent, type FormEvent } from 're
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../../components/erp/ActionMenu';
-import { ErpButton, ErpDatePicker, ErpFileButton, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../../components/erp/ErpControls';
+import { ErpButton, ErpDatePicker, ErpFileButton, ErpInput, ErpSelect, ErpTextarea, ErpToggleSwitch, FormField, StatusBadge } from '../../../components/erp/ErpControls';
 import { ErpDataTable } from '../../../components/erp/ErpDataTable';
+import { RecipientChipInput } from '../../../components/erp/RecipientChipInput';
 import { useToast } from '../../../components/erp/ToastProvider';
 import { ErpProgressBar, LiveOperationModal, ModalFrame } from '../../../components/erp/dialogs/ErpModals';
+import { PaymentTransmissionModal } from './PaymentTransmissionModal';
 import { PostingFlowModal } from './PostingFlowModal';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../../core/api/httpClient';
+import {
+  fetchPartyCommPrefs,
+  fetchSignatureAsset,
+  logCommunicationAudit,
+  mergeCsvUnique,
+  resolvePartyRecipients,
+  validateEmailList,
+  validateWhatsappList,
+  type SignatureAsset,
+} from '../../../core/comms/partyRecipients';
 import { buildDocumentRenderUrl, downloadOfficialDocument } from '../../../core/documents/officialDocs';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
 import { useAuth } from '../../../core/auth/permissions';
@@ -20,6 +32,7 @@ import {
   emailBodyKey,
   emailSubjectKey,
   resolveEmailTemplate,
+  resolveEntitySenderProfiles,
   resolveTemplateKeyForEntity,
   resolveWhatsappTemplate,
   whatsappBodyKey,
@@ -28,7 +41,6 @@ import type { BarcodePreviewDto, PaymentRowDto, ReturnableLineDto } from '../../
 
 const ALLOWED_PROOF_EXT = /\.(pdf|png|jpe?g)$/i;
 const MAX_PROOF_BYTES = 5 * 1024 * 1024;
-const EMAIL_TOKEN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface MasterLookupItem {
   lookupValue: string;
@@ -45,7 +57,18 @@ export interface EmailDispatchProps {
   defaultRecipient?: string;
   defaultSubject: string;
   defaultBody: string;
-  renderType?: 'SALE' | 'PURCHASE' | 'QUOTATION' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'CREDIT_NOTE' | 'DEBIT_NOTE';
+  renderType?: 'SALE' | 'PURCHASE' | 'QUOTATION' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'PAYMENT_RECEIPT';
+  partyId?: number | null;
+  partyType?: 'CUSTOMER' | 'SUPPLIER';
+  partyName?: string;
+  totalAmount?: number;
+  paidAmount?: number;
+  balanceAmount?: number;
+  statusBadge?: string;
+  documentDate?: string;
+  dueDate?: string;
+  publicStatusUrl?: string;
+  isResend?: boolean;
   onSent?: () => void;
 }
 
@@ -59,6 +82,17 @@ export function EmailDispatchModal({
   defaultSubject,
   defaultBody,
   renderType,
+  partyId,
+  partyType,
+  partyName,
+  totalAmount,
+  paidAmount,
+  balanceAmount,
+  statusBadge,
+  documentDate,
+  dueDate,
+  publicStatusUrl,
+  isResend = false,
   onSent,
 }: EmailDispatchProps) {
   const [recipient, setRecipient] = useState(defaultRecipient);
@@ -71,6 +105,8 @@ export function EmailDispatchModal({
   const [formatMode, setFormatMode] = useState<'HTML' | 'STANDARD'>('HTML');
   const [senderEmail, setSenderEmail] = useState<string | undefined>(undefined);
   const [senderDisplayName, setSenderDisplayName] = useState<string | undefined>(undefined);
+  const [includeSig, setIncludeSig] = useState(true);
+  const [sigAsset, setSigAsset] = useState<SignatureAsset | null>(null);
   const [attachPdf, setAttachPdf] = useState(Boolean(renderType));
   const [modeTab, setModeTab] = useState<'EDIT' | 'PREVIEW'>('EDIT');
   const [liveOp, setLiveOp] = useState<{ open: boolean; stage: 1 | 2 | 3; message: string; progress?: number; logs: string[]; failed: boolean }>({
@@ -81,20 +117,28 @@ export function EmailDispatchModal({
     failed: false,
   });
   const { pushToast } = useToast();
+  const { session } = useAuth();
   const { state: settings, getSetting } = useSettings();
   const emailTemplates = TEMPLATE_CATALOG.filter((t) => t.supportsEmail);
+  const senderProfiles = useMemo(
+    () => resolveEntitySenderProfiles(getSetting, settings.companyName),
+    [getSetting, settings.companyName]
+  );
+
+  const isSupplierSide = partyType === 'SUPPLIER' || entityType === 'PURCHASE' || entityType === 'PURCHASE_RETURN' || entityType === 'DEBIT_NOTE';
+  const resolvedPartyLabel = partyName?.trim() || (isSupplierSide ? 'Supplier' : 'Customer');
 
   const buildTokens = () => ({
     CompanyName: settings.companyName,
     DocumentNo: referenceNo,
-    DocumentDate: formatBusinessDate(todayBusinessIso()),
-    DueDate: formatBusinessDate(todayBusinessIso()),
-    PartyName: entityType === 'PURCHASE' || entityType === 'PURCHASE_RETURN' || entityType === 'DEBIT_NOTE' ? 'Supplier' : 'Customer',
-    CustomerName: 'Customer',
-    SupplierName: 'Supplier',
-    TotalAmount: '',
-    PaidAmount: '',
-    BalanceAmount: '',
+    DocumentDate: formatBusinessDate(documentDate || todayBusinessIso()),
+    DueDate: formatBusinessDate(dueDate || todayBusinessIso()),
+    PartyName: resolvedPartyLabel,
+    CustomerName: isSupplierSide ? '' : resolvedPartyLabel,
+    SupplierName: isSupplierSide ? resolvedPartyLabel : '',
+    TotalAmount: totalAmount !== undefined ? formatInr(totalAmount) : '',
+    PaidAmount: paidAmount !== undefined ? formatInr(paidAmount) : '',
+    BalanceAmount: balanceAmount !== undefined ? formatInr(balanceAmount) : '',
     Recipient: recipient,
     Timestamp: formatBusinessDate(todayBusinessIso()),
   });
@@ -104,8 +148,9 @@ export function EmailDispatchModal({
     const hasCustomSub = getSetting(emailSubjectKey(tplKey), '').trim().length > 0;
     const hasCustomBody = getSetting(emailBodyKey(tplKey), '').trim().length > 0;
     setFormatMode(resolved.formatMode);
-    setSenderEmail(resolved.senderEmail);
-    setSenderDisplayName(resolved.senderDisplayName);
+    setIncludeSig(resolved.attachSignature);
+    setSenderEmail(resolved.senderEmail ?? senderProfiles[0]?.email);
+    setSenderDisplayName(resolved.senderDisplayName ?? senderProfiles[0]?.displayName);
     setCc((prev) => prev || resolved.defaultCc);
     setBcc((prev) => prev || resolved.defaultBcc);
     if (resolved.defaultCc || resolved.defaultBcc) setShowCcBcc(true);
@@ -114,27 +159,50 @@ export function EmailDispatchModal({
   };
 
   useEffect(() => {
-    if (open) {
-      const defKey = resolveTemplateKeyForEntity(entityType);
-      setSelectedTpl(defKey);
-      setRecipient(defaultRecipient);
-      const resolved = resolveEmailTemplate(defKey, getSetting, buildTokens());
-      setCc(resolved.defaultCc);
-      setBcc(resolved.defaultBcc);
-      setShowCcBcc(Boolean(resolved.defaultCc || resolved.defaultBcc));
-      setFormatMode(resolved.formatMode);
-      setSenderEmail(resolved.senderEmail);
-      setSenderDisplayName(resolved.senderDisplayName);
-      const hasCustomSub = getSetting(emailSubjectKey(defKey), '').trim().length > 0;
-      const hasCustomBody = getSetting(emailBodyKey(defKey), '').trim().length > 0;
-      setSubject(hasCustomSub ? resolved.subject : defaultSubject);
-      setBody(hasCustomBody ? resolved.body : defaultBody);
-      setAttachPdf(Boolean(renderType));
-      setModeTab('EDIT');
-      setLiveOp({ open: false, stage: 1, message: 'Connecting to SMTP server...', logs: [], failed: false });
-    }
+    if (!open) return;
+    let active = true;
+    const defKey = resolveTemplateKeyForEntity(entityType);
+    setSelectedTpl(defKey);
+    setRecipient(defaultRecipient);
+    const resolved = resolveEmailTemplate(defKey, getSetting, buildTokens());
+    setCc(resolved.defaultCc);
+    setBcc(resolved.defaultBcc);
+    setShowCcBcc(Boolean(resolved.defaultCc || resolved.defaultBcc));
+    setFormatMode(resolved.formatMode);
+    setIncludeSig(resolved.attachSignature);
+    setSenderEmail(resolved.senderEmail ?? senderProfiles[0]?.email);
+    setSenderDisplayName(resolved.senderDisplayName ?? senderProfiles[0]?.displayName);
+    const hasCustomSub = getSetting(emailSubjectKey(defKey), '').trim().length > 0;
+    const hasCustomBody = getSetting(emailBodyKey(defKey), '').trim().length > 0;
+    setSubject(hasCustomSub ? resolved.subject : defaultSubject);
+    setBody(hasCustomBody ? resolved.body : defaultBody);
+    setAttachPdf(Boolean(renderType));
+    setModeTab('EDIT');
+    setLiveOp({ open: false, stage: 1, message: 'Connecting to SMTP server...', logs: [], failed: false });
+
+    void resolvePartyRecipients(isSupplierSide ? 'SUPPLIER' : 'CUSTOMER', partyId, defaultRecipient, '').then((r) => {
+      if (active && r.emails) setRecipient(r.emails);
+    });
+    void fetchPartyCommPrefs(partyName).then((prefs) => {
+      if (!active || !prefs?.autoCcBccEnabled) return;
+      const mergedCc = mergeCsvUnique(resolved.defaultCc, prefs.defaultCc);
+      const mergedBcc = mergeCsvUnique(resolved.defaultBcc, prefs.defaultBcc);
+      setCc(mergedCc);
+      setBcc(mergedBcc);
+      if (mergedCc || mergedBcc) setShowCcBcc(true);
+    });
+    void fetchSignatureAsset(defKey, getSetting).then((asset) => {
+      if (active) setSigAsset(asset);
+    });
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, entityType, referenceNo, defaultRecipient, defaultSubject, defaultBody, renderType]);
+  }, [open, entityType, referenceNo, defaultRecipient, defaultSubject, defaultBody, renderType, partyId, partyName]);
+
+  const toValidation = validateEmailList(recipient, true);
+  const ccValidation = validateEmailList(cc, false);
+  const bccValidation = validateEmailList(bcc, false);
 
   const appendLog = (stage: 1 | 2 | 3, message: string, progress?: number, failed = false) => {
     setLiveOp((prev) => ({
@@ -152,6 +220,7 @@ export function EmailDispatchModal({
     try {
       const res = await fetchAuthenticatedBlob(buildDocumentRenderUrl(renderType, referenceNo, 'PDF'), `${referenceNo}.pdf`);
       window.open(res.blobUrl, '_blank', 'noopener');
+      window.setTimeout(() => URL.revokeObjectURL(res.blobUrl), 60_000);
     } catch (err) {
       pushToast({ tone: 'danger', title: 'PDF Preview Failed', body: err instanceof Error ? err.message : 'Error' });
     }
@@ -166,17 +235,24 @@ export function EmailDispatchModal({
       subject,
       body,
       formatMode,
+      documentDate: documentDate ? formatBusinessDate(documentDate) : undefined,
+      totalAmount: totalAmount !== undefined ? formatInr(totalAmount) : undefined,
+      paidAmount: paidAmount !== undefined ? formatInr(paidAmount) : undefined,
+      balanceAmount: balanceAmount !== undefined ? formatInr(balanceAmount) : undefined,
+      statusBadge,
+      publicStatusUrl,
+      signatureDataUrl: includeSig && sigAsset ? `data:${sigAsset.mimeType};base64,${sigAsset.base64}` : undefined,
     });
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
     window.open(url, '_blank', 'noopener');
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
 
   const sendMut = useMutation({
     mutationFn: async () => {
-      const recipients = recipient.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
-      if (recipients.length === 0 || recipients.some((r) => !EMAIL_TOKEN_RE.test(r))) {
-        throw new Error('Enter one or more valid email addresses separated by ; or ,');
-      }
+      if (!toValidation.valid) throw new Error(toValidation.error ?? 'Invalid recipient email address.');
+      if (!ccValidation.valid) throw new Error(ccValidation.error ?? 'Invalid CC email address.');
+      if (!bccValidation.valid) throw new Error(bccValidation.error ?? 'Invalid BCC email address.');
       if (!subject.trim()) throw new Error('Email subject is required.');
       setLiveOp({ open: true, stage: 1, message: 'Connecting to SMTP server...', progress: 18, logs: ['Connecting to SMTP server...'], failed: false });
       let attachmentName: string | undefined;
@@ -193,36 +269,45 @@ export function EmailDispatchModal({
         attachmentBase64 = btoa(binary);
         URL.revokeObjectURL(res.blobUrl);
       }
-      const loggedRecip = recipients.join(', ');
+      const loggedRecip = toValidation.list.join(', ');
       appendLog(1, `Step 1/3: Transmitting email to ${loggedRecip}...`, 55);
-      const templateKey =
-        entityType === 'SALE'
-          ? 'sale'
-          : entityType === 'PURCHASE'
-            ? 'purchase'
-            : entityType === 'QUOTATION'
-              ? 'quote'
-              : entityType === 'SALES_RETURN'
-                ? 'sales_return'
-                : entityType === 'PURCHASE_RETURN'
-                  ? 'purchase_return'
-                  : undefined;
-      const resp = await apiRequest<{ success?: boolean; message?: string }>('/api/authority/email', {
+      const finalBody = formatMode === 'HTML'
+        ? buildExecutiveEmailHtml({
+            companyName: settings.companyName,
+            entityType,
+            referenceNo,
+            recipient: loggedRecip,
+            subject: subject.trim(),
+            body,
+            formatMode: 'HTML',
+            documentDate: documentDate ? formatBusinessDate(documentDate) : undefined,
+            totalAmount: totalAmount !== undefined ? formatInr(totalAmount) : undefined,
+            paidAmount: paidAmount !== undefined ? formatInr(paidAmount) : undefined,
+            balanceAmount: balanceAmount !== undefined ? formatInr(balanceAmount) : undefined,
+            statusBadge,
+            publicStatusUrl,
+            signatureDataUrl: includeSig && sigAsset ? `data:${sigAsset.mimeType};base64,${sigAsset.base64}` : undefined,
+          })
+        : body;
+      const endpoint = isResend ? '/api/authority/email/resend' : '/api/authority/email';
+      const resp = await apiRequest<{ success?: boolean; message?: string }>(endpoint, {
         method: 'POST',
         body: {
           recipient: loggedRecip,
-          recipientCc: cc.trim() || undefined,
-          recipientBcc: bcc.trim() || undefined,
+          recipientCc: ccValidation.list.join(', ') || undefined,
+          recipientBcc: bccValidation.list.join(', ') || undefined,
           subject: subject.trim(),
-          body,
+          body: finalBody,
           attachmentName,
           attachmentBase64,
+          signatureImageName: includeSig && sigAsset ? sigAsset.fileName : undefined,
+          signatureImageBase64: includeSig && sigAsset ? sigAsset.base64 : undefined,
           senderEmail,
           senderDisplayName,
           entityType,
           entityId,
           referenceNo,
-          templateKey: selectedTpl || templateKey,
+          templateKey: selectedTpl || resolveTemplateKeyForEntity(entityType),
         },
       });
       if (resp.data && resp.data.success === false) {
@@ -234,6 +319,15 @@ export function EmailDispatchModal({
       } else if (entityType === 'PURCHASE' && entityId > 0) {
         await apiRequest(`/api/operations/purchases/email-sent/${entityId}`, { method: 'POST' }).catch(() => undefined);
       }
+      await logCommunicationAudit({
+        entityType,
+        entityId,
+        channel: 'EMAIL',
+        recipient: loggedRecip,
+        subject: subject.trim(),
+        status: 'SENT',
+        createdBy: session?.username,
+      });
       appendLog(3, `Step 3/3: Email delivery complete — ${referenceNo} sent to ${loggedRecip}`, 100);
       return resp;
     },
@@ -243,6 +337,16 @@ export function EmailDispatchModal({
     },
     onError: (err) => {
       const msg = err instanceof Error ? err.message : 'Error';
+      void logCommunicationAudit({
+        entityType,
+        entityId,
+        channel: 'EMAIL',
+        recipient,
+        subject: subject.trim(),
+        status: 'FAILED',
+        errorMessage: msg,
+        createdBy: session?.username,
+      });
       appendLog(3, `Delivery failed: ${msg}`, 0, true);
       pushToast({ tone: 'danger', title: 'Email Failed', body: msg });
     },
@@ -253,7 +357,7 @@ export function EmailDispatchModal({
       <ModalFrame open={open && !liveOp.open} size="lg" title={`Send Email — ${referenceNo}`} subtitle={`Official ${entityType} transmission • ${settings.companyName}${senderEmail ? ` • From: ${senderDisplayName || senderEmail}` : ''}`} icon="email" onClose={onClose}>
         <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); sendMut.mutate(); }}>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
-            <div className="md:col-span-2">
+            <div className={senderProfiles.length > 1 ? 'md:col-span-1' : 'md:col-span-2'}>
               <FormField label="Email Template (from Settings)" icon="email" htmlFor="em-tpl">
                 <ErpSelect id="em-tpl" value={selectedTpl} onChange={(e) => { setSelectedTpl(e.target.value); applyTemplateByKey(e.target.value, false); }}>
                   {emailTemplates.map((t) => (
@@ -262,6 +366,21 @@ export function EmailDispatchModal({
                 </ErpSelect>
               </FormField>
             </div>
+            {senderProfiles.length > 1 ? (
+              <FormField label="From / Sender Mailbox" htmlFor="em-sender">
+                <ErpSelect
+                  id="em-sender"
+                  value={senderEmail ?? ''}
+                  onChange={(e) => {
+                    const p = senderProfiles.find((x) => x.email === e.target.value);
+                    setSenderEmail(e.target.value);
+                    setSenderDisplayName(p?.displayName ?? settings.companyName);
+                  }}
+                >
+                  {senderProfiles.map((p) => <option key={p.id} value={p.email}>{p.label}</option>)}
+                </ErpSelect>
+              </FormField>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2 pb-1">
               <StatusBadge status={formatMode === 'HTML' ? 'HTML CARD' : 'PLAIN TEXT'} tone={formatMode === 'HTML' ? 'indigo' : 'neutral'} />
               <ErpButton size="sm" roleVariant="secondary" icon="edit" onClick={() => setFormatMode((m) => (m === 'HTML' ? 'STANDARD' : 'HTML'))}>
@@ -272,7 +391,7 @@ export function EmailDispatchModal({
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex-1 min-w-64">
               <FormField label="Recipient Email(s)" icon="email" required htmlFor="em-to">
-                <ErpInput id="em-to" value={recipient} placeholder="name@company.com; copy@company.com" onChange={(e) => setRecipient(e.target.value)} />
+                <RecipientChipInput id="em-to" variant="EMAIL" value={recipient} onChange={setRecipient} error={recipient && !toValidation.valid ? toValidation.error : undefined} />
               </FormField>
             </div>
             <ErpButton size="sm" roleVariant="secondary" icon="edit" onClick={() => setShowCcBcc((v) => !v)}>
@@ -282,10 +401,10 @@ export function EmailDispatchModal({
           {showCcBcc ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <FormField label="CC (optional)" icon="email" htmlFor="em-cc">
-                <ErpInput id="em-cc" value={cc} onChange={(e) => setCc(e.target.value)} />
+                <RecipientChipInput id="em-cc" variant="EMAIL" value={cc} onChange={setCc} error={!ccValidation.valid ? ccValidation.error : undefined} />
               </FormField>
               <FormField label="BCC (optional)" icon="email" htmlFor="em-bcc">
-                <ErpInput id="em-bcc" value={bcc} onChange={(e) => setBcc(e.target.value)} />
+                <RecipientChipInput id="em-bcc" variant="EMAIL" value={bcc} onChange={setBcc} error={!bccValidation.valid ? bccValidation.error : undefined} />
               </FormField>
             </div>
           ) : null}
@@ -301,7 +420,7 @@ export function EmailDispatchModal({
           </div>
           {modeTab === 'EDIT' ? (
             <FormField label="Message Body" icon="edit" required htmlFor="em-body">
-              <ErpTextarea id="em-body" rows={10} value={body} onChange={(e) => setBody(e.target.value)} />
+              <ErpTextarea id="em-body" rows={9} value={body} onChange={(e) => setBody(e.target.value)} />
             </FormField>
           ) : (
             <div className="erp-card p-5 space-y-3">
@@ -312,31 +431,37 @@ export function EmailDispatchModal({
                 </div>
                 <StatusBadge status={`${entityType} • ${referenceNo}`} tone="indigo" />
               </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="erp-card p-2"><div className="erp-fg-neutral">Document</div><strong className="erp-mono">{referenceNo}</strong></div>
+                <div className="erp-card p-2"><div className="erp-fg-neutral">Recipient</div><strong>{resolvedPartyLabel}</strong></div>
+                <div className="erp-card p-2"><div className="erp-fg-neutral">Total Value</div><strong className="erp-mono">{totalAmount !== undefined ? formatInr(totalAmount) : '—'}</strong></div>
+                <div className="erp-card p-2"><div className="erp-fg-neutral">Status</div><StatusBadge status={statusBadge || 'READY'} tone="info" /></div>
+              </div>
               <div className="text-sm font-bold">{subject || '—'}</div>
               <div className="text-xs whitespace-pre-wrap leading-relaxed">{body || '—'}</div>
-            </div>
-          )}
-          {renderType ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <ErpButton
-                size="sm"
-                roleVariant={attachPdf ? 'primary' : 'ghost'}
-                icon="attachment"
-                onClick={() => setAttachPdf((v) => !v)}
-              >
-                {attachPdf ? `Attached: ${referenceNo}.pdf` : 'Attach Official PDF'}
-              </ErpButton>
-              {attachPdf ? (
-                <ErpButton size="sm" roleVariant="view" icon="pdf" onClick={() => void handlePreviewPdf()}>
-                  Preview PDF
-                </ErpButton>
+              {publicStatusUrl ? (
+                <div><a href={publicStatusUrl} target="_blank" rel="noreferrer" className="erp-btn erp-btn-secondary erp-btn-sm">View Live Payment &amp; Document Status</a></div>
               ) : null}
             </div>
-          ) : null}
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+            <div className="erp-card p-2.5 flex items-center justify-between gap-2">
+              <ErpToggleSwitch checked={includeSig} onChange={setIncludeSig} label="Attach Company Signature" tone="purple" />
+              {sigAsset ? <img src={sigAsset.blobUrl} alt="Signature" className="max-h-9 max-w-28 object-contain" /> : <StatusBadge status="TEXT ONLY" tone="neutral" />}
+            </div>
+            {renderType ? (
+              <div className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+                <ErpButton size="sm" roleVariant={attachPdf ? 'primary' : 'ghost'} icon="attachment" onClick={() => setAttachPdf((v) => !v)}>
+                  {attachPdf ? `Attached: ${referenceNo}.pdf` : 'Attach Official PDF'}
+                </ErpButton>
+                {attachPdf ? <ErpButton size="sm" roleVariant="view" icon="pdf" onClick={() => void handlePreviewPdf()}>Preview PDF</ErpButton> : null}
+              </div>
+            ) : null}
+          </div>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
-            <ErpButton type="submit" roleVariant="primary" icon="send" disabled={sendMut.isPending || !recipient.trim()}>
-              {sendMut.isPending ? 'Sending...' : 'Send Email'}
+            <ErpButton type="submit" roleVariant="primary" icon="send" disabled={sendMut.isPending || !toValidation.valid}>
+              {sendMut.isPending ? 'Sending...' : `Send ${entityType.replace(/_/g, ' ')}`}
             </ErpButton>
           </div>
         </form>
@@ -350,6 +475,7 @@ export function EmailDispatchModal({
         progressPercent={liveOp.progress}
         logs={liveOp.logs}
         failed={liveOp.failed}
+        onRetry={() => sendMut.mutate()}
         onClose={() => {
           const failed = liveOp.failed;
           setLiveOp((p) => ({ ...p, open: false }));
@@ -378,6 +504,12 @@ export function WhatsappDispatchModal({
   defaultPhone = '',
   defaultMessage,
   rowVersion = 0,
+  partyId,
+  partyName,
+  totalAmount,
+  balanceAmount,
+  documentDate,
+  dueDate,
   onSent,
 }: {
   open: boolean;
@@ -388,12 +520,22 @@ export function WhatsappDispatchModal({
   defaultPhone?: string;
   defaultMessage: string;
   rowVersion?: number;
+  partyId?: number | null;
+  partyName?: string;
+  totalAmount?: number;
+  balanceAmount?: number;
+  documentDate?: string;
+  dueDate?: string;
   onSent?: () => void;
 }) {
   const [phone, setPhone] = useState(defaultPhone);
+  const [copyPhones, setCopyPhones] = useState('');
+  const [showCopy, setShowCopy] = useState(false);
   const [selectedTpl, setSelectedTpl] = useState(() => resolveTemplateKeyForEntity(documentType));
   const [message, setMessage] = useState(defaultMessage);
   const [channelId, setChannelId] = useState('');
+  const [includeSig, setIncludeSig] = useState(false);
+  const [sigAsset, setSigAsset] = useState<SignatureAsset | null>(null);
   const [waLive, setWaLive] = useState<{ open: boolean; stage: 1 | 2 | 3; message: string; progress?: number; logs: string[]; failed: boolean }>({
     open: false,
     stage: 1,
@@ -405,30 +547,53 @@ export function WhatsappDispatchModal({
   const { isAdmin } = useAuth();
   const { state: settings, getSetting } = useSettings();
   const waTemplates = TEMPLATE_CATALOG.filter((t) => t.supportsWhatsapp);
+  const isSupplierSide = documentType === 'PURCHASE' || documentType === 'PURCHASE_RETURN' || documentType === 'DEBIT_NOTE';
+  const resolvedPartyLabel = partyName?.trim() || (isSupplierSide ? 'Supplier' : 'Customer');
 
   const buildWaTokens = () => ({
     CompanyName: settings.companyName,
     DocumentNo: documentNumber,
-    DocumentDate: formatBusinessDate(todayBusinessIso()),
-    DueDate: formatBusinessDate(todayBusinessIso()),
-    PartyName: documentType === 'PURCHASE' || documentType === 'PURCHASE_RETURN' || documentType === 'DEBIT_NOTE' ? 'Supplier' : 'Customer',
-    CustomerName: 'Customer',
-    SupplierName: 'Supplier',
-    TotalAmount: '',
-    BalanceAmount: '',
+    DocumentDate: formatBusinessDate(documentDate || todayBusinessIso()),
+    DueDate: formatBusinessDate(dueDate || todayBusinessIso()),
+    PartyName: resolvedPartyLabel,
+    CustomerName: isSupplierSide ? '' : resolvedPartyLabel,
+    SupplierName: isSupplierSide ? resolvedPartyLabel : '',
+    TotalAmount: totalAmount !== undefined ? formatInr(totalAmount) : '',
+    BalanceAmount: balanceAmount !== undefined ? formatInr(balanceAmount) : '',
   });
 
   useEffect(() => {
-    if (open) {
-      const defKey = resolveTemplateKeyForEntity(documentType);
-      setSelectedTpl(defKey);
-      setPhone(defaultPhone);
-      const hasCustomWa = getSetting(whatsappBodyKey(defKey), '').trim().length > 0;
-      setMessage(hasCustomWa ? resolveWhatsappTemplate(defKey, getSetting, buildWaTokens()).message : defaultMessage);
-      setWaLive({ open: false, stage: 1, message: 'Connecting to WhatsApp Business Engine...', logs: [], failed: false });
-    }
+    if (!open) return;
+    let active = true;
+    const defKey = resolveTemplateKeyForEntity(documentType);
+    setSelectedTpl(defKey);
+    setPhone(defaultPhone);
+    const globalCopy = getSetting('whatsapp.default.copy', '').trim();
+    setCopyPhones(globalCopy);
+    setShowCopy(Boolean(globalCopy));
+    const waResolved = resolveWhatsappTemplate(defKey, getSetting, buildWaTokens());
+    setIncludeSig(waResolved.attachSignature);
+    const hasCustomWa = getSetting(whatsappBodyKey(defKey), '').trim().length > 0;
+    setMessage(hasCustomWa ? waResolved.message : defaultMessage);
+    setWaLive({ open: false, stage: 1, message: 'Connecting to WhatsApp Business Engine...', logs: [], failed: false });
+
+    void resolvePartyRecipients(isSupplierSide ? 'SUPPLIER' : 'CUSTOMER', partyId, '', defaultPhone).then((r) => {
+      if (active && r.phones) setPhone(r.phones);
+    });
+    void fetchPartyCommPrefs(partyName).then((prefs) => {
+      if (!active || !prefs?.autoCcBccEnabled) return;
+      const merged = mergeCsvUnique(globalCopy, prefs.defaultWhatsappCopy);
+      setCopyPhones(merged);
+      if (merged) setShowCopy(true);
+    });
+    void fetchSignatureAsset(defKey, getSetting).then((asset) => {
+      if (active) setSigAsset(asset);
+    });
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, documentType, documentNumber, defaultPhone, defaultMessage]);
+  }, [open, documentType, documentNumber, defaultPhone, defaultMessage, partyId, partyName]);
 
   const channelsQ = useQuery({
     queryKey: ['authority', 'whatsapp', 'channels'],
@@ -444,16 +609,33 @@ export function WhatsappDispatchModal({
     }
   }, [channelsQ.data, channelId]);
 
+  const phoneVal = validateWhatsappList(phone, true);
+  const copyVal = validateWhatsappList(copyPhones, false);
+
+  const previewPdf = async () => {
+    if (documentType === 'ENQUIRY') return;
+    try {
+      const rType = documentType === 'PAYMENT' ? 'PAYMENT_RECEIPT' : documentType;
+      const res = await fetchAuthenticatedBlob(buildDocumentRenderUrl(rType, documentNumber, 'PDF'), `${documentNumber}.pdf`);
+      window.open(res.blobUrl, '_blank', 'noopener');
+      window.setTimeout(() => URL.revokeObjectURL(res.blobUrl), 60_000);
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'PDF Preview Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
   const sendMut = useMutation({
     mutationFn: async () => {
-      const phones = phone.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
-      if (phones.length === 0) throw new Error('Enter at least one recipient phone number.');
+      if (!phoneVal.valid) throw new Error(phoneVal.error ?? 'Invalid WhatsApp phone number.');
+      if (!copyVal.valid) throw new Error(copyVal.error ?? 'Invalid WhatsApp copy number.');
+      const allRecipients = mergeCsvUnique(phoneVal.list.join(', '), copyVal.list.join(', '));
+      const count = allRecipients.split(',').filter(Boolean).length;
       setWaLive({
         open: true,
         stage: 1,
-        message: `Step 1/3: Validating ${phones.length} recipient(s)...`,
+        message: `Step 1/3: Validating ${count} recipient(s)...`,
         progress: 25,
-        logs: ['Connecting to WhatsApp Business Engine...', `Step 1/3: Validating ${phones.length} recipient(s)...`],
+        logs: ['Connecting to WhatsApp Business Engine...', `Step 1/3: Validating ${count} recipient(s)...`],
         failed: false,
       });
       setWaLive((p) => ({
@@ -466,7 +648,7 @@ export function WhatsappDispatchModal({
       const resp = documentType === 'ENQUIRY'
         ? await apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-text', {
             method: 'POST',
-            body: { recipientPhone: phones.join(', '), message, channelId: channelId ? Number(channelId) : undefined, templateKey: selectedTpl || 'enquiry_client_ack', includeSignature: false },
+            body: { recipientPhone: allRecipients, message, channelId: channelId ? Number(channelId) : undefined, templateKey: selectedTpl || 'enquiry_client_ack', includeSignature: includeSig },
           })
         : await apiRequest<{ success?: boolean; message?: string }>('/api/authority/whatsapp/send-document', {
             method: 'POST',
@@ -475,11 +657,12 @@ export function WhatsappDispatchModal({
               documentNumber,
               documentId,
               channelId: channelId ? Number(channelId) : undefined,
-              recipientPhone: phones.join(', '),
+              recipientPhone: allRecipients,
               customMessage: message,
               rowVersion,
+              dispatchLabel: documentType.replace(/_/g, ' '),
               templateKey: selectedTpl || resolveTemplateKeyForEntity(documentType),
-              includeSignature: false,
+              includeSignature: includeSig,
             },
           });
       if (resp.data && resp.data.success === false) {
@@ -488,9 +671,9 @@ export function WhatsappDispatchModal({
       setWaLive((p) => ({
         ...p,
         stage: 3,
-        message: `Step 3/3: Dispatched via WhatsApp to ${phones.length} recipient(s)`,
+        message: `Step 3/3: Dispatched via WhatsApp to ${count} recipient(s)`,
         progress: 100,
-        logs: [...p.logs.slice(-3), `Step 3/3: Dispatched via WhatsApp to ${phones.length} recipient(s)`],
+        logs: [...p.logs.slice(-3), `Step 3/3: Dispatched via WhatsApp to ${count} recipient(s)`],
       }));
       return resp;
     },
@@ -516,16 +699,30 @@ export function WhatsappDispatchModal({
     <>
       <ModalFrame open={open && !waLive.open} size="lg" title={`Send WhatsApp — ${documentNumber}`} subtitle="Direct delivery via WhatsApp Business Engine" icon="whatsapp" onClose={onClose}>
         <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); sendMut.mutate(); }}>
+          <div className="erp-card p-2.5 flex items-center justify-between text-xs">
+            <span className="font-semibold">WhatsApp Business Channel</span>
+            <StatusBadge status="GATEWAY READY" tone="success" />
+          </div>
           <FormField label="WhatsApp Template (from Settings)" icon="whatsapp" htmlFor="wa-tpl">
-            <ErpSelect id="wa-tpl" value={selectedTpl} onChange={(e) => { const k = e.target.value; setSelectedTpl(k); setMessage(resolveWhatsappTemplate(k, getSetting, buildWaTokens()).message); }}>
+            <ErpSelect id="wa-tpl" value={selectedTpl} onChange={(e) => { const k = e.target.value; setSelectedTpl(k); const res = resolveWhatsappTemplate(k, getSetting, buildWaTokens()); setMessage(res.message); setIncludeSig(res.attachSignature); }}>
               {waTemplates.map((t) => (
                 <option key={t.key} value={t.key}>{t.displayName}</option>
               ))}
             </ErpSelect>
           </FormField>
-          <FormField label="Recipient Phone" icon="phone" required htmlFor="wa-ph">
-            <ErpInput id="wa-ph" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+9198XXXXXXXX" />
-          </FormField>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex-1 min-w-64">
+              <FormField label="Recipient Phone" icon="phone" required htmlFor="wa-ph">
+                <RecipientChipInput id="wa-ph" variant="WHATSAPP" value={phone} onChange={setPhone} error={phone && !phoneVal.valid ? phoneVal.error : undefined} />
+              </FormField>
+            </div>
+            <ErpButton size="sm" roleVariant="secondary" onClick={() => setShowCopy((v) => !v)}>{showCopy ? 'Hide Copy' : '+ Copy'}</ErpButton>
+          </div>
+          {showCopy ? (
+            <FormField label="WhatsApp Copy (CC)" icon="phone" htmlFor="wa-copy">
+              <RecipientChipInput id="wa-copy" variant="WHATSAPP" value={copyPhones} onChange={setCopyPhones} error={!copyVal.valid ? copyVal.error : undefined} />
+            </FormField>
+          ) : null}
           <FormField label="WhatsApp Channel" icon="whatsapp" htmlFor="wa-ch">
             <ErpSelect id="wa-ch" value={channelId} onChange={(e) => setChannelId(e.target.value)}>
               <option value="">Default Channel</option>
@@ -537,11 +734,23 @@ export function WhatsappDispatchModal({
             </ErpSelect>
           </FormField>
           <FormField label="Message" icon="chat" required htmlFor="wa-msg">
-            <ErpTextarea id="wa-msg" rows={9} value={message} onChange={(e) => setMessage(e.target.value)} />
+            <ErpTextarea id="wa-msg" rows={8} value={message} onChange={(e) => setMessage(e.target.value)} />
           </FormField>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+            <div className="erp-card p-2.5 flex items-center justify-between gap-2">
+              <ErpToggleSwitch checked={includeSig} onChange={setIncludeSig} label="Attach Company Signature" tone="purple" />
+              {sigAsset ? <img src={sigAsset.blobUrl} alt="Signature" className="max-h-9 max-w-28 object-contain" /> : <StatusBadge status="NO IMAGE" tone="neutral" />}
+            </div>
+            {documentType !== 'ENQUIRY' ? (
+              <div className="erp-card p-2.5 flex items-center justify-between gap-2">
+                <span className="font-semibold truncate">{documentNumber}.pdf</span>
+                <ErpButton size="sm" roleVariant="view" icon="pdf" onClick={() => void previewPdf()}>Preview PDF</ErpButton>
+              </div>
+            ) : null}
+          </div>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
-            <ErpButton type="submit" roleVariant="save" icon="whatsapp" disabled={sendMut.isPending || !phone.trim()}>
+            <ErpButton type="submit" roleVariant="save" icon="whatsapp" disabled={sendMut.isPending || !phoneVal.valid}>
               {sendMut.isPending ? 'Sending...' : 'Send WhatsApp'}
             </ErpButton>
           </div>
@@ -556,6 +765,7 @@ export function WhatsappDispatchModal({
         progressPercent={waLive.progress}
         logs={waLive.logs}
         failed={waLive.failed}
+        onRetry={() => sendMut.mutate()}
         onClose={() => {
           const failed = waLive.failed;
           setWaLive((p) => ({ ...p, open: false }));
@@ -1218,8 +1428,8 @@ export function PaymentHistoryList({
   const { hasPermission, allowedSubSection, isAdmin } = useAuth();
   const { openDeepLink } = useDeepLink();
   const canEdit = isAdmin || hasPermission(isSale ? 'SALES.EDIT' : 'PURCHASE.EDIT');
-  const canEmail = isAdmin || allowedSubSection(isSale ? 'SALES' : 'PURCHASE', 'EMAIL');
-  const canWhatsapp = isAdmin || allowedSubSection(isSale ? 'SALES' : 'PURCHASE', 'WHATSAPP');
+  const canEmail = isAdmin || hasPermission(isSale ? 'SALES.EMAIL' : 'PURCHASE.EMAIL') || allowedSubSection(isSale ? 'SALES' : 'PURCHASE', 'EMAIL') || hasPermission('COMMUNICATION.CREATE');
+  const canWhatsapp = isAdmin || hasPermission(isSale ? 'SALES.WHATSAPP' : 'PURCHASE.WHATSAPP') || allowedSubSection(isSale ? 'SALES' : 'PURCHASE', 'WHATSAPP') || canEmail;
 
   const modesQ = useLookupValues('PAYMENT_MODE');
   const bankLookupsQ = useQuery({
@@ -1238,9 +1448,7 @@ export function PaymentHistoryList({
   const [editing, setEditing] = useState<PaymentRowDto | null>(null);
   const [confirmRemoveProof, setConfirmRemoveProof] = useState<PaymentRowDto | null>(null);
   const [postingDoc, setPostingDoc] = useState<{ type: string; no: string } | null>(null);
-  const [emailPay, setEmailPay] = useState<PaymentRowDto | null>(null);
-  const [waPay, setWaPay] = useState<PaymentRowDto | null>(null);
-  const [transmitQueue, setTransmitQueue] = useState<PaymentRowDto | null>(null);
+  const [transmitCtx, setTransmitCtx] = useState<{ payment: PaymentRowDto; email: boolean; wa: boolean } | null>(null);
   const [editDate, setEditDate] = useState('');
   const [editAmount, setEditAmount] = useState('');
   const [editMode, setEditMode] = useState('');
@@ -1306,11 +1514,6 @@ export function PaymentHistoryList({
       : `Dear ${partyName || p.receivedFrom || 'Supplier'},\n\nWe confirm remittance of ${formatInr(p.amount ?? 0)} on ${formatBusinessDate(p.date)} via ${p.mode ?? 'Payment'} (Ref: ${p.reference || '—'}) against Purchase Bill ${documentNo}.\n\nRegards,\n${settings.companyName}`;
     return { subject, body };
   };
-
-  const buildWaMessage = (p: PaymentRowDto) =>
-    isSale
-      ? `Payment Receipt from ${settings.companyName}: Received ${formatInr(p.amount ?? 0)} on ${formatBusinessDate(p.date)} via ${p.mode ?? 'Payment'} (Ref: ${p.reference || '—'}) against ${documentNo}.`
-      : `Remittance Advice from ${settings.companyName}: Paid ${formatInr(p.amount ?? 0)} on ${formatBusinessDate(p.date)} via ${p.mode ?? 'Payment'} (Ref: ${p.reference || '—'}) against Purchase Bill ${documentNo}.`;
 
   const previewPaymentEmailHtml = (p: PaymentRowDto) => {
     const { subject, body } = buildEmailCopy(p);
@@ -1398,11 +1601,11 @@ export function PaymentHistoryList({
             } }] : []),
             { id: 'viewProof', label: 'View Proof', icon: 'attachment', disabled: noProof, onSelect: () => void openProof(p) },
             { id: 'rmProof', label: 'Remove Proof', icon: 'delete', disabled: noProof || isBank, onSelect: () => setConfirmRemoveProof(p) },
-            ...(canEmail && canWhatsapp ? [{ id: 'both', label: 'Transmit Advice (Email & WhatsApp)', icon: 'send' as const, dividerBefore: true, onSelect: () => { setTransmitQueue(p); setEmailPay(p); } }] : []),
-            ...(canEmail ? [{ id: 'email', label: isSale ? (emailSent ? 'Resend Payment Receipt Email' : 'Send Payment Receipt Email') : (emailSent ? 'Resend Remittance Advice' : 'Send Remittance Advice'), icon: 'email' as const, onSelect: () => setEmailPay(p) }] : []),
-            ...(canWhatsapp ? [{ id: 'wa', label: isSale ? (waSent ? 'Resend WhatsApp Receipt' : 'Send WhatsApp Receipt') : (waSent ? 'Resend WhatsApp Remittance' : 'Send WhatsApp Remittance'), icon: 'whatsapp' as const, onSelect: () => setWaPay(p) }] : []),
+            ...(canEmail && canWhatsapp ? [{ id: 'both', label: 'Transmit Advice (Email & WhatsApp)', icon: 'send' as const, dividerBefore: true, onSelect: () => setTransmitCtx({ payment: p, email: true, wa: true }) }] : []),
+            ...(canEmail ? [{ id: 'email', label: isSale ? (emailSent ? 'Resend Payment Receipt Email' : 'Send Payment Receipt Email') : (emailSent ? 'Resend Remittance Advice' : 'Send Remittance Advice'), icon: 'email' as const, onSelect: () => setTransmitCtx({ payment: p, email: true, wa: false }) }] : []),
+            ...(canWhatsapp ? [{ id: 'wa', label: isSale ? (waSent ? 'Resend WhatsApp Receipt' : 'Send WhatsApp Receipt') : (waSent ? 'Resend WhatsApp Remittance' : 'Send WhatsApp Remittance'), icon: 'whatsapp' as const, onSelect: () => setTransmitCtx({ payment: p, email: false, wa: true }) }] : []),
             { id: 'previewHtml', label: 'Preview Payment Email HTML', icon: 'view', onSelect: () => previewPaymentEmailHtml(p) },
-            { id: 'gl', label: 'GL Flow', icon: 'ledger', dividerBefore: true, onSelect: () => setPostingDoc({ type: 'PAYMENT_RECEIPT', no: p.paymentReference ?? String(p.id) }) },
+            { id: 'gl', label: 'GL Flow', icon: 'ledger', dividerBefore: true, onSelect: () => setPostingDoc({ type: isSale ? 'PAYMENT_RECEIPT' : 'PURCHASE_PAYMENT', no: p.paymentReference ?? String(p.id) }) },
           ];
           return <ActionMenu items={items} />;
         },
@@ -1464,40 +1667,19 @@ export function PaymentHistoryList({
       </ModalFrame>
 
       {postingDoc ? <PostingFlowModal open docType={postingDoc.type} docNo={postingDoc.no} onClose={() => setPostingDoc(null)} /> : null}
-      {emailPay ? (
-        <EmailDispatchModal
+      {transmitCtx ? (
+        <PaymentTransmissionModal
           open
-          onClose={() => {
-            const nextWa = transmitQueue;
-            setEmailPay(null);
-            setTransmitQueue(null);
-            if (nextWa) setWaPay(nextWa);
-          }}
-          entityType="PAYMENT"
-          entityId={emailPay.id}
-          referenceNo={emailPay.paymentReference ?? documentNo}
-          defaultRecipient={partyEmail}
-          defaultSubject={buildEmailCopy(emailPay).subject}
-          defaultBody={buildEmailCopy(emailPay).body}
-          onSent={() => {
-            void apiRequest(`/api/support/payments/${emailPay.id}/email-status?status=SENT`, { method: 'PUT' }).catch(() => undefined);
-            void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
-            onRefresh?.();
-          }}
-        />
-      ) : null}
-      {waPay ? (
-        <WhatsappDispatchModal
-          open
-          onClose={() => setWaPay(null)}
-          documentType="PAYMENT"
-          documentNumber={waPay.paymentReference ?? documentNo}
-          documentId={waPay.id}
-          defaultPhone={partyPhone}
-          defaultMessage={buildWaMessage(waPay)}
-          rowVersion={waPay.rowVersion ?? 0}
-          onSent={() => {
-            void apiRequest(`/api/support/payments/${waPay.id}/whatsapp-status?status=SENT`, { method: 'PUT' }).catch(() => undefined);
+          documentType={documentType}
+          documentNo={documentNo}
+          payment={transmitCtx.payment}
+          partyName={partyName}
+          partyEmail={partyEmail}
+          partyPhone={partyPhone}
+          initialEmailEnabled={transmitCtx.email}
+          initialWhatsappEnabled={transmitCtx.wa}
+          onClose={() => setTransmitCtx(null)}
+          onCompleted={() => {
             void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
             onRefresh?.();
           }}
