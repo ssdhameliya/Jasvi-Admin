@@ -251,7 +251,7 @@ export function ItemMasterPage() {
             { id: 'audit', label: 'Audit Trail', icon: 'audit', onSelect: () => setAuditItem(it) },
             { id: 'sale', label: 'Create Sale', icon: 'sales', dividerBefore: true, onSelect: () => openDeepLink({ moduleKey: 'SALE', reference: '', source: 'Item Master' }) },
             { id: 'purchase', label: 'Create Purchase', icon: 'purchase', onSelect: () => openDeepLink({ moduleKey: 'PURCHASE', reference: '', source: 'Item Master' }) },
-            { id: 'del', label: 'Delete Item', icon: 'delete', dividerBefore: true, onSelect: () => delMut.mutate(it) },
+            { id: 'del', label: 'Delete Item', icon: 'delete', dividerBefore: true, onSelect: () => { if (window.confirm(`Delete item "${it.itemCode} — ${it.description}"?`)) delMut.mutate(it); } },
           ];
           return <ActionMenu items={items} />;
         },
@@ -287,7 +287,7 @@ export function ItemMasterPage() {
                 <ErpInput placeholder="Search item code, name, category or brand..." value={search} onChange={(e) => setSearch(e.target.value)} />
               </div>
               <ErpButton roleVariant="secondary" size="sm" icon="edit" disabled={!selectedRow} onClick={() => { if (selectedRow) setEditItem({ ...EMPTY_ITEM, ...selectedRow }); }}>Edit</ErpButton>
-              <ErpButton roleVariant="delete" size="sm" icon="delete" disabled={!selectedRow} onClick={() => { if (selectedRow) delMut.mutate(selectedRow); }}>Delete Item</ErpButton>
+              <ErpButton roleVariant="delete" size="sm" icon="delete" disabled={!selectedRow} onClick={() => { if (selectedRow && window.confirm(`Delete item "${selectedRow.itemCode} — ${selectedRow.description}"?`)) delMut.mutate(selectedRow); }}>Delete Item</ErpButton>
               <ErpButton roleVariant="secondary" size="sm" icon="filter" onClick={() => setSearch('')}>Reset</ErpButton>
               <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
               <ErpButton roleVariant="secondary" size="sm" icon="import" onClick={() => openDeepLink({ moduleKey: 'IMPORT', reference: 'items', source: 'Item Master' })}>Import Excel</ErpButton>
@@ -296,7 +296,7 @@ export function ItemMasterPage() {
             {selectedCodes.length > 0 ? (
               <div className="flex items-center gap-2 text-xs">
                 <StatusBadge status={`${selectedCodes.length} selected`} tone="warning" />
-                <ErpButton roleVariant="delete" size="sm" icon="delete" disabled={bulkDeleteMut.isPending} onClick={() => bulkDeleteMut.mutate()}>
+                <ErpButton roleVariant="delete" size="sm" icon="delete" disabled={bulkDeleteMut.isPending} onClick={() => { const typed = window.prompt(`Type DELETE to permanently remove ${selectedCodes.length} selected item(s):`); if (typed === 'DELETE') bulkDeleteMut.mutate(); }}>
                   Delete Selected ({selectedCodes.length})
                 </ErpButton>
                 <ErpButton roleVariant="ghost" size="sm" onClick={() => setSelectedCodes([])}>Clear Selection</ErpButton>
@@ -346,7 +346,7 @@ export function ItemMasterPage() {
               <FormField label="Discount %" htmlFor="im-disc"><ErpInput id="im-disc" type="number" step="0.01" value={String(editItem.discountPercent ?? 0)} onChange={(e) => setEditItem((p) => (p ? { ...p, discountPercent: Number(e.target.value) } : p))} /></FormField>
               <FormField label="Purchase Price" icon="purchase" htmlFor="im-pp"><ErpInput id="im-pp" type="number" step="0.01" value={String(editItem.purchasePrice ?? 0)} onChange={(e) => setEditItem((p) => (p ? { ...p, purchasePrice: Number(e.target.value) } : p))} /></FormField>
               <FormField label="Selling Price" icon="amount" htmlFor="im-sp"><ErpInput id="im-sp" type="number" step="0.01" value={String(editItem.sellingPrice ?? 0)} onChange={(e) => setEditItem((p) => (p ? { ...p, sellingPrice: Number(e.target.value) } : p))} /></FormField>
-              <FormField label="In Stock (Opening)" htmlFor="im-os"><ErpInput id="im-os" type="number" step="0.01" value={String(editItem.openingStock ?? 0)} onChange={(e) => setEditItem((p) => (p ? { ...p, openingStock: Number(e.target.value) } : p))} /></FormField>
+              <FormField label={editItem.id ? 'In Stock (Locked — use Stock Adjustment)' : 'Opening Stock'} htmlFor="im-os"><ErpInput id="im-os" type="number" step="0.01" readOnly={Boolean(editItem.id)} disabled={Boolean(editItem.id)} value={String(editItem.openingStock ?? 0)} onChange={(e) => setEditItem((p) => (p ? { ...p, openingStock: Number(e.target.value) } : p))} /></FormField>
               <FormField label="Min Stock" htmlFor="im-ms"><ErpInput id="im-ms" type="number" step="0.01" value={String(editItem.minimumStock ?? 0)} onChange={(e) => setEditItem((p) => (p ? { ...p, minimumStock: Number(e.target.value) } : p))} /></FormField>
               <FormField label="Location / Rack" icon="warehouse" htmlFor="im-loc"><ErpInput id="im-loc" value={editItem.location ?? ''} onChange={(e) => setEditItem((p) => (p ? { ...p, location: e.target.value } : p))} /></FormField>
             </div>
@@ -370,6 +370,11 @@ export function ItemMasterPage() {
             <div className="erp-card p-3"><div className="erp-fg-neutral">Selling Price</div><div className="font-bold erp-mono erp-fg-success mt-1">{formatInr(viewItem.sellingPrice ?? 0)}</div></div>
             <div className="erp-card p-3"><div className="erp-fg-neutral">Material / Size</div><div className="font-bold mt-1">{viewItem.material || '—'} / {viewItem.size || '—'}</div></div>
             <div className="erp-card p-3"><div className="erp-fg-neutral">Location</div><div className="font-bold mt-1">{viewItem.location || '—'}</div></div>
+            <div className="col-span-2 sm:col-span-4 flex justify-end gap-2 pt-2">
+              <ErpButton size="sm" roleVariant="secondary" icon="audit" onClick={() => { const it = viewItem; setViewItem(null); setHistoryItem(it); }}>Stock History</ErpButton>
+              <ErpButton size="sm" roleVariant="secondary" icon="audit" onClick={() => { const it = viewItem; setViewItem(null); setAuditItem(it); }}>Audit Trail</ErpButton>
+              <ErpButton size="sm" roleVariant="edit" icon="edit" onClick={() => { const it = viewItem; setViewItem(null); setEditItem({ ...EMPTY_ITEM, ...it }); }}>Edit Item</ErpButton>
+            </div>
           </div>
         ) : null}
       </ModalFrame>

@@ -14,6 +14,7 @@ import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { QuickDatePresetsBar } from '../../components/erp/FilterBars';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
+import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest, downloadAuthenticatedFile, fetchAuthenticatedBlob } from '../../core/api/httpClient';
 import {
@@ -97,6 +98,7 @@ export function DownloadsPage() {
   const [preset, setPreset] = useState<QuickDatePreset>('ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [inspectItem, setInspectItem] = useState<DownloadItemDto | null>(null);
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
@@ -363,6 +365,7 @@ export function DownloadsPage() {
     });
 
   return (
+    <>
     <RegisterPageTemplate
       title="Downloads & Transfer Center"
       subtitle="Open, inspect and track all exported files, imports, templates, Email PDFs/Excels & WhatsApp documents"
@@ -384,19 +387,30 @@ export function DownloadsPage() {
               <option value="">All Categories</option>
               <option value="EXPORT">EXPORT</option>
               <option value="IMPORT">IMPORT</option>
-              <option value="EMAIL">EMAIL</option>
-              <option value="WHATSAPP">WHATSAPP</option>
+              <option value="EMAIL_PDF">EMAIL_PDF</option>
+              <option value="EMAIL_EXCEL">EMAIL_EXCEL</option>
+              <option value="WHATSAPP_PDF">WHATSAPP_PDF</option>
+              <option value="DOCUMENT_PDF">DOCUMENT_PDF</option>
+              <option value="DOCUMENT_EXCEL">DOCUMENT_EXCEL</option>
               <option value="TEMPLATE">TEMPLATE</option>
+              <option value="REPORT">REPORT</option>
+              <option value="BACKUP">BACKUP</option>
             </ErpSelect>
             <ErpSelect value={format} onChange={(e) => setFormat(e.target.value)}>
               <option value="">All Formats</option>
               <option value="PDF">PDF</option>
               <option value="XLSX">XLSX</option>
+              <option value="XLS">XLS</option>
               <option value="CSV">CSV</option>
+              <option value="ZIP">ZIP</option>
+              <option value="JSON">JSON</option>
+              <option value="EMAIL">EMAIL</option>
+              <option value="FILE">FILE</option>
             </ErpSelect>
             <ErpSelect value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">All Statuses</option>
               <option value="COMPLETED">COMPLETED</option>
+              <option value="PENDING">PENDING</option>
               <option value="FAILED">FAILED</option>
             </ErpSelect>
             <ErpButton roleVariant="secondary" size="sm" icon="filter" onClick={() => { setSearch(''); setCategory(''); setFormat(''); setStatus(''); setPreset('ALL'); setFromDate(''); setToDate(''); }}>Reset</ErpButton>
@@ -410,7 +424,39 @@ export function DownloadsPage() {
           </div>
         </div>
       }
-      table={<ErpDataTable data={filtered} columns={columns} hideCsvButton onExportCsv={exportLogCsv} emptyMessage={listQ.isLoading ? 'Loading transfers...' : 'No downloads or transfers logged yet.'} />}
+      table={<ErpDataTable data={filtered} columns={columns} isLoading={listQ.isLoading} onRowClick={(r) => setInspectItem(r)} hideCsvButton onExportCsv={exportLogCsv} emptyMessage="No downloads or transfers logged yet." />}
     />
+    <ModalFrame open={Boolean(inspectItem)} title={inspectItem?.fileName || inspectItem?.documentRef || 'Transfer Details'} icon="export" size="md" onClose={() => setInspectItem(null)}>
+      {inspectItem ? (
+        <div className="space-y-3 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div className="erp-card p-2.5"><div className="erp-fg-neutral">Category</div><div className="font-bold mt-1">{inspectItem.category || '—'}</div></div>
+            <div className="erp-card p-2.5"><div className="erp-fg-neutral">Format</div><div className="font-bold erp-mono mt-1">{inspectItem.fileFormat || '—'}</div></div>
+            <div className="erp-card p-2.5"><div className="erp-fg-neutral">Status</div><div className="mt-1"><StatusBadge status={inspectItem.status || 'UNKNOWN'} /></div></div>
+            <div className="erp-card p-2.5"><div className="erp-fg-neutral">Module</div><div className="font-bold mt-1">{inspectItem.moduleName || '—'}</div></div>
+            <div className="erp-card p-2.5"><div className="erp-fg-neutral">Document Ref</div><div className="erp-mono font-bold mt-1">{inspectItem.documentRef || '—'}</div></div>
+            <div className="erp-card p-2.5"><div className="erp-fg-neutral">Size / Retries</div><div className="erp-mono mt-1">{formatBytes(inspectItem.fileSizeBytes)} • {inspectItem.retryCount ?? 0}</div></div>
+            <div className="erp-card p-2.5"><div className="erp-fg-neutral">Channel</div><div className="font-bold mt-1">{inspectItem.channel || '—'}</div></div>
+            <div className="erp-card p-2.5"><div className="erp-fg-neutral">Recipient</div><div className="font-bold mt-1 break-all">{inspectItem.recipient || '—'}</div></div>
+            <div className="erp-card p-2.5"><div className="erp-fg-neutral">User</div><div className="font-bold mt-1">{inspectItem.createdBy || '—'}</div></div>
+          </div>
+          {inspectItem.errorMessage ? (
+            <div className="erp-card p-3 erp-tone-danger">
+              <div className="font-bold mb-1">Error Details</div>
+              <pre className="whitespace-pre-wrap erp-mono m-0">{inspectItem.errorMessage}</pre>
+            </div>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            {inspectItem.documentRef ? (
+              <ErpButton size="sm" roleVariant="primary" icon="link" onClick={() => { openDeepLink({ reference: inspectItem.documentRef, moduleKey: inspectItem.entityType || inspectItem.moduleName, source: 'Downloads Center' }); setInspectItem(null); }}>
+                Open Linked Record
+              </ErpButton>
+            ) : null}
+            <ErpButton size="sm" roleVariant="ghost" onClick={() => setInspectItem(null)}>Close</ErpButton>
+          </div>
+        </div>
+      ) : null}
+    </ModalFrame>
+    </>
   );
 }

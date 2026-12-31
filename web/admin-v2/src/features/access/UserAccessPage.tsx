@@ -195,10 +195,12 @@ export function UserAccessPage() {
 
   const saveMatrixMut = useMutation({
     mutationFn: async () => {
-      const entries = (permissionsQuery.data?.permissions ?? []).map((p) => {
-        const key = p.permissionKey ?? (p.module && p.action ? `${p.module}.${p.action}` : '');
-        return { permissionKey: key, allowed: Boolean(matrixDraft[key]), granted: Boolean(matrixDraft[key]) };
-      });
+      const entries = (permissionsQuery.data?.permissions ?? [])
+        .filter((p) => typeof p.id === 'number' && p.id > 0)
+        .map((p) => {
+          const key = p.permissionKey ?? (p.module && p.action ? `${p.module}.${p.action}` : '');
+          return { id: Number(p.id), allowed: Boolean(matrixDraft[key]) };
+        });
       return apiRequest('/api/admin/permissions', {
         method: 'PUT',
         body: {
@@ -210,7 +212,7 @@ export function UserAccessPage() {
     },
     onSuccess: () => {
       pushToast({ tone: 'success', title: 'Permissions Saved', body: `Updated matrix for ${selectedRole}` });
-      void qc.invalidateQueries({ queryKey: ['admin', 'permissions', selectedRole] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'permissions'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Permission Save Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
@@ -292,6 +294,10 @@ export function UserAccessPage() {
   );
 
   const errorMsg = usersQuery.error instanceof Error ? usersQuery.error.message : null;
+  void deleteRoleMut;
+  void saveRoleMut;
+  void roleModal;
+  void setRoleModal;
   const availableRoles = Array.from(
     new Set([
       ...(rolesQuery.data ?? []).map((r) => r.code || r.displayName || r.name || '').filter(Boolean),
@@ -310,11 +316,6 @@ export function UserAccessPage() {
           {tab === 'USERS' ? (
             <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => { setUserPassword(''); setUserModal({ active: true, role: 'USER' }); }}>
               Add User
-            </ErpButton>
-          ) : null}
-          {tab === 'ROLES' ? (
-            <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setRoleModal({ active: true })}>
-              Add Role
             </ErpButton>
           ) : null}
           {tab === 'MATRIX' ? (
@@ -339,24 +340,29 @@ export function UserAccessPage() {
         errorMsg && tab === 'USERS' ? (
           <div className="erp-card p-4 erp-tone-danger text-sm font-semibold">Failed to load users: {errorMsg}</div>
         ) : tab === 'USERS' ? (
-          <ErpDataTable data={usersQuery.data ?? []} columns={userColumns} emptyMessage="No users returned from backend." />
+          <ErpDataTable data={usersQuery.data ?? []} columns={userColumns} isLoading={usersQuery.isLoading} onRowClick={(u) => { setUserPassword(''); setUserModal(u); }} emptyMessage="No users returned from backend." />
         ) : tab === 'ROLES' ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {(rolesQuery.data ?? []).map((r) => (
-              <div key={String(r.id)} className="erp-card p-4 flex items-start justify-between gap-2">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <strong className="text-sm">{r.displayName || r.name || r.code}</strong>
-                    <StatusBadge status={r.active === false ? 'INACTIVE' : 'ACTIVE'} />
+          <div className="space-y-3">
+            <div className="erp-card p-3 erp-tone-info text-xs font-semibold">
+              Role definitions are read-only here — manage roles centrally in Master Data &gt; Role (matches Jasvi-Desktop).
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {(rolesQuery.data ?? []).map((r) => (
+                <div key={String(r.id)} className="erp-card p-4 flex items-start justify-between gap-2">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <strong className="text-sm">{r.displayName || r.name || r.code}</strong>
+                      <StatusBadge status={r.active === false ? 'INACTIVE' : 'ACTIVE'} />
+                      {typeof r.userCount === 'number' ? <StatusBadge status={`${r.userCount} users`} tone="primary" /> : null}
+                    </div>
+                    <div className="text-xs erp-fg-neutral">{r.description ?? 'No description'}</div>
                   </div>
-                  <div className="text-xs erp-fg-neutral">{r.description ?? 'No description'}</div>
+                  <div className="flex gap-1.5">
+                    <ErpButton roleVariant="secondary" size="sm" icon="security" onClick={() => { setSelectedRole(r.code || r.displayName || r.name || 'SALES_STANDARD'); setTab('MATRIX'); }}>Permissions</ErpButton>
+                  </div>
                 </div>
-                <div className="flex gap-1.5">
-                  <ErpButton roleVariant="edit" size="sm" icon="edit" onClick={() => setRoleModal(r)}>Edit</ErpButton>
-                  <ErpButton roleVariant="delete" size="sm" icon="delete" onClick={() => deleteRoleMut.mutate(r.id)}>Delete</ErpButton>
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         ) : tab === 'MATRIX' ? (
           <div className="erp-card p-4 space-y-4">

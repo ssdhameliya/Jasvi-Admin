@@ -193,10 +193,20 @@ function AuthenticatedShell({
       (await apiRequest<Record<string, number>>('/api/insights/shell-counts', { signal })).data,
   });
 
+  const canViewUsers =
+    isAdmin ||
+    hasPermission('USERS.VIEW') ||
+    hasPermission('USERS.MANAGE_ROLES') ||
+    hasPermission('USERS.MANAGE_PERMISSIONS') ||
+    hasPermission('USERS.APPROVE_REGISTRATION');
+  const canViewSettings = isAdmin || hasPermission('SETTINGS.VIEW');
+  const canViewRemote = isSuperAdmin || isAdmin;
+  const canViewTelemetry = isSuperAdmin || isAdmin || hasPermission('SETTINGS.VIEW') || hasPermission('SYSTEM.VIEW');
+
   const mcSummary = useQuery({
     queryKey: ['maker-checker', 'summary', 'shell'],
     refetchInterval: 30_000,
-    enabled: isAdmin || hasPermission('SETTINGS.VIEW') || hasPermission('USER_ACCESS.VIEW'),
+    enabled: canViewSettings || canViewUsers,
     queryFn: async ({ signal }) =>
       (await apiRequest<MakerCheckerSummaryDto>('/api/maker-checker/summary', { signal })).data,
   });
@@ -217,9 +227,12 @@ function AuthenticatedShell({
 
   const navItems = useMemo<NavItem[]>(() => {
     const canView = (id: AppView): boolean => {
-      if (id === 'superadmin' || id === 'remote-access' || id === 'server-telemetry') return isSuperAdmin;
-      if (id === 'access' || id === 'settings' || id === 'governance' || id === 'audit-trail' || id === 'automation' || id === 'backup-restore' || id === 'diagnostics' || id === 'maker-checker') {
-        return isAdmin || hasPermission('SETTINGS.VIEW') || hasPermission('USER_ACCESS.VIEW');
+      if (id === 'superadmin') return isSuperAdmin;
+      if (id === 'remote-access') return canViewRemote;
+      if (id === 'server-telemetry') return canViewTelemetry;
+      if (id === 'access') return canViewUsers;
+      if (id === 'settings' || id === 'governance' || id === 'audit-trail' || id === 'automation' || id === 'backup-restore' || id === 'diagnostics' || id === 'maker-checker') {
+        return canViewSettings;
       }
       if (id === 'ui-kit') return isAdmin;
       return true;
@@ -382,12 +395,12 @@ function AuthenticatedShell({
         {activeView === 'automation' ? <GovernancePage key="AUTOMATION" initialTab="AUTOMATION" /> : null}
         {activeView === 'backup-restore' ? <GovernancePage key="BACKUPS" initialTab="BACKUPS" /> : null}
         {activeView === 'diagnostics' ? <GovernancePage key="DIAGNOSTICS" initialTab="DIAGNOSTICS" /> : null}
-        {activeView === 'superadmin' ? <SuperAdminPage key="CLIENTS" initialView="CLIENTS" /> : null}
-        {activeView === 'remote-access' ? <SuperAdminPage key="REMOTE" initialView="REMOTE" /> : null}
-        {activeView === 'server-telemetry' ? <SuperAdminPage key="TELEMETRY" initialView="TELEMETRY" /> : null}
+        {activeView === 'superadmin' ? (isSuperAdmin ? <SuperAdminPage key="CLIENTS" initialView="CLIENTS" /> : <div className="erp-card p-6 erp-tone-danger font-semibold">Access Restricted — Super Admin only.</div>) : null}
+        {activeView === 'remote-access' ? (canViewRemote ? <SuperAdminPage key="REMOTE" initialView="REMOTE" /> : <div className="erp-card p-6 erp-tone-danger font-semibold">Access Restricted — Admin or Super Admin only.</div>) : null}
+        {activeView === 'server-telemetry' ? (canViewTelemetry ? <SuperAdminPage key="TELEMETRY" initialView="TELEMETRY" /> : <div className="erp-card p-6 erp-tone-danger font-semibold">Access Restricted — Administrator permission required.</div>) : null}
         {activeView === 'settings' ? <SettingsPage /> : null}
         {activeView === 'masters' ? <MasterDataPage /> : null}
-        {activeView === 'access' ? <UserAccessPage /> : null}
+        {activeView === 'access' ? (canViewUsers ? <UserAccessPage /> : <div className="erp-card p-6 erp-tone-danger font-semibold">Access Restricted — USERS.VIEW permission required.</div>) : null}
         {activeView === 'profile' ? <ProfilePage onLogout={onLogout} onAvatarChanged={() => void qc.invalidateQueries({ queryKey: ['profile', 'avatar-meta'] })} /> : null}
         {activeView === 'ui-kit' ? <UiKitPage activeView={uiKitSubView} onSelectView={setUiKitSubView} /> : null}
       </Suspense>

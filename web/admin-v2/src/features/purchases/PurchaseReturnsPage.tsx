@@ -295,14 +295,14 @@ export function PurchaseReturnsPage() {
         icon: 'cancel',
         dividerBefore: true,
         disabled: !canEdit || up === 'CANCELLED',
-        onSelect: () => actionMut.mutate({ url: `/api/returns/cancel-by-no?no=${enc}&sales=false`, method: 'POST' }),
+        onSelect: () => { if (window.confirm(`Cancel Purchase Return ${r.no}?`)) actionMut.mutate({ url: `/api/returns/cancel-by-no?no=${enc}&sales=false`, method: 'POST' }); },
       },
       {
         id: 'del',
         label: 'Delete Return',
         icon: 'delete',
         disabled: !canDelete || isApproved,
-        onSelect: () => actionMut.mutate({ url: `/api/returns/delete-by-no?no=${enc}&sales=false`, method: 'DELETE' }),
+        onSelect: () => { if (window.confirm(`Delete Purchase Return ${r.no}?`)) actionMut.mutate({ url: `/api/returns/delete-by-no?no=${enc}&sales=false`, method: 'DELETE' }); },
       },
     ];
   };
@@ -399,7 +399,7 @@ export function PurchaseReturnsPage() {
             </div>
           </div>
         }
-        table={<ErpDataTable data={rows} columns={columns} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} hideCsvButton onExportCsv={() => void exportAllCsv()} emptyMessage={query.isLoading ? 'Loading purchase returns...' : 'No purchase returns found.'} />}
+        table={<ErpDataTable data={rows} columns={columns} isLoading={query.isLoading} onRowClick={(r) => setInspectedNo(r.no)} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} hideCsvButton onExportCsv={() => void exportAllCsv()} emptyMessage="No purchase returns found." />}
       />
 
       {inspectedNo ? (

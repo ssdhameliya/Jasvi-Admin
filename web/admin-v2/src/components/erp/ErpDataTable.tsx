@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   flexRender,
   getCoreRowModel,
@@ -33,6 +34,7 @@ export interface ErpDataTableProps<TData extends { id: string | number }> {
   onRowClick?: (row: TData) => void;
   highlightedRowId?: string | number | null;
   emptyMessage?: string;
+  isLoading?: boolean;
 }
 
 export function ErpDataTable<TData extends { id: string | number }>({
@@ -53,11 +55,33 @@ export function ErpDataTable<TData extends { id: string | number }>({
   onRowClick,
   highlightedRowId,
   emptyMessage = 'No records match the current filters.',
+  isLoading = false,
 }: ErpDataTableProps<TData>) {
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [showColPicker, setShowColPicker] = useState(false);
+  const [colPickerPos, setColPickerPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const colBtnRef = useRef<HTMLDivElement | null>(null);
+  const colPopRef = useRef<HTMLDivElement | null>(null);
   const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
+
+  useEffect(() => {
+    if (!showColPicker) return;
+    const onDocClick = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (colBtnRef.current?.contains(t) || colPopRef.current?.contains(t)) return;
+      setShowColPicker(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowColPicker(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [showColPicker]);
 
   useEffect(() => {
     if (highlightedRowId === undefined || highlightedRowId === null) return;
@@ -122,22 +146,44 @@ export function ErpDataTable<TData extends { id: string | number }>({
               <Download size={13} /> CSV
             </ErpButton>
           ) : null}
-          <ErpButton roleVariant="secondary" size="sm" onClick={() => setShowColPicker((p) => !p)}>
-            <Columns3 size={13} /> Columns
-          </ErpButton>
-          {showColPicker ? (
-            <div className="erp-action-menu-popover" style={{ position: 'absolute', top: '2.2rem', right: 0 }}>
-              {table
-                .getAllLeafColumns()
-                .filter((col) => col.id !== '__select')
-                .map((col) => (
-                  <label key={col.id} className="erp-action-menu-item" style={{ color: 'var(--text-primary)' }}>
-                    <input type="checkbox" checked={col.getIsVisible()} onChange={col.getToggleVisibilityHandler()} />
-                    <span>{typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id}</span>
-                  </label>
-                ))}
-            </div>
-          ) : null}
+          <div ref={colBtnRef}>
+            <ErpButton
+              roleVariant="secondary"
+              size="sm"
+              onClick={() => {
+                if (!showColPicker && colBtnRef.current) {
+                  const rect = colBtnRef.current.getBoundingClientRect();
+                  const w = 232;
+                  const left = Math.max(8, Math.min(rect.right - w, window.innerWidth - w - 8));
+                  const top = Math.min(rect.bottom + 4, window.innerHeight - 240);
+                  setColPickerPos({ top, left });
+                }
+                setShowColPicker((p) => !p);
+              }}
+            >
+              <Columns3 size={13} /> Columns
+            </ErpButton>
+          </div>
+          {showColPicker && typeof document !== 'undefined'
+            ? createPortal(
+                <div
+                  ref={colPopRef}
+                  className="erp-action-menu-popover"
+                  style={{ top: colPickerPos.top, left: colPickerPos.left }}
+                >
+                  {table
+                    .getAllLeafColumns()
+                    .filter((col) => col.id !== '__select')
+                    .map((col) => (
+                      <label key={col.id} className="erp-action-menu-item" style={{ color: 'var(--text-primary)' }}>
+                        <input type="checkbox" checked={col.getIsVisible()} onChange={col.getToggleVisibilityHandler()} />
+                        <span>{typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id}</span>
+                      </label>
+                    ))}
+                </div>,
+                document.body
+              )
+            : null}
         </div>
       </div>
 
@@ -170,7 +216,13 @@ export function ErpDataTable<TData extends { id: string | number }>({
             ))}
           </thead>
           <tbody ref={tbodyRef}>
-            {table.getRowModel().rows.length === 0 ? (
+            {isLoading && table.getRowModel().rows.length === 0 ? (
+              <tr>
+                <td colSpan={table.getVisibleLeafColumns().length} className="erp-table-align-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>
+                  Loading records...
+                </td>
+              </tr>
+            ) : table.getRowModel().rows.length === 0 ? (
               <tr>
                 <td colSpan={table.getVisibleLeafColumns().length} className="erp-table-align-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>
                   {emptyMessage}
@@ -181,6 +233,7 @@ export function ErpDataTable<TData extends { id: string | number }>({
                 <tr
                   key={row.id}
                   data-row-id={row.id}
+                  tabIndex={onRowClick ? 0 : undefined}
                   className={highlightedRowId !== undefined && highlightedRowId !== null && String(row.id) === String(highlightedRowId) ? 'erp-linked-highlight' : undefined}
                   style={onRowClick ? { cursor: 'pointer' } : undefined}
                   onClick={
@@ -189,6 +242,18 @@ export function ErpDataTable<TData extends { id: string | number }>({
                           const target = e.target as HTMLElement | null;
                           if (target?.closest('button, a, input, select, textarea, label, [role="menu"], [role="menuitem"]')) return;
                           onRowClick(row.original);
+                        }
+                      : undefined
+                  }
+                  onKeyDown={
+                    onRowClick
+                      ? (e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            const target = e.target as HTMLElement | null;
+                            if (target?.closest('button, a, input, select, textarea, label, [role="menu"], [role="menuitem"]')) return;
+                            e.preventDefault();
+                            onRowClick(row.original);
+                          }
                         }
                       : undefined
                   }

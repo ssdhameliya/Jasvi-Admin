@@ -488,8 +488,8 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
             { id: 'reject', label: 'Reject Purchase', icon: 'reject' as const, onSelect: () => setRejectDoc(r) },
           ]
         : []),
-      { id: 'cancel', label: 'Cancel Purchase', icon: 'cancel', dividerBefore: true, disabled: !canEdit || inactive || locked, onSelect: () => actionMut.mutate({ url: `/api/operations/purchases/cancel?invoiceNo=${encodeURIComponent(r.invoiceNo)}` }) },
-      { id: 'delete', label: 'Delete Purchase', icon: 'delete', disabled: !canDelete || locked, onSelect: () => actionMut.mutate({ url: `/api/operations/purchases?invoiceNo=${encodeURIComponent(r.invoiceNo)}`, method: 'DELETE' }) },
+      { id: 'cancel', label: 'Cancel Purchase', icon: 'cancel', dividerBefore: true, disabled: !canEdit || inactive || locked, onSelect: () => { if (window.confirm(`Cancel Purchase ${r.invoiceNo}?`)) actionMut.mutate({ url: `/api/operations/purchases/cancel?invoiceNo=${encodeURIComponent(r.invoiceNo)}` }); } },
+      { id: 'delete', label: 'Delete Purchase', icon: 'delete', disabled: !canDelete || locked, onSelect: () => { if (window.confirm(`Delete Purchase ${r.invoiceNo}? This action cannot be undone.`)) actionMut.mutate({ url: `/api/operations/purchases?invoiceNo=${encodeURIComponent(r.invoiceNo)}`, method: 'DELETE' }); } },
     ];
   };
 
@@ -671,6 +671,8 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
           <ErpDataTable
             data={rows}
             columns={columns}
+            isLoading={query.isLoading}
+            onRowClick={(r) => setInspected(r)}
             page={page}
             pageSize={pageSize}
             totalRows={query.data?.totalRows ?? rows.length}

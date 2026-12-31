@@ -614,13 +614,15 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
               <ErpDataTable
                 data={flattenedAuditRows}
                 columns={auditCols}
+                isLoading={auditQ.isLoading}
+                onRowClick={(r) => setTimelineTarget({ type: r.entityType ?? 'AUDIT', id: Number(r.entityId ?? r.eventId ?? 0), ref: r.referenceNo ?? String(r.id) })}
                 page={auditPage}
                 pageSize={100}
                 totalRows={auditQ.data?.total ?? flattenedAuditRows.length}
                 onPageChange={setAuditPage}
                 hideCsvButton
                 onExportCsv={exportAuditCsv}
-                emptyMessage={auditQ.isLoading ? 'Loading global audit events...' : 'No audit events match filters.'}
+                emptyMessage="No audit events match filters."
               />
             </div>
           ) : tab === 'AUTOMATION' ? (

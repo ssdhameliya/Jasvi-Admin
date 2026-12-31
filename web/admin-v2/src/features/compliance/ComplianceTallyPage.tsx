@@ -4,11 +4,13 @@ import { ErpButton, ErpInput, StatusBadge } from '../../components/erp/ErpContro
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
+import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { apiRequest, downloadAuthenticatedFile } from '../../core/api/httpClient';
 import type { Gstr2bMetricsDto, Gstr2bRecordDto, Gstr3bSummaryDto } from '../../core/api/bankingTypes';
 import { formatBusinessDate, formatInr } from '../../core/clock/businessClock';
 
 type CompTab = 'GSTR2B' | 'GSTR3B' | 'GSTR1' | 'EWAY' | 'TALLY';
+type Gstr1Sub = 'B2B' | 'B2CS' | 'CDNR' | 'HSN' | 'DOCS';
 
 function defaultPeriod(): string {
   const now = new Date();
@@ -17,7 +19,9 @@ function defaultPeriod(): string {
 
 export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: CompTab }) {
   const [tab, setTab] = useState<CompTab>(initialTab);
+  const [gstr1Sub, setGstr1Sub] = useState<Gstr1Sub>('B2B');
   const [period, setPeriod] = useState(defaultPeriod);
+  const [inspected2b, setInspected2b] = useState<Gstr2bRecordDto | null>(null);
   const { pushToast } = useToast();
 
   const gstr2bQ = useQuery({
@@ -126,6 +130,8 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
             ]} />
             <ErpDataTable
               data={gstr2bQ.data ?? []}
+              isLoading={gstr2bQ.isLoading}
+              onRowClick={(r) => setInspected2b(r)}
               columns={[
                 { accessorKey: 'supplierGstin', header: 'Supplier GSTIN', cell: ({ row }) => <span className="erp-mono font-bold">{row.original.supplierGstin}</span> },
                 { accessorKey: 'supplierTradeName', header: 'Supplier Name' },
@@ -137,8 +143,18 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
                 { accessorKey: 'sgstAmount', header: 'SGST (₹)', cell: ({ row }) => formatInr(row.original.sgstAmount ?? 0), meta: { align: 'right' } },
                 { accessorKey: 'matchStatus', header: 'Recon Status', cell: ({ row }) => <StatusBadge status={row.original.matchStatus ?? 'PENDING'} />, meta: { align: 'center' } },
               ]}
-              emptyMessage={gstr2bQ.isLoading ? 'Loading GSTR-2B records...' : 'No GSTR-2B records for this period.'}
+              emptyMessage="No GSTR-2B records for this period."
             />
+            <ModalFrame open={Boolean(inspected2b)} title={`GSTR-2B — ${inspected2b?.invoiceNumber ?? ''}`} subtitle={inspected2b?.supplierTradeName} icon="tax" size="md" onClose={() => setInspected2b(null)}>
+              {inspected2b ? (
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="erp-card p-2"><div className="erp-fg-neutral">Supplier GSTIN</div><div className="erp-mono font-bold">{inspected2b.supplierGstin}</div></div>
+                  <div className="erp-card p-2"><div className="erp-fg-neutral">Status</div><div><StatusBadge status={inspected2b.matchStatus ?? 'PENDING'} /></div></div>
+                  <div className="erp-card p-2"><div className="erp-fg-neutral">Taxable</div><div className="erp-mono font-bold">{formatInr(inspected2b.taxableValue ?? 0)}</div></div>
+                  <div className="erp-card p-2"><div className="erp-fg-neutral">Total GST</div><div className="erp-mono font-bold">{formatInr((inspected2b.igstAmount ?? 0) + (inspected2b.cgstAmount ?? 0) + (inspected2b.sgstAmount ?? 0))}</div></div>
+                </div>
+              ) : null}
+            </ModalFrame>
           </div>
         ) : tab === 'GSTR3B' ? (
           <ErpDataTable
@@ -152,31 +168,80 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
             ]}
           />
         ) : tab === 'EWAY' ? (
-          <div className="space-y-2">
-            {(ewayQ.data ?? []).map((row, i) => (
-              <div key={String(row.id ?? i)} className="erp-card p-3 flex items-center justify-between text-xs">
-                <span className="erp-mono font-bold">{String(row.ewayBillNo ?? row.docNo ?? row.id ?? i)}</span>
-                <StatusBadge status={String(row.status ?? 'ACTIVE')} />
-              </div>
-            ))}
+          <div className="space-y-3">
+            <KpiCardRow items={[
+              { id: 'ew-t', label: 'Total E-Way Bills', value: String((ewayQ.data ?? []).length), icon: 'challan', tone: 'primary' },
+              { id: 'ew-a', label: 'Active In-Transit', value: String((ewayQ.data ?? []).filter((r) => String(r.status ?? '').toUpperCase().includes('ACTIVE')).length), icon: 'approve', tone: 'success' },
+              { id: 'ew-p', label: 'Pending Generation', value: String((ewayQ.data ?? []).filter((r) => String(r.status ?? '').toUpperCase().includes('PENDING')).length), icon: 'clock', tone: 'warning' },
+            ]} />
+            <ErpDataTable
+              data={(ewayQ.data ?? []).map((r, i) => ({ ...(r as Record<string, unknown>), id: String(r.id ?? r.ewayBillNo ?? i) }))}
+              isLoading={ewayQ.isLoading}
+              columns={[
+                { accessorKey: 'ewayBillNo', header: 'E-Way Bill No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono font-bold erp-fg-primary">{String(o.ewayBillNo ?? o.docNo ?? '—')}</span>; } },
+                { accessorKey: 'docNo', header: 'Invoice / Doc No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{String(o.docNo ?? o.invoiceNo ?? '—')}</span>; } },
+                { accessorKey: 'partyName', header: 'Party Name', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.partyName ?? o.customerName ?? '—'); } },
+                { accessorKey: 'vehicleNo', header: 'Vehicle No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{String(o.vehicleNo ?? '—')}</span>; } },
+                { accessorKey: 'transporterName', header: 'Transporter', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.transporterName ?? '—'); } },
+                { accessorKey: 'validUpto', header: 'Valid Upto', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.validUpto ?? '—'); } },
+                { accessorKey: 'status', header: 'Status', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <StatusBadge status={String(o.status ?? 'ACTIVE')} />; }, meta: { align: 'center' } },
+              ]}
+              emptyMessage="No E-Way Bills found."
+            />
           </div>
         ) : tab === 'TALLY' ? (
-          <div className="space-y-2">
-            {(tallyQ.data ?? []).map((row, i) => (
-              <div key={String(row.id ?? i)} className="erp-card p-3 flex items-center justify-between text-xs">
-                <div>
-                  <div className="font-bold">{String(row.batchName ?? row.name ?? `Batch #${row.id ?? i}`)}</div>
-                  <div className="erp-fg-neutral erp-mono">{String(row.clientName ?? row.status ?? '')}</div>
-                </div>
-                <StatusBadge status={String(row.status ?? 'OPEN')} tone="indigo" />
+          <ErpDataTable
+            data={(tallyQ.data ?? []).map((r, i) => ({ ...(r as Record<string, unknown>), id: String(r.id ?? i) }))}
+            isLoading={tallyQ.isLoading}
+            columns={[
+              { accessorKey: 'batchName', header: 'Batch / Reference', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="font-bold erp-fg-primary">{String(o.batchName ?? o.name ?? `Batch #${o.id}`)}</span>; } },
+              { accessorKey: 'clientName', header: 'Client Profile', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.clientName ?? '—'); } },
+              { accessorKey: 'templateVersion', header: 'Template', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.templateVersion ?? '—'); } },
+              { accessorKey: 'voucherCount', header: 'Vouchers', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.voucherCount ?? o.billCount ?? '—'); } },
+              { accessorKey: 'createdAt', header: 'Created', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.createdAt ?? '—'); } },
+              { accessorKey: 'status', header: 'Status', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <StatusBadge status={String(o.status ?? 'OPEN')} tone="indigo" />; }, meta: { align: 'center' } },
+            ]}
+            emptyMessage="No Tally batches found."
+          />
+        ) : (() => {
+          const payload = (gstr1Q.data ?? {}) as Record<string, unknown>;
+          const listFor = (keys: string[]): Record<string, unknown>[] => {
+            for (const k of keys) {
+              if (Array.isArray(payload[k])) return payload[k] as Record<string, unknown>[];
+            }
+            return [];
+          };
+          const rows =
+            gstr1Sub === 'B2B' ? listFor(['b2b', 'b2bInvoices'])
+              : gstr1Sub === 'B2CS' ? listFor(['b2cs', 'b2cSmall'])
+              : gstr1Sub === 'CDNR' ? listFor(['cdnr', 'creditDebitNotes'])
+              : gstr1Sub === 'HSN' ? listFor(['hsn', 'hsnSummary'])
+              : listFor(['doc_issue', 'documentsIssued', 'docs']);
+          const cols = rows.length > 0
+            ? Object.keys(rows[0] ?? {}).slice(0, 10).map((k) => ({ accessorKey: k, header: k }))
+            : [{ accessorKey: 'info', header: 'Details' }];
+          return (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  ['B2B', 'Table 4: B2B'],
+                  ['B2CS', 'Table 7: B2C Small'],
+                  ['CDNR', 'Table 9B: CDNR'],
+                  ['HSN', 'Table 12: HSN'],
+                  ['DOCS', 'Table 13: Docs'],
+                ] as const).map(([k, lbl]) => (
+                  <ErpButton key={k} size="sm" roleVariant={gstr1Sub === k ? 'primary' : 'ghost'} onClick={() => setGstr1Sub(k)}>{lbl}</ErpButton>
+                ))}
               </div>
-            ))}
-          </div>
-        ) : (
-          <pre className="erp-mono text-xs whitespace-pre-wrap break-all m-0">
-            {JSON.stringify(gstr1Q.data ?? {}, null, 2)}
-          </pre>
-        )}
+              <ErpDataTable
+                data={rows.map((r, i) => ({ ...r, id: i }))}
+                isLoading={gstr1Q.isLoading}
+                columns={cols}
+                emptyMessage={`No GSTR-1 ${gstr1Sub} records for period ${period}.`}
+              />
+            </div>
+          );
+        })()}
       </section>
     </div>
   );

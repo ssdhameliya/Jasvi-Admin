@@ -72,11 +72,14 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
   const [rejectReason, setRejectReason] = useState('');
   const [planForm, setPlanForm] = useState<RegistryPlanRow | null>(null);
   const [commOpen, setCommOpen] = useState(false);
+  const [detailClient, setDetailClient] = useState<RegistryClientRow | null>(null);
+  const [detailLead, setDetailLead] = useState<RegistryLeadRow | null>(null);
+  const [modeFilter, setModeFilter] = useState('');
   const [commForm, setCommForm] = useState<CommercialSettingsDto>({});
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { isSuperAdmin } = useAuth();
+  const { isSuperAdmin, isAdmin } = useAuth();
 
   // ---- Queries ----
   const statsQ = useQuery({
@@ -255,9 +258,22 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
       id: 'machines',
       header: 'Seats / Machines',
       cell: ({ row }) => (
-        <span className="erp-mono">
-          {row.original.active_users_count ?? 0} online • {row.original.active_machines_count ?? 0}/{row.original.max_users ?? 0}
-        </span>
+        <ErpButton size="sm" roleVariant="ghost" onClick={() => setUsersTarget(row.original)}>
+          <span className="erp-mono">
+            {row.original.active_users_count ?? 0} online • {row.original.active_machines_count ?? 0}/{row.original.max_users ?? 0}
+          </span>
+        </ErpButton>
+      ),
+      meta: { align: 'center' },
+    },
+    {
+      id: 'mode',
+      header: 'Mode & URL',
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-0.5 items-center text-xs">
+          <StatusBadge status={row.original.allowed_deployment_modes || 'ALL_MODES'} tone="teal" />
+          {row.original.remote_url ? <span className="erp-mono erp-fg-primary">{row.original.remote_url}</span> : <span className="erp-fg-neutral">—</span>}
+        </div>
       ),
       meta: { align: 'center' },
     },
@@ -284,12 +300,16 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
             { id: 'usr', label: 'Live Users & Work Hours', icon: 'customer', onSelect: () => setUsersTarget(c) },
             { id: 'adm', label: 'Provision Company Admin', icon: 'userCheck', onSelect: () => { setAdminTarget(c); setAdminForm({ fullName: c.contact_person ?? '', email: c.email ?? '', phone: c.phone ?? '', username: '' }); } },
             { id: 'url', label: 'Update Shared Base URL', icon: 'link', onSelect: () => { setUrlTarget(c); setUrlVal(c.remote_url ?? ''); setUrlPinned(Boolean(c.url_pinned)); } },
-            { id: 'edit', label: 'Edit Plan & License', icon: 'edit', dividerBefore: true, onSelect: () => setClientForm({ id: c.id, companyName: c.company_name ?? '', companyCode: c.company_code ?? '', machineId: c.machine_id ?? '', contactPerson: c.contact_person ?? '', phone: c.phone ?? '', email: c.email ?? '', tier: c.tier ?? 'ENTERPRISE', maxUsers: Number(c.max_users ?? 5), annualFee: Number(c.annual_fee ?? 0), days: 365, preserveValidity: true, isPurchased: Boolean(c.is_purchased), urlPinned: Boolean(c.url_pinned), allowedDeploymentModes: c.allowed_deployment_modes ?? 'ALL_MODES', notes: c.notes ?? '' }) },
-            { id: 'ren', label: 'Renew License', icon: 'refresh', onSelect: () => { setRenewTarget(c); setRenewDays('365'); setRenewUtr(''); setRenewAmount(String(c.annual_fee ?? 0)); } },
+            { id: 'rel', label: 'Release Primary Seat', icon: 'return', onSelect: () => { if (c.machine_id && window.confirm(`Release seat for ${c.machine_id}?`)) postMut.mutate({ url: `/api/license/registry/clients/${encodeURIComponent(c.machine_id)}/release` }); } },
+            { id: 'edit', label: 'Edit Plan & License', icon: 'edit', dividerBefore: true, onSelect: () => setClientForm({ id: c.id, companyName: c.company_name ?? '', companyCode: c.company_code ?? '', machineId: c.machine_id ?? '', contactPerson: c.contact_person ?? '', phone: c.phone ?? '', email: c.email ?? '', tier: c.tier ?? 'ENTERPRISE', maxUsers: Number(c.max_users ?? 5), annualFee: Number(c.annual_fee ?? 0), days: 365, preserveValidity: true, isPurchased: Boolean(c.is_purchased), urlPinned: Boolean(c.url_pinned), remoteUrl: c.remote_url ?? '', allowedDeploymentModes: c.allowed_deployment_modes ?? 'ALL_MODES', features: c.features ?? '', notes: c.notes ?? '' }) },
+            { id: 'ren1', label: 'Renew (+1 Year)', icon: 'refresh', onSelect: () => { if (window.confirm(`Renew ${c.company_name} for +365 days?`)) postMut.mutate({ url: `/api/license/registry/renew/${c.id}`, body: { days: 365, utrReference: '', amountPaid: Number(c.annual_fee ?? 0) } }); } },
+            { id: 'ren', label: 'Custom Renewal Days...', icon: 'refresh', onSelect: () => { setRenewTarget(c); setRenewDays('365'); setRenewUtr(''); setRenewAmount(String(c.annual_fee ?? 0)); } },
+            { id: 'tok', label: 'Copy License Token', icon: 'duplicate', onSelect: () => { if (c.license_payload_enc) { void navigator.clipboard?.writeText(c.license_payload_enc); pushToast({ tone: 'success', title: 'License token copied' }); } else { pushToast({ tone: 'warning', title: 'No signed token present' }); } } },
             { id: 'dl', label: 'Download .jlic', icon: 'export', onSelect: () => { void downloadAuthenticatedFile(`/api/license/registry/download/${c.id}`, `${(c.company_code || c.company_name || 'license').replace(/[^a-zA-Z0-9_-]/g, '_')}.jlic`); } },
             { id: 'em', label: 'Send via Email', icon: 'email', onSelect: () => postMut.mutate({ url: `/api/license/registry/clients/${c.id}/dispatch-email` }) },
             { id: 'wa', label: 'Send via WhatsApp', icon: 'whatsapp', onSelect: () => postMut.mutate({ url: `/api/license/registry/clients/${c.id}/dispatch-whatsapp` }) },
-            { id: 'kick', label: 'Kick All Active Users', icon: 'cancel', dividerBefore: true, onSelect: () => { if (c.machine_id) postMut.mutate({ url: `/api/license/registry/clients/${encodeURIComponent(c.machine_id)}/users/ALL/kick` }); } },
+            { id: 'all', label: 'Multi-Channel Dispatch', icon: 'send', onSelect: () => postMut.mutate({ url: `/api/license/registry/clients/${c.id}/dispatch` }) },
+            { id: 'kick', label: 'Kick All Active Users', icon: 'cancel', dividerBefore: true, onSelect: () => { if (c.machine_id && window.confirm(`Kick all active sessions for ${c.company_name}?`)) postMut.mutate({ url: `/api/license/registry/clients/${encodeURIComponent(c.machine_id)}/users/ALL/kick` }); } },
             { id: 'rev', label: 'Revoke License', icon: 'lock', onSelect: () => { setConfirmOp({ kind: 'REVOKE', client: c }); setConfirmText(''); } },
             { id: 'del', label: 'Delete Client', icon: 'delete', onSelect: () => { setConfirmOp({ kind: 'DELETE', client: c }); setConfirmText(''); } },
           ]} />
@@ -315,11 +335,14 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
       header: 'Actions',
       cell: ({ row }) => {
         const l = row.original;
+        const isPending = (l.status ?? 'PENDING').toUpperCase() === 'PENDING';
         return (
           <ActionMenu items={[
-            { id: 'app', label: 'Approve & Issue', icon: 'approve', onSelect: () => { setApproveLead(l); setApproveTier(l.requested_tier || 'ENTERPRISE'); setApproveDays(String(l.requested_days || 365)); } },
-            { id: 'rej', label: 'Reject Lead', icon: 'reject', onSelect: () => { setRejectLead(l); setRejectReason(''); } },
-            { id: 'del', label: 'Delete Lead', icon: 'delete', dividerBefore: true, onSelect: () => postMut.mutate({ url: `/api/license/registry/leads/${l.id}`, method: 'DELETE' }) },
+            { id: 'view', label: 'View Details', icon: 'view', onSelect: () => setDetailLead(l) },
+            { id: 'copy', label: 'Copy Machine ID', icon: 'duplicate', onSelect: () => { if (l.machine_id) { void navigator.clipboard?.writeText(l.machine_id); pushToast({ tone: 'success', title: 'Machine ID copied' }); } } },
+            { id: 'app', label: 'Approve & Issue', icon: 'approve', disabled: !isPending, dividerBefore: true, onSelect: () => { setApproveLead(l); setApproveTier(l.requested_tier || 'ENTERPRISE'); setApproveDays(String(l.requested_days || 365)); } },
+            { id: 'rej', label: 'Reject Lead', icon: 'reject', disabled: !isPending, onSelect: () => { setRejectLead(l); setRejectReason(''); } },
+            { id: 'del', label: 'Delete Lead', icon: 'delete', dividerBefore: true, onSelect: () => { if (window.confirm(`Delete lead "${l.company_name}"?`)) postMut.mutate({ url: `/api/license/registry/leads/${l.id}`, method: 'DELETE' }); } },
           ]} />
         );
       },
@@ -409,9 +432,23 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
                     <option value="">All Statuses</option>
                     {['ACTIVE', 'EXPIRING', 'EXPIRED', 'BLOCKED', 'RELEASED', 'REVOKED'].map((s) => <option key={s} value={s}>{s}</option>)}
                   </ErpSelect>
+                  <ErpSelect value={modeFilter} onChange={(e) => setModeFilter(e.target.value)}>
+                    <option value="">All Modes</option>
+                    <option value="ALL_MODES">ALL_MODES</option>
+                    <option value="LAN_SHARED">LAN_SHARED</option>
+                    <option value="LOCAL_ONLY">LOCAL_ONLY</option>
+                  </ErpSelect>
+                  <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setClientSearch(''); setStatusFilter(''); setModeFilter(''); }}>Reset</ErpButton>
+                  <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void clientsQ.refetch()}>Refresh</ErpButton>
                 </div>
                 {clientsQ.error instanceof Error ? <div className="erp-card p-3 erp-tone-danger text-xs font-semibold">{clientsQ.error.message}</div> : null}
-                <ErpDataTable data={clientsQ.data ?? []} columns={clientCols} emptyMessage={clientsQ.isLoading ? 'Loading registered clients...' : 'No clients found.'} />
+                <ErpDataTable
+                  data={(clientsQ.data ?? []).filter((c) => !modeFilter || (c.allowed_deployment_modes || 'ALL_MODES') === modeFilter)}
+                  columns={clientCols}
+                  isLoading={clientsQ.isLoading}
+                  onRowClick={(c) => setDetailClient(c)}
+                  emptyMessage="No clients found."
+                />
               </div>
             ) : tab === 'LEADS' ? (
               <div className="space-y-2">
@@ -424,14 +461,17 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
                     <option value="REJECTED">REJECTED</option>
                   </ErpSelect>
                 </div>
-                <ErpDataTable data={filteredLeads} columns={leadCols} emptyMessage="No inbound licensing leads." />
+                <ErpDataTable data={filteredLeads} columns={leadCols} isLoading={leadsQ.isLoading} onRowClick={(l) => setDetailLead(l)} emptyMessage="No inbound licensing leads." />
               </div>
             ) : (
-              <ErpDataTable data={(plansQ.data ?? []).map((p, i) => ({ ...p, id: p.id ?? i }))} columns={planCols} emptyMessage="No subscription plans found." />
+              <ErpDataTable data={(plansQ.data ?? []).map((p, i) => ({ ...p, id: p.id ?? i }))} columns={planCols} isLoading={plansQ.isLoading} onRowClick={(p) => setPlanForm(p)} emptyMessage="No subscription plans found." />
             )}
           </section>
         )
       ) : view === 'REMOTE' ? (
+        !isSuperAdmin && !isAdmin ? (
+          <div className="erp-card p-4 erp-tone-warning text-xs font-semibold">Requires Admin or Super Admin authority.</div>
+        ) : (
         <section className="erp-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -450,8 +490,12 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
             <span className="erp-mono font-bold erp-fg-primary">{r?.liveUrl || r?.url || 'No active ad-hoc tunnel (disabled automatically on cloud UAT/PROD deployments)'}</span>
           </div>
         </section>
+        )
       ) : (
         <section className="erp-card p-5 space-y-4">
+          <div className="flex justify-end">
+            <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void telQ.refetch()}>Refresh Telemetry</ErpButton>
+          </div>
           <KpiCardRow items={[
             { id: 'env', label: 'Environment', value: t?.environment || 'LIVE', icon: 'company', tone: 'primary', sublabel: t?.serverIp || '—' },
             { id: 'ram', label: 'RAM Usage', value: `${Number(t?.ramUsagePercent ?? 0).toFixed(1)}%`, icon: 'activity', tone: Number(t?.ramUsagePercent ?? 0) > 85 ? 'danger' : 'success', sublabel: `${fmtBytes(t?.availableRamBytes)} free / ${fmtBytes(t?.totalRamBytes)}` },
@@ -473,8 +517,17 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
           <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); saveClientMut.mutate(); }}>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <FormField label="Company Name" required htmlFor="sc-cn"><ErpInput id="sc-cn" value={String(clientForm.companyName ?? '')} onChange={(e) => setClientForm((p) => ({ ...p, companyName: e.target.value }))} /></FormField>
-              <FormField label="Machine ID" required htmlFor="sc-mid"><ErpInput id="sc-mid" value={String(clientForm.machineId ?? '')} onChange={(e) => setClientForm((p) => ({ ...p, machineId: e.target.value }))} /></FormField>
+              <FormField label="Company Code" htmlFor="sc-cc"><ErpInput id="sc-cc" value={String(clientForm.companyCode ?? '')} onChange={(e) => setClientForm((p) => ({ ...p, companyCode: e.target.value.toUpperCase() }))} /></FormField>
+              <FormField label="Machine ID" required htmlFor="sc-mid"><ErpInput id="sc-mid" readOnly={Boolean(clientForm.id)} value={String(clientForm.machineId ?? '')} onChange={(e) => setClientForm((p) => ({ ...p, machineId: e.target.value }))} /></FormField>
               <FormField label="Tier" htmlFor="sc-tr"><ErpInput id="sc-tr" value={String(clientForm.tier ?? 'ENTERPRISE')} onChange={(e) => setClientForm((p) => ({ ...p, tier: e.target.value }))} /></FormField>
+              <FormField label="Deployment Mode" htmlFor="sc-dm">
+                <ErpSelect id="sc-dm" value={String(clientForm.allowedDeploymentModes ?? 'ALL_MODES')} onChange={(e) => setClientForm((p) => ({ ...p, allowedDeploymentModes: e.target.value }))}>
+                  <option value="ALL_MODES">ALL_MODES</option>
+                  <option value="LAN_SHARED">LAN_SHARED</option>
+                  <option value="LOCAL_ONLY">LOCAL_ONLY</option>
+                </ErpSelect>
+              </FormField>
+              <FormField label="Shared Base URL" htmlFor="sc-ru"><ErpInput id="sc-ru" value={String(clientForm.remoteUrl ?? '')} onChange={(e) => setClientForm((p) => ({ ...p, remoteUrl: e.target.value }))} /></FormField>
               <FormField label="Contact Person" htmlFor="sc-cp"><ErpInput id="sc-cp" value={String(clientForm.contactPerson ?? '')} onChange={(e) => setClientForm((p) => ({ ...p, contactPerson: e.target.value }))} /></FormField>
               <FormField label="Phone" htmlFor="sc-ph"><ErpInput id="sc-ph" value={String(clientForm.phone ?? '')} onChange={(e) => setClientForm((p) => ({ ...p, phone: e.target.value }))} /></FormField>
               <FormField label="Email" htmlFor="sc-em"><ErpInput id="sc-em" type="email" value={String(clientForm.email ?? '')} onChange={(e) => setClientForm((p) => ({ ...p, email: e.target.value }))} /></FormField>
@@ -482,6 +535,11 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
               <FormField label="Annual Fee (₹)" htmlFor="sc-af"><ErpInput id="sc-af" type="number" value={String(clientForm.annualFee ?? 0)} onChange={(e) => setClientForm((p) => ({ ...p, annualFee: Number(e.target.value) || 0 }))} /></FormField>
               <FormField label="Validity Days" htmlFor="sc-dy"><ErpInput id="sc-dy" type="number" value={String(clientForm.days ?? 365)} onChange={(e) => setClientForm((p) => ({ ...p, days: Number(e.target.value) || 365 }))} /></FormField>
             </div>
+            <div className="flex flex-wrap gap-6">
+              <ErpToggleSwitch checked={Boolean(clientForm.isPurchased)} onChange={(v) => setClientForm((p) => ({ ...p, isPurchased: v }))} label="Purchased License" tone="success" />
+              <ErpToggleSwitch checked={Boolean(clientForm.urlPinned)} onChange={(v) => setClientForm((p) => ({ ...p, urlPinned: v }))} label="Lock / Pin Endpoint URL" tone="warning" />
+            </div>
+            <FormField label="Features / Enabled Modules (comma-separated)" htmlFor="sc-ft"><ErpInput id="sc-ft" value={String(clientForm.features ?? '')} onChange={(e) => setClientForm((p) => ({ ...p, features: e.target.value }))} /></FormField>
             <FormField label="Notes" htmlFor="sc-nt"><ErpTextarea id="sc-nt" value={String(clientForm.notes ?? '')} onChange={(e) => setClientForm((p) => ({ ...p, notes: e.target.value }))} /></FormField>
             <div className="flex justify-end gap-2">
               <ErpButton roleVariant="ghost" onClick={() => setClientForm(null)}>Cancel</ErpButton>
@@ -627,6 +685,48 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
           </div>
           <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setCommOpen(false)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="save">Save Commercial Settings</ErpButton></div>
         </form>
+      </ModalFrame>
+
+      {/* Single-Click Client Record & Action Hub */}
+      <ModalFrame open={Boolean(detailClient)} size="lg" title={detailClient?.company_name ?? 'Client Details'} subtitle={detailClient?.company_code} icon="company" onClose={() => setDetailClient(null)}>
+        {detailClient ? (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Status</div><div className="mt-1"><StatusBadge status={detailClient.status ?? 'ACTIVE'} /></div></div>
+              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Tier / Mode</div><div className="font-bold mt-1">{detailClient.tier} • {detailClient.allowed_deployment_modes || 'ALL_MODES'}</div></div>
+              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Valid Until</div><div className="erp-mono font-bold mt-1">{detailClient.valid_until || '—'}</div></div>
+              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Primary Machine ID</div><div className="erp-mono font-bold mt-1 break-all">{detailClient.machine_id || '—'}</div></div>
+              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Contact</div><div className="font-bold mt-1">{detailClient.contact_person || '—'} • {detailClient.phone || '—'}</div></div>
+              <div className="erp-card p-2.5"><div className="erp-fg-neutral">Shared URL</div><div className="erp-mono mt-1 break-all">{detailClient.remote_url || '—'}</div></div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <ErpButton size="sm" roleVariant="secondary" icon="company" onClick={() => { setWsTarget(detailClient); setDetailClient(null); }}>Workstations</ErpButton>
+              <ErpButton size="sm" roleVariant="secondary" icon="customer" onClick={() => { setUsersTarget(detailClient); setDetailClient(null); }}>Live Users</ErpButton>
+              <ErpButton size="sm" roleVariant="edit" icon="edit" onClick={() => { const c = detailClient; setDetailClient(null); setClientForm({ id: c.id, companyName: c.company_name ?? '', companyCode: c.company_code ?? '', machineId: c.machine_id ?? '', contactPerson: c.contact_person ?? '', phone: c.phone ?? '', email: c.email ?? '', tier: c.tier ?? 'ENTERPRISE', maxUsers: Number(c.max_users ?? 5), annualFee: Number(c.annual_fee ?? 0), days: 365, preserveValidity: true, isPurchased: Boolean(c.is_purchased), urlPinned: Boolean(c.url_pinned), remoteUrl: c.remote_url ?? '', allowedDeploymentModes: c.allowed_deployment_modes ?? 'ALL_MODES', features: c.features ?? '', notes: c.notes ?? '' }); }}>Edit License</ErpButton>
+              <ErpButton size="sm" roleVariant="primary" icon="refresh" onClick={() => { setRenewTarget(detailClient); setRenewDays('365'); setRenewAmount(String(detailClient.annual_fee ?? 0)); setDetailClient(null); }}>Renew</ErpButton>
+            </div>
+          </div>
+        ) : null}
+      </ModalFrame>
+
+      {/* Single-Click Lead Hub */}
+      <ModalFrame open={Boolean(detailLead)} size="md" title={detailLead?.company_name ?? 'Lead Request'} icon="view" onClose={() => setDetailLead(null)}>
+        {detailLead ? (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Status</div><div className="mt-1"><StatusBadge status={detailLead.status ?? 'PENDING'} /></div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Requested Tier</div><div className="font-bold mt-1">{detailLead.requested_tier || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Machine ID</div><div className="erp-mono mt-1 break-all">{detailLead.machine_id || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">UTR / Amount</div><div className="erp-mono mt-1">{detailLead.utr_reference || '—'} • {formatInr(Number(detailLead.payment_amount ?? 0))}</div></div>
+            </div>
+            {(detailLead.status ?? 'PENDING').toUpperCase() === 'PENDING' ? (
+              <div className="flex justify-end gap-2">
+                <ErpButton size="sm" roleVariant="approve" icon="approve" onClick={() => { setApproveLead(detailLead); setApproveTier(detailLead.requested_tier || 'ENTERPRISE'); setApproveDays(String(detailLead.requested_days || 365)); setDetailLead(null); }}>Approve &amp; Issue</ErpButton>
+                <ErpButton size="sm" roleVariant="reject" icon="reject" onClick={() => { setRejectLead(detailLead); setRejectReason(''); setDetailLead(null); }}>Reject</ErpButton>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </ModalFrame>
     </div>
   );

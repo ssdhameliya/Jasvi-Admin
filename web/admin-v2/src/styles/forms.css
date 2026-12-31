@@ -101,7 +101,7 @@
 
 .erp-action-menu-popover {
   position: fixed;
-  z-index: 90;
+  z-index: 150;
   min-width: 14rem;
   max-height: 26rem;
   overflow-y: auto;

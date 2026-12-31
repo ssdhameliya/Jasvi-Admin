@@ -423,7 +423,7 @@ export function DataImportPage() {
         header: 'Row',
         cell: ({ row }) => <span className="erp-mono font-semibold">{row.original._row}</span>,
       },
-      ...mappedFields.slice(0, 10).map<ColumnDef<PreviewGridRow>>((f) => ({
+      ...mappedFields.map<ColumnDef<PreviewGridRow>>((f) => ({
         accessorKey: f,
         header: humanizeField(f),
         cell: ({ row }) => <span className="text-xs">{String(row.original[f] ?? '') || '—'}</span>,

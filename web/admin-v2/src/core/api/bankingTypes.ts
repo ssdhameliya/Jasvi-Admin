@@ -53,6 +53,8 @@ export interface BankTransactionDto {
   linkedTargetId?: number | null;
   linkedDocumentNo?: string;
   rowVersion?: number;
+  channel?: string;
+  notes?: string;
 }
 
 export interface BankTransactionPageDto {
