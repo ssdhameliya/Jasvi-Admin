@@ -1019,6 +1019,7 @@ export function SalesRegisterPage({
           dueAmount={saleDueAmount(paymentSale)}
           emailSent={Boolean(paymentSale.emailSent)}
           whatsappSent={Boolean(paymentSale.whatsappSent)}
+          onEmailInvoice={canEmail ? () => setEmailSale(paymentSale) : undefined}
         />
       ) : null}
       {postingSale ? <PostingFlowModal open docType="SALE" docNo={postingSale.invoiceNo} onClose={() => setPostingSale(null)} /> : null}
