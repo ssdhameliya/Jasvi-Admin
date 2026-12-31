@@ -7,6 +7,8 @@ export interface KpiCardItem {
   icon: IconKey;
   tone: SemanticTone;
   sublabel?: string;
+  pill?: string;
+  pillTone?: SemanticTone;
   onClick?: () => void;
   active?: boolean;
 }
@@ -16,6 +18,7 @@ export function KpiCardRow({ items }: { items: readonly KpiCardItem[] }) {
     <section className="erp-kpi-grid" aria-label="Key Performance Indicators">
       {items.map((item) => {
         const Icon = getIconEntry(item.icon).icon;
+        const pTone = item.pillTone ?? item.tone;
         return (
           <article
             key={item.id}
@@ -30,9 +33,12 @@ export function KpiCardRow({ items }: { items: readonly KpiCardItem[] }) {
               outline: item.active ? `2px solid var(--tone-${item.tone})` : undefined,
             }}
           >
-            <div style={{ minWidth: 0 }}>
-              <div className={`erp-fg-${item.tone}`} style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                {item.label}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+                <div className={`erp-fg-${item.tone}`} style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                  {item.label}
+                </div>
+                {item.pill ? <span className={`erp-badge erp-tone-${pTone}`}>{item.pill}</span> : null}
               </div>
               <div className={`erp-fg-${item.tone} erp-mono`} style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: '0.2rem' }}>
                 {item.value}

@@ -36,6 +36,7 @@ export interface ErpDataTableProps<TData extends { id: string | number }> {
   highlightedRowId?: string | number | null;
   emptyMessage?: string;
   isLoading?: boolean;
+  unitLabel?: string;
 }
 
 export function ErpDataTable<TData extends { id: string | number }>({
@@ -57,6 +58,7 @@ export function ErpDataTable<TData extends { id: string | number }>({
   highlightedRowId,
   emptyMessage = 'No records match the current filters.',
   isLoading = false,
+  unitLabel = 'records',
 }: ErpDataTableProps<TData>) {
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
@@ -131,6 +133,8 @@ export function ErpDataTable<TData extends { id: string | number }>({
 
   const total = totalRows ?? data.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const rangeStart = total === 0 || data.length === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeEnd = total === 0 || data.length === 0 ? 0 : Math.min(total, rangeStart + data.length - 1);
   const selectedCount = Object.values(rowSelection).filter(Boolean).length;
 
   return (
@@ -303,7 +307,11 @@ export function ErpDataTable<TData extends { id: string | number }>({
 
       <div className="erp-table-pagination">
         <span>
-          Showing <strong>{data.length}</strong> of <strong>{total}</strong> records
+          {total === 0 || data.length === 0 ? (
+            <>Showing <strong>0</strong> to <strong>0</strong> of <strong>0</strong> {unitLabel}</>
+          ) : (
+            <>Showing <strong>{rangeStart}</strong> to <strong>{rangeEnd}</strong> of <strong>{total}</strong> {unitLabel}</>
+          )}
         </span>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
           {pageSizeOptions && onPageSizeChange ? (

@@ -1171,11 +1171,17 @@ export function LinkedRecordsModal({
   txId,
   bankRef,
   bankAmount,
+  postingDate,
+  entryTitle,
+  reconciliationLabel,
   onClose,
 }: {
   txId: number | null;
   bankRef?: string;
   bankAmount?: number;
+  postingDate?: string;
+  entryTitle?: string;
+  reconciliationLabel?: string;
   onClose: () => void;
 }) {
   const { openDeepLink } = useDeepLink();
@@ -1189,16 +1195,32 @@ export function LinkedRecordsModal({
   const totalAllocated = rows.reduce((s, r) => s + Number(r.allocatedAmount ?? 0), 0);
   const diff = bankAmount !== undefined ? bankAmount - totalAllocated : 0;
 
+  const kpiItems = entryTitle
+    ? [
+        { id: 'ln-ref', label: 'Voucher Ref', value: bankRef || linkageQ.data?.queryRef || `#${txId ?? ''}`, icon: 'bank' as const, tone: 'indigo' as const },
+        { id: 'ln-dt', label: 'Posting Date', value: postingDate ? formatBusinessDate(postingDate) : '—', icon: 'calendar' as const, tone: 'purple' as const },
+        { id: 'ln-cnt', label: 'Linked Count', value: String(rows.length), icon: 'link' as const, tone: 'primary' as const },
+        { id: 'ln-amt', label: 'Entry Amount', value: formatInr(bankAmount ?? totalAllocated), icon: 'amount' as const, tone: 'success' as const },
+        { id: 'ln-st', label: 'Reconciliation', value: reconciliationLabel || (rows.length > 0 ? 'MATCHED' : 'UNMATCHED'), icon: 'reconcile' as const, tone: (reconciliationLabel === 'RECONCILED' || rows.length > 0 ? 'success' : 'warning') as 'success' | 'warning' },
+      ]
+    : [
+        { id: 'ln-ref', label: 'Bank Ref', value: bankRef || linkageQ.data?.queryRef || `#${txId ?? ''}`, icon: 'bank' as const, tone: 'indigo' as const },
+        { id: 'ln-cnt', label: 'Linked Count', value: String(rows.length), icon: 'link' as const, tone: 'primary' as const },
+        { id: 'ln-tot', label: 'Allocated Total', value: formatInr(totalAllocated), icon: 'amount' as const, tone: 'success' as const },
+        { id: 'ln-df', label: 'Difference', value: formatInr(diff), icon: 'reconcile' as const, tone: (Math.abs(diff) <= 0.01 ? 'success' : 'warning') as 'success' | 'warning' },
+      ];
+
   return (
-    <ModalFrame open={Boolean(txId)} size="xl" title="Linked Transactions" subtitle={bankRef || `Tx #${txId ?? ''}`} icon="link" onClose={onClose}>
+    <ModalFrame
+      open={Boolean(txId)}
+      size="xl"
+      title={entryTitle ? `Linked Transactions - ${entryTitle}` : 'Linked Transactions'}
+      subtitle={entryTitle ? 'View and navigate to all ERP & Finance records linked to this bank entry/expense.' : (bankRef || `Tx #${txId ?? ''}`)}
+      icon="link"
+      onClose={onClose}
+    >
       <div className="space-y-3 text-xs">
-        <KpiCardRow items={[
-          { id: 'ln-ref', label: 'Bank Ref', value: bankRef || linkageQ.data?.queryRef || `#${txId ?? ''}`, icon: 'bank', tone: 'indigo' },
-          { id: 'ln-cnt', label: 'Linked Count', value: String(rows.length), icon: 'link', tone: 'primary' },
-          { id: 'ln-tot', label: 'Allocated Total', value: formatInr(totalAllocated), icon: 'amount', tone: 'success' },
-          { id: 'ln-rnd', label: 'Round-off', value: formatInr(0), icon: 'tax', tone: 'purple' },
-          { id: 'ln-df', label: 'Difference', value: formatInr(diff), icon: 'reconcile', tone: Math.abs(diff) <= 0.01 ? 'success' : 'warning' },
-        ]} />
+        <KpiCardRow items={kpiItems} />
         <ErpDataTable
           data={rows.map((l, i) => ({ ...l, id: i }))}
           isLoading={linkageQ.isLoading}
@@ -1218,15 +1240,14 @@ export function LinkedRecordsModal({
               },
             },
             { accessorKey: 'targetType', header: 'Transaction Type', cell: ({ row }) => <StatusBadge status={row.original.targetType || row.original.financeVoucherType || 'LINKED'} tone="indigo" /> },
-            { accessorKey: 'allocatedAmount', header: 'Allocated Amount', cell: ({ row }) => <span className="erp-mono font-bold erp-fg-success">{formatInr(row.original.allocatedAmount ?? 0)}</span>, meta: { align: 'right' } },
-            { id: 'rnd', header: 'Round-off', cell: () => '—', meta: { align: 'right' } },
+            { accessorKey: 'allocatedAmount', header: 'Amount', cell: ({ row }) => <span className="erp-mono font-bold erp-fg-success">{formatInr(row.original.allocatedAmount ?? 0)}</span>, meta: { align: 'right' } },
             {
               id: 'act',
               header: 'Action',
               cell: ({ row }) => {
                 const t = (row.original.targetType ?? '').toUpperCase();
                 const ref = row.original.documentNo || row.original.financeVoucherNo || '';
-                const label = t.includes('SALE') ? 'View Sale' : t.includes('PURCH') ? 'View Purchase' : t.includes('RECON') ? 'View Recon' : t.includes('EXP') ? 'View Expense' : t.includes('BANK') ? 'View Bank Entry' : 'View Record';
+                const label = t.includes('SALE') ? 'View Sale' : t.includes('PURCH') ? 'View Purchase' : t.includes('RECON') ? 'View Recon' : t.includes('EXP') ? 'View Expense' : t.includes('BANK') ? 'View Bank Entry' : 'View';
                 return (
                   <ErpButton size="sm" roleVariant="secondary" icon="view" disabled={!ref} onClick={() => { openDeepLink({ moduleKey: row.original.targetType, reference: ref, source: 'Linked Transactions' }); onClose(); }}>
                     {label}
@@ -1238,6 +1259,10 @@ export function LinkedRecordsModal({
           ]}
           emptyMessage="No linked ERP records returned."
         />
+        <div className="flex items-center justify-between text-xs erp-fg-neutral">
+          <span>{rows.length} linked record{rows.length === 1 ? '' : 's'} found • Click View to navigate directly to the linked transaction.</span>
+          <ErpButton size="sm" roleVariant="ghost" onClick={onClose}>Close</ErpButton>
+        </div>
       </div>
     </ModalFrame>
   );
