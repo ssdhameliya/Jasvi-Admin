@@ -464,24 +464,8 @@ export interface Gstr2bMetricsDto {
 }
 
 export interface Gstr3bSummaryDto {
-  returnPeriod?: string;
-  outwardTaxable?: number;
-  outwardIgst?: number;
-  outwardCgst?: number;
-  outwardSgst?: number;
-  itcAvailableIgst?: number;
-  itcAvailableCgst?: number;
-  itcAvailableSgst?: number;
-  netPayableIgst?: number;
-  netPayableCgst?: number;
-  netPayableSgst?: number;
+  taxHeads?: { taxHead?: string; outwardTaxLiability?: number; eligibleItcAvailable?: number; itcConsumed?: number; netCashPayable?: number }[];
+  totalOutwardTax?: number;
+  totalEligibleItc?: number;
   totalNetCashPayable?: number;
-  rcmTaxable?: number;
-  rcmTax?: number;
-  itcReversedIgst?: number;
-  itcReversedCgst?: number;
-  itcReversedSgst?: number;
-  itcSetOffIgst?: number;
-  itcSetOffCgst?: number;
-  itcSetOffSgst?: number;
 }
