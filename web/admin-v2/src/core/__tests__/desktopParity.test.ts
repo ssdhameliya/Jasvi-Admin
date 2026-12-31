@@ -452,4 +452,20 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(upd).toContain('/api/license/status');
     expect(upd).toContain('LicenseActivationModal');
   });
+
+  it('Enforces global Desktop-compact filter dropdown, datepicker & pagination sizing (zero full-width waste)', () => {
+    const css = readSrc('styles/forms.css');
+    expect(css).toContain('.flex > .erp-select');
+    expect(css).toContain(".flex > .erp-input[type='date']");
+    expect(css).toContain('.erp-table-pagination .erp-select');
+    expect(css).toContain('.erp-w-batch');
+    expect(css).toContain('.erp-w-filter-md');
+    expect(css).toContain('.erp-w-filter-xs');
+    expect(css).toContain('.erp-w-filter-sm');
+
+    const bs = readSrc('features/banking/components/BankStatementView.tsx');
+    expect(bs).toContain('erp-w-batch');
+    expect(bs).toContain('erp-w-search-md');
+    expect(bs).toContain('erp-w-filter-md');
+  });
 });
