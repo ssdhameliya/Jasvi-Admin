@@ -21,6 +21,7 @@ import { DeepLinkProvider, parseHashRoute, writeHashRoute, type DeepLinkView } f
 import { useGlobalShortcuts } from './core/keyboard/shortcuts';
 import { LoginPage } from './features/auth/LoginPage';
 import { ReauthModal } from './features/auth/ReauthModal';
+import { StartupSplash, type StartupProbeResult } from './features/auth/StartupSplash';
 import type { SaleDto } from './features/sales/SalesRegisterPage';
 import type { PurchaseDto } from './features/purchases/PurchasesRegisterPage';
 
@@ -351,6 +352,8 @@ function AppRoot() {
   const qc = useQueryClient();
   const [session, setSession] = useState<AuthSession | null>(null);
   const [activeView, setActiveView] = useState<AppView>(() => (parseHashRoute().view as AppView | null) ?? 'dashboard');
+  const [startupDone, setStartupDone] = useState<boolean>(() => Boolean(getStoredToken()));
+  const [startupProbe, setStartupProbe] = useState<StartupProbeResult | null>(null);
   const [mode, setMode] = useState<'login' | 'uikit'>(() =>
     typeof window !== 'undefined' && window.location.pathname.startsWith('/dev/ui-kit') ? 'uikit' : 'login'
   );
@@ -418,9 +421,26 @@ function AppRoot() {
     );
   }
 
+  if (!startupDone) {
+    return (
+      <AuthProvider session={null}>
+        <StartupSplash
+          onReady={(probe) => {
+            setStartupProbe(probe);
+            setStartupDone(true);
+          }}
+        />
+      </AuthProvider>
+    );
+  }
+
   return (
     <AuthProvider session={null}>
-      <LoginPage onAuthenticated={handleAuthenticated} onOpenUiKit={() => setMode('uikit')} />
+      <LoginPage
+        initialLicense={startupProbe?.license ?? null}
+        initialSetup={startupProbe?.setup ?? null}
+        onAuthenticated={handleAuthenticated}
+      />
     </AuthProvider>
   );
 }
