@@ -605,4 +605,33 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     const dl = readSrc('core/navigation/deepLinkRouter.tsx');
     expect(dl).toContain("rawMod === 'BANK' && upperRef === 'BANK_ENTRY'");
   });
+
+  it('Global 3D Classy Loading & Empty State parity locks (Classy3DLoadingView + LoadingOverlayHelper)', () => {
+    const loader = readSrc('components/erp/Classy3DLoading.tsx');
+    expect(loader).toContain('Classy3DTableSkeleton');
+    expect(loader).toContain('Classy3DLoadingOverlay');
+    expect(loader).toContain('Classy3DEmptyState');
+    expect(loader).toContain('GlobalClassyLoadingOverlay');
+    expect(loader).toContain('useIsFetching');
+    expect(loader).toContain('useIsMutating');
+
+    const dt = readSrc('components/erp/ErpDataTable.tsx');
+    expect(dt).toContain('<Classy3DTableSkeleton');
+    expect(dt).toContain('<Classy3DEmptyState');
+    expect(dt).toContain('erp-table-refresh-bar');
+    expect(dt).not.toContain('Loading records...');
+
+    const shell = readSrc('components/layout/AppShell.tsx');
+    expect(shell).toContain('<GlobalClassyLoadingOverlay');
+
+    const app = readSrc('App.tsx');
+    expect(app).toContain('<Classy3DTableSkeleton');
+    expect(app).not.toContain('Loading module...');
+
+    const css = readSrc('styles/tables.css');
+    expect(css).toContain('.erp-loading-overlay');
+    expect(css).toContain('.erp-loading-gyro');
+    expect(css).toContain('.erp-skel-card');
+    expect(css).toContain('prefers-reduced-motion');
+  });
 });

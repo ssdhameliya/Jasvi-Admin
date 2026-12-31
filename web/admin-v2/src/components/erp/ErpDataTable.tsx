@@ -10,6 +10,7 @@ import {
 } from '@tanstack/react-table';
 import { Columns3, Download } from 'lucide-react';
 import { ErpButton } from './ErpControls';
+import { Classy3DEmptyState, Classy3DTableSkeleton } from './Classy3DLoading';
 
 export interface ErpColumnMeta {
   widthPercent?: number;
@@ -188,6 +189,7 @@ export function ErpDataTable<TData extends { id: string | number }>({
       </div>
 
       <div className="erp-table-scroll">
+        {isLoading && table.getRowModel().rows.length > 0 ? <div className="erp-table-refresh-bar" aria-hidden="true" /> : null}
         <table className="erp-table">
           <colgroup>
             {table.getVisibleLeafColumns().map((col) => {
@@ -218,14 +220,14 @@ export function ErpDataTable<TData extends { id: string | number }>({
           <tbody ref={tbodyRef}>
             {isLoading && table.getRowModel().rows.length === 0 ? (
               <tr>
-                <td colSpan={table.getVisibleLeafColumns().length} className="erp-table-align-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>
-                  Loading records...
+                <td colSpan={table.getVisibleLeafColumns().length} className="erp-table-align-center">
+                  <Classy3DTableSkeleton />
                 </td>
               </tr>
             ) : table.getRowModel().rows.length === 0 ? (
               <tr>
-                <td colSpan={table.getVisibleLeafColumns().length} className="erp-table-align-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>
-                  {emptyMessage}
+                <td colSpan={table.getVisibleLeafColumns().length} className="erp-table-align-center">
+                  <Classy3DEmptyState message={emptyMessage} />
                 </td>
               </tr>
             ) : (
