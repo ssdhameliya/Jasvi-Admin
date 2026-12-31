@@ -670,4 +670,52 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(ba).toContain('Create Selected Rules');
     expect(ba).toContain('Test Pattern');
   });
+
+  it('Bank Entry, Expense Entry, Purchase Recon & Recon Supplier 1:1 Desktop parity locks', () => {
+    const brp = readSrc('features/banking/BankingReconPage.tsx');
+    expect(brp).toContain('onModeChange={setBankExpenseMode}');
+    expect(brp).toContain("icon: 'reconcile'");
+    expect(brp).toContain("icon: 'supplier'");
+    expect(brp).toContain('Manage all bank transactions in one place');
+    expect(brp).toContain('Manage and track all your business expenses');
+
+    const ber = readSrc('features/banking/components/BankExpenseReconView.tsx');
+    expect(ber).toContain('triggerXlsxDownload');
+    expect(ber).toContain('/api/master/lookups/category/BANK_ACCOUNT');
+    expect(ber).toContain('Cash / General');
+    expect(ber).toContain('currentYearStartIso');
+    expect(ber).toContain('useDebouncedValue');
+    expect(ber).toContain('Locked Entry');
+    expect(ber).toContain('Open Bank Statement');
+    expect(ber).toContain('Open Linked ERP Record');
+    expect(ber).toContain('Save Entry');
+    expect(ber).toContain('Save Expense');
+    expect(ber).toContain('Save Purchase Recon');
+    expect(ber).toContain('Save Recon Supplier');
+    expect(ber).toContain('Purchase Recon Register');
+    expect(ber).toContain('Recon Supplier Register');
+    expect(ber).toContain('View Bank Statement Links');
+    expect(ber).toContain('Supplier GSTIN');
+    expect(ber).toContain('Import Sheet / Row');
+    expect(ber).toContain('Delete Attachment');
+    expect(ber).toContain('pendingAttFiles');
+    expect(ber).toContain('Recon Supplier Details');
+    expect(ber).toContain('disabled: !canDelete || cnt > 0');
+    expect(ber).not.toContain("hasPermission('PURCHASE_RECON.EXPORT') || hasPermission('PURCHASE_RECON.VIEW')");
+
+    const dlg = readSrc('features/banking/components/ReconSupplierRecordsDialog.tsx');
+    expect(dlg).toContain("moduleKey: 'EXPENSE'");
+    expect(dlg).toContain("header: 'Other Adj'");
+    expect(dlg).toContain("header: 'Notes'");
+    expect(dlg).toContain('triggerXlsxDownload');
+    expect(dlg).toContain('[25, 50, 100, 200]');
+    expect(dlg).toContain('total records');
+
+    const dt = readSrc('components/erp/ErpDataTable.tsx');
+    expect(dt).toContain('rangeStart');
+    expect(dt).toContain('rangeEnd');
+
+    const kpi = readSrc('components/erp/KpiCardRow.tsx');
+    expect(kpi).toContain('item.pill');
+  });
 });

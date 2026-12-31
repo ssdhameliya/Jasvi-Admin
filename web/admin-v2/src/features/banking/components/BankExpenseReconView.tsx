@@ -1,10 +1,11 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../../components/erp/ActionMenu';
 import {
   ErpButton,
   ErpDatePicker,
+  ErpIcon,
   ErpInput,
   ErpSelect,
   ErpTextarea,
@@ -29,11 +30,12 @@ import type {
 } from '../../../core/api/bankingTypes';
 import { useAuth } from '../../../core/auth/permissions';
 import { formatBusinessDate, formatBusinessDateTime, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../../core/export/exportCsv';
+import { triggerXlsxDownload } from '../../../core/export/exportCsv';
 import { fetchAllFilteredPages, openPrintableRegisterPdf } from '../../../core/export/exportRegister';
-import { useLookupValues } from '../../../core/lookups/useLookups';
+import { useLookupValues, useReferenceFormats } from '../../../core/lookups/useLookups';
 import { useDeepLink } from '../../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../../core/settings/settingsStore';
+import type { IconKey, SemanticTone } from '../../../core/ui/iconRegistry';
 import { validateGstin } from '../../../core/validation/gstin';
 import { LinkedRecordsModal } from './BankActionModals';
 import { ReconSupplierRecordsDialog } from './ReconSupplierRecordsDialog';
@@ -43,6 +45,13 @@ interface AttachmentRow {
   fileName?: string;
   createdBy?: string;
   createdAt?: string;
+}
+
+interface LookupDto {
+  id?: number;
+  lookupValue?: string;
+  description?: string;
+  active?: boolean;
 }
 
 interface GstVerifyResponse {
@@ -63,12 +72,56 @@ function isFinanceReconciled(row: FinanceEntryDto): boolean {
   return Boolean(row.reconciled || row.statementTransactionId != null || row.statementReference);
 }
 
-export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK' | 'EXPENSE' }) {
+function hasLinkedErpRecord(row: FinanceEntryDto): boolean {
+  const t = String(row.linkedTargetType ?? '').toUpperCase();
+  return Boolean(row.linkedDocumentNo) || (Boolean(row.linkedTargetId) && ['SALE', 'PURCHASE', 'PURCHASE_RECON'].includes(t));
+}
+
+function currentYearStartIso(): string {
+  const today = todayBusinessIso();
+  const yr = today.slice(0, 4);
+  return `${yr}-01-01`;
+}
+
+function formatStatementFallbackRef(statementId?: number | null, formats?: Record<string, unknown> | null): string {
+  if (!statementId) return '';
+  const fmtRaw = formats && typeof formats.REF_BANK_STATEMENT === 'string' ? formats.REF_BANK_STATEMENT.trim() : '';
+  const prefix = fmtRaw.split('/')[0] || 'BST';
+  return `${prefix}/${String(statementId).padStart(5, '0')}`;
+}
+
+function expenseCategoryMeta(category: string): { tone: SemanticTone; icon: IconKey } {
+  const c = category.toLowerCase();
+  if (c.includes('office') || c.includes('admin') || c.includes('rent')) return { tone: 'purple', icon: 'ledger' };
+  if (c.includes('travel') || c.includes('transport') || c.includes('fuel') || c.includes('logistics')) return { tone: 'info', icon: 'challan' };
+  if (c.includes('market') || c.includes('maint') || c.includes('repair')) return { tone: 'orange', icon: 'diagnostic' };
+  if (c.includes('salary') || c.includes('wage') || c.includes('staff')) return { tone: 'indigo', icon: 'customer' };
+  if (c.includes('tax') || c.includes('gst') || c.includes('fee') || c.includes('bank')) return { tone: 'warning', icon: 'tax' };
+  return { tone: 'teal', icon: 'tag' };
+}
+
+function useDebouncedValue(value: string, delayMs = 180): string {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(id);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+export function BankExpenseView({
+  initialMode = 'BANK',
+  onModeChange,
+}: {
+  initialMode?: 'BANK' | 'EXPENSE';
+  onModeChange?: (mode: 'BANK' | 'EXPENSE') => void;
+}) {
   const [mode, setMode] = useState<'BANK' | 'EXPENSE'>(initialMode);
-  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const debouncedSearch = useDebouncedValue(searchInput, 180);
   const [typeFilter, setTypeFilter] = useState('');
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
+  const [fromDate, setFromDate] = useState(currentYearStartIso);
+  const [toDate, setToDate] = useState(todayBusinessIso);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [exporting, setExporting] = useState(false);
@@ -76,13 +129,15 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
   const [editItem, setEditItem] = useState<Partial<FinanceEntryDto> | null>(null);
   const [detailItem, setDetailItem] = useState<FinanceEntryDto | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FinanceEntryDto | null>(null);
-  const [linkageTxId, setLinkageTxId] = useState<number | null>(null);
+  const [lockedAlertRow, setLockedAlertRow] = useState<FinanceEntryDto | null>(null);
+  const [linkageEntry, setLinkageEntry] = useState<FinanceEntryDto | null>(null);
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { openDeepLink } = useDeepLink();
   const { hasPermission } = useAuth();
   const { state: settings, getSetting } = useSettings();
+  const refFormatsQ = useReferenceFormats();
 
   // RBAC aligned to PermissionCatalog.java
   const canCreate =
@@ -101,25 +156,49 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
   const canViewExpTab = hasPermission('EXPENSE_ENTRY.VIEW') || hasPermission('BANK_EXPENSE.VIEW') || hasPermission('BANK_EXPENSE.EXPENSE');
   const canViewStmtTab = hasPermission('BANK_STATEMENT.VIEW') || hasPermission('BANK_EXPENSE.VIEW');
 
-  // Authentic Master Lookups + Settings Fallback
+  const switchMode = (next: 'BANK' | 'EXPENSE') => {
+    setMode(next);
+    setTypeFilter('');
+    setPage(1);
+    setDetailItem(null);
+    onModeChange?.(next);
+  };
+
+  // Authentic Master Lookups — BANK_ACCOUNT fetched with descriptions to match Desktop "{lookupValue} - {description}"
   const payModesQ = useLookupValues('PAYMENT_MODE');
   const expCatsQ = useLookupValues('EXPENSE_CATEGORY');
-  const bankAcctsQ = useLookupValues('BANK_ACCOUNT');
+  const bankAcctsFullQ = useQuery({
+    queryKey: ['lookup', 'full', 'BANK_ACCOUNT'],
+    staleTime: 5 * 60_000,
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest<LookupDto[]>('/api/master/lookups/category/BANK_ACCOUNT', { signal });
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
 
   const payModeOptions = payModesQ.data ?? [];
   const expCategoryOptions = expCatsQ.data ?? [];
   const bankAcctOptions = useMemo(() => {
-    const list = [...(bankAcctsQ.data ?? [])];
-    const bn = getSetting('payment.bankName', '').trim();
-    const an = getSetting('payment.accountNumber', '').trim();
-    const fallback = bn && an ? `${bn} (${an})` : bn;
-    if (fallback && !list.includes(fallback)) list.push(fallback);
-    if (bn && !list.includes(bn)) list.push(bn);
-    return list;
-  }, [bankAcctsQ.data, getSetting]);
+    const accounts: string[] = [];
+    for (const l of bankAcctsFullQ.data ?? []) {
+      if (l.active === false) continue;
+      const val = (l.lookupValue ?? '').trim();
+      if (!val) continue;
+      const desc = (l.description ?? '').trim();
+      const label = desc ? `${val} - ${desc}` : val;
+      if (!accounts.includes(label)) accounts.push(label);
+    }
+    if (accounts.length === 0) {
+      const bank = getSetting('payment.bankName', '').trim();
+      const number = getSetting('payment.accountNumber', '').trim();
+      if (number) accounts.push(bank ? `${number} - ${bank}` : number);
+    }
+    if (accounts.length === 0) accounts.push('Cash / General');
+    return accounts;
+  }, [bankAcctsFullQ.data, getSetting]);
 
-  const defaultBankAccount = bankAcctOptions[0] ?? '';
-  const defaultPaymentMode = payModeOptions[0] ?? 'NEFT';
+  const defaultBankAccount = bankAcctOptions[0] ?? 'Cash / General';
+  const defaultPaymentMode = payModeOptions[0] ?? '';
 
   const metricsQ = useQuery({
     queryKey: ['ops', 'finance', 'metrics'],
@@ -133,10 +212,10 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
   });
 
   const listQ = useQuery({
-    queryKey: ['ops', 'finance', 'page', mode, page, pageSize, search, typeFilter, fromDate, toDate],
+    queryKey: ['ops', 'finance', 'page', mode, page, pageSize, debouncedSearch, typeFilter, fromDate, toDate],
     queryFn: async ({ signal }) => {
-      const p = new URLSearchParams({ mode, page: String(page - 1), size: String(pageSize) });
-      if (search.trim()) p.set('q', search.trim());
+      const p = new URLSearchParams({ mode, page: String(page - 1), size: String(pageSize), period: '' });
+      if (debouncedSearch.trim()) p.set('q', debouncedSearch.trim());
       if (typeFilter) p.set('type', typeFilter);
       if (fromDate) p.set('from', fromDate);
       if (toDate) p.set('to', toDate);
@@ -146,19 +225,35 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
 
   const saveMut = useMutation({
     mutationFn: async (item: Partial<FinanceEntryDto>) => {
+      if (item.id && isFinanceReconciled(item as FinanceEntryDto)) {
+        throw new Error('This bank entry/expense is reconciled with Bank Statement. Reverse / Unmatch it in Bank Statement before editing.');
+      }
+      if (!item.voucherDate) throw new Error('Select a date.');
+      if (!String(item.notes ?? '').trim()) throw new Error('Enter a description.');
       const amt = Number(item.amount ?? 0);
-      if (!Number.isFinite(amt) || amt <= 0) throw new Error('Amount must be greater than 0.');
-      if (!item.voucherDate) throw new Error('Voucher Date is required.');
-      if (!String(item.accountName ?? '').trim()) throw new Error('Account Name is required.');
-      if (!String(item.paymentMode ?? '').trim()) throw new Error('Payment Mode is required.');
-      if (!String(item.notes ?? '').trim()) throw new Error('Description / Notes is required.');
+      if (!Number.isFinite(amt)) throw new Error('Enter a valid amount.');
+      if (amt <= 0) throw new Error('Amount must be greater than zero.');
+      if (payModeOptions.length === 0 && !String(item.paymentMode ?? '').trim()) {
+        throw new Error('No Payment Mode is configured in Master Data.');
+      }
+      if (!String(item.paymentMode ?? '').trim()) throw new Error('Select payment mode.');
+      if (mode === 'BANK') {
+        if (!String(item.accountName ?? '').trim()) throw new Error('Select bank account.');
+      } else {
+        if (expCategoryOptions.length === 0 && !String(item.category ?? '').trim()) {
+          throw new Error('No Expense Category is configured in Master Data.');
+        }
+        if (!String(item.category ?? '').trim() || !String(item.accountName ?? '').trim()) {
+          throw new Error('Select expense category and account.');
+        }
+      }
 
       const payload: Partial<FinanceEntryDto> =
         mode === 'BANK'
           ? {
               ...item,
-              voucherType: item.voucherType || 'BANK DEPOSIT',
-              category: String(item.voucherType ?? '').toUpperCase().includes('DEPOSIT') ? 'Deposit' : 'Withdrawal',
+              voucherType: String(item.voucherType ?? '').toUpperCase().includes('WITHDRAW') ? 'BANK WITHDRAWAL' : 'BANK DEPOSIT',
+              category: String(item.voucherType ?? '').toUpperCase().includes('WITHDRAW') ? 'Withdrawal' : 'Deposit',
               amount: amt,
             }
           : {
@@ -176,19 +271,26 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
         body: res.staged?.userMessage,
       });
       setEditItem(null);
+      if (!pending && res.data && res.data.id) {
+        setDetailItem(res.data);
+      }
       void qc.invalidateQueries({ queryKey: ['ops', 'finance'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Save Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const delMut = useMutation({
-    mutationFn: async (row: FinanceEntryDto) =>
-      apiRequest(`/api/operations/finance/${row.id}?rowVersion=${row.rowVersion ?? 0}`, { method: 'DELETE' }),
+    mutationFn: async (row: FinanceEntryDto) => {
+      if (isFinanceReconciled(row)) {
+        throw new Error('This bank entry/expense is reconciled with Bank Statement. Reverse / Unmatch it in Bank Statement first.');
+      }
+      return apiRequest(`/api/operations/finance/${row.id}?rowVersion=${row.rowVersion ?? 0}`, { method: 'DELETE' });
+    },
     onSuccess: (res) => {
       const pending = Boolean(res.staged) || isPendingApprovalData(res.data);
       pushToast({
-        tone: pending ? 'warning' : 'info',
-        title: pending ? 'Delete Sent for Maker/Checker Approval' : 'Entry Deleted',
+        tone: pending ? 'warning' : 'success',
+        title: pending ? 'Delete Sent for Maker/Checker Approval' : `${mode === 'BANK' ? 'Bank Entry' : 'Expense'} Deleted`,
         body: res.staged?.userMessage,
       });
       setDeleteTarget(null);
@@ -200,6 +302,7 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
 
   const rows = listQ.data?.rows ?? [];
   const m = metricsQ.data;
+  const metricsUnavailable = metricsQ.isError;
 
   const openNewEntry = () => {
     setEditItem({
@@ -207,23 +310,39 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
       voucherDate: todayBusinessIso(),
       accountName: defaultBankAccount,
       paymentMode: defaultPaymentMode,
-      category: mode === 'EXPENSE' ? (expCategoryOptions[0] ?? '') : 'Deposit',
+      category: mode === 'EXPENSE' ? '' : 'Deposit',
       amount: 0,
     });
   };
 
+  const attemptEdit = (r: FinanceEntryDto) => {
+    if (isFinanceReconciled(r)) {
+      setLockedAlertRow(r);
+      return;
+    }
+    setEditItem(r);
+  };
+
+  const attemptDelete = (r: FinanceEntryDto) => {
+    if (isFinanceReconciled(r)) {
+      setLockedAlertRow(r);
+      return;
+    }
+    setDeleteTarget(r);
+  };
+
   const resetFilters = () => {
-    setSearch('');
+    setSearchInput('');
     setTypeFilter('');
-    setFromDate('');
-    setToDate('');
+    setFromDate(currentYearStartIso());
+    setToDate(todayBusinessIso());
     setPage(1);
   };
 
   const fetchAllFinanceRows = async (): Promise<FinanceEntryDto[]> => {
     return fetchAllFilteredPages<FinanceEntryDto>((pIdx, size) => {
-      const p = new URLSearchParams({ mode, page: String(pIdx), size: String(size) });
-      if (search.trim()) p.set('q', search.trim());
+      const p = new URLSearchParams({ mode, page: String(pIdx), size: String(size), period: '' });
+      if (debouncedSearch.trim()) p.set('q', debouncedSearch.trim());
       if (typeFilter) p.set('type', typeFilter);
       if (fromDate) p.set('from', fromDate);
       if (toDate) p.set('to', toDate);
@@ -231,25 +350,31 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
     });
   };
 
-  const exportCsv = async () => {
+  const exportExcel = async () => {
     setExporting(true);
     try {
       const all = await fetchAllFinanceRows();
-      triggerCsvDownload(
-        `finance-${mode.toLowerCase()}.csv`,
-        ['Voucher No.', 'Date', 'Type/Category', 'Description', 'Account', 'Mode', 'Reference', 'Amount', 'Statement Link', 'Linked ERP Doc', 'Reconciled'],
+      if (all.length === 0) {
+        pushToast({ tone: 'info', title: 'No entries to export.' });
+        return;
+      }
+      const isBank = mode === 'BANK';
+      triggerXlsxDownload(
+        isBank ? 'Bank_Entries.xlsx' : 'Expense_Entries.xlsx',
+        isBank ? 'Bank Entries' : 'Expense Entries',
+        ['Date', 'Type / Category', 'Description', 'Account', 'Payment Mode', 'Amount', 'Reference', 'Match / Link'],
         all.map((r) => [
-          r.voucherNo ?? '',
-          r.voucherDate ?? '',
-          mode === 'BANK' ? r.voucherType : r.category,
+          formatBusinessDate(r.voucherDate),
+          isBank ? (String(r.voucherType ?? '').toUpperCase().includes('DEPOSIT') ? 'Deposit' : 'Withdrawal') : (r.category ?? ''),
           r.notes ?? '',
           r.accountName ?? '',
           r.paymentMode ?? '',
+          Number(r.amount ?? 0),
           r.referenceNo ?? '',
-          r.amount ?? 0,
-          r.statementReference ?? '',
-          r.linkedDocumentNo ?? '',
-          isFinanceReconciled(r) ? 'YES' : 'NO',
+          [
+            r.statementReference || formatStatementFallbackRef(r.statementTransactionId, refFormatsQ.data),
+            r.linkedDocumentNo,
+          ].filter(Boolean).join(' • '),
         ])
       );
       pushToast({ tone: 'success', title: `Exported ${all.length} record(s)` });
@@ -268,16 +393,20 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
         title: mode === 'BANK' ? 'Bank Entry Register' : 'Expense Entry Register',
         companyName: settings.companyName,
         subtitle: `${all.length} filtered record(s)`,
-        headers: ['Voucher No.', 'Date', 'Type/Category', 'Description', 'Account', 'Ref', 'Amount', 'Match / Link'],
+        headers: ['Date', 'Type/Category', 'Description', 'Account', 'Ref', 'Amount', 'Match / Link'],
         rows: all.map((r) => [
-          r.voucherNo ?? '—',
           formatBusinessDate(r.voucherDate),
-          mode === 'BANK' ? (r.voucherType ?? '') : (r.category ?? ''),
+          mode === 'BANK'
+            ? (String(r.voucherType ?? '').toUpperCase().includes('DEPOSIT') ? 'Deposit' : 'Withdrawal')
+            : (r.category ?? ''),
           r.notes ?? '',
           r.accountName ?? '',
           r.referenceNo ?? '',
           formatInr(r.amount ?? 0),
-          [r.statementReference, r.linkedDocumentNo].filter(Boolean).join(' / ') || '—',
+          [
+            r.statementReference || formatStatementFallbackRef(r.statementTransactionId, refFormatsQ.data),
+            r.linkedDocumentNo,
+          ].filter(Boolean).join(' / ') || '—',
         ]),
         moduleName: mode === 'BANK' ? 'BANK_ENTRY' : 'EXPENSE_ENTRY',
       });
@@ -289,22 +418,36 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
   };
 
   const cols = useMemo<ColumnDef<FinanceEntryDto & { id: number }>[]>(() => {
-    const list: ColumnDef<FinanceEntryDto & { id: number }>[] = [
-      { accessorKey: 'voucherNo', header: 'Voucher No.', cell: ({ row }) => <span className="erp-mono erp-fg-indigo font-semibold">{row.original.voucherNo || `#${row.original.id}`}</span> },
+    const isBank = mode === 'BANK';
+    return [
       { accessorKey: 'voucherDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.voucherDate) },
       {
-        accessorKey: mode === 'BANK' ? 'voucherType' : 'category',
-        header: mode === 'BANK' ? 'Type' : 'Category',
+        accessorKey: isBank ? 'voucherType' : 'category',
+        header: isBank ? 'Type' : 'Category',
         cell: ({ row }) => {
-          const val = (mode === 'BANK' ? row.original.voucherType : row.original.category) || mode;
-          const isDeposit = val.toUpperCase().includes('DEPOSIT');
-          return <StatusBadge status={val} tone={mode === 'BANK' ? (isDeposit ? 'success' : 'danger') : 'info'} />;
+          if (isBank) {
+            const isDeposit = String(row.original.voucherType ?? '').toUpperCase().includes('DEPOSIT');
+            return (
+              <span className="inline-flex items-center gap-1">
+                <ErpIcon name={isDeposit ? 'amount' : 'wallet'} size={13} tone={isDeposit ? 'success' : 'danger'} />
+                <StatusBadge status={isDeposit ? 'Deposit' : 'Withdrawal'} tone={isDeposit ? 'success' : 'danger'} />
+              </span>
+            );
+          }
+          const cat = row.original.category || 'Other';
+          const meta = expenseCategoryMeta(cat);
+          return (
+            <span className="inline-flex items-center gap-1">
+              <ErpIcon name={meta.icon} size={13} tone={meta.tone} />
+              <StatusBadge status={cat} tone={meta.tone} />
+            </span>
+          );
         },
         meta: { align: 'center' },
       },
       { accessorKey: 'notes', header: 'Description', cell: ({ row }) => row.original.notes || '—' },
       { accessorKey: 'accountName', header: 'Account' },
-      ...(mode === 'EXPENSE' ? [{ accessorKey: 'paymentMode', header: 'Mode' } satisfies ColumnDef<FinanceEntryDto & { id: number }>] : []),
+      ...(!isBank ? [{ accessorKey: 'paymentMode', header: 'Mode' } satisfies ColumnDef<FinanceEntryDto & { id: number }>] : []),
       { accessorKey: 'referenceNo', header: 'Reference', cell: ({ row }) => <span className="erp-mono">{row.original.referenceNo || '—'}</span> },
       {
         accessorKey: 'amount',
@@ -320,17 +463,30 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
         header: 'Match / Link',
         cell: ({ row }) => {
           const r = row.original;
-          if (!r.statementReference && !r.linkedDocumentNo) return <span>—</span>;
+          const stmtRef = r.statementReference || formatStatementFallbackRef(r.statementTransactionId, refFormatsQ.data);
+          if (!stmtRef && !r.linkedDocumentNo) return <span>—</span>;
           return (
             <div className="flex flex-wrap items-center gap-1">
-              {r.statementReference ? (
-                <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: r.statementReference, source: mode })}>
-                  <span className="erp-mono erp-fg-primary font-semibold">{r.statementReference}</span>
+              {r.linkedDocumentNo ? (
+                <ErpButton
+                  size="sm"
+                  roleVariant="ghost"
+                  icon="link"
+                  title={`Open Linked ERP Document: ${r.linkedDocumentNo}`}
+                  onClick={() => openDeepLink({ moduleKey: r.linkedTargetType, reference: r.linkedDocumentNo, source: isBank ? 'Bank Entry' : 'Expense Entry' })}
+                >
+                  <span className="erp-mono erp-fg-teal font-semibold">{r.linkedDocumentNo}</span>
                 </ErpButton>
               ) : null}
-              {r.linkedDocumentNo ? (
-                <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: r.linkedTargetType, reference: r.linkedDocumentNo, source: mode })}>
-                  <span className="erp-mono erp-fg-teal font-semibold">{r.linkedDocumentNo}</span>
+              {stmtRef ? (
+                <ErpButton
+                  size="sm"
+                  roleVariant="ghost"
+                  icon="bank"
+                  title={`Open Bank Statement Transaction: ${stmtRef}`}
+                  onClick={() => openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: stmtRef, source: isBank ? 'Bank Entry' : 'Expense Entry' })}
+                >
+                  <span className="erp-mono erp-fg-primary font-semibold">{stmtRef}</span>
                 </ErpButton>
               ) : null}
             </div>
@@ -343,75 +499,157 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
         cell: ({ row }) => {
           const r = row.original;
           const reconciled = isFinanceReconciled(r);
+          const hasErp = hasLinkedErpRecord(r);
+          const stmtRef = r.statementReference || formatStatementFallbackRef(r.statementTransactionId, refFormatsQ.data);
+          const entityLabel = isBank ? 'Bank Entry' : 'Expense';
           const items: ActionMenuItem[] = [
-            { id: 'view', label: 'View Details', icon: 'view', tone: 'info', onSelect: () => setDetailItem(r) },
-            ...(r.statementTransactionId ? [{ id: 'links', label: 'Linked ERP Transactions', icon: 'link' as const, tone: 'indigo' as const, onSelect: () => setLinkageTxId(r.statementTransactionId ?? null) }] : []),
-            ...(canEdit ? [{ id: 'edit', label: 'Edit', icon: 'edit' as const, tone: 'primary' as const, disabled: reconciled, onSelect: () => setEditItem(r) }] : []),
-            ...(canDelete ? [{ id: 'del', label: 'Delete', icon: 'delete' as const, tone: 'danger' as const, dividerBefore: true, disabled: reconciled, onSelect: () => setDeleteTarget(r) }] : []),
+            { id: 'view', label: `View ${entityLabel}`, icon: 'view', tone: 'info', onSelect: () => setDetailItem(r) },
+            ...(r.statementTransactionId != null && canViewStmtTab
+              ? [{ id: 'stmt', label: 'Open Bank Statement', icon: 'bank' as const, tone: 'purple' as const, onSelect: () => openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: stmtRef, source: entityLabel }) }]
+              : []),
+            ...(hasErp
+              ? [{ id: 'erp', label: 'Open Linked ERP Record', icon: 'link' as const, tone: 'teal' as const, onSelect: () => openDeepLink({ moduleKey: r.linkedTargetType, reference: r.linkedDocumentNo, source: entityLabel }) }]
+              : []),
+            ...((hasErp || r.statementTransactionId != null)
+              ? [{ id: 'links', label: 'Linked ERP Transactions', icon: 'link' as const, tone: 'indigo' as const, onSelect: () => setLinkageEntry(r) }]
+              : []),
+            {
+              id: 'edit',
+              label: reconciled ? `Edit ${entityLabel} (Reconciled)` : `Edit ${entityLabel}`,
+              icon: 'edit',
+              tone: 'primary',
+              disabled: !canEdit || reconciled,
+              onSelect: () => attemptEdit(r),
+            },
+            {
+              id: 'del',
+              label: reconciled ? `Delete ${entityLabel} (Reconciled)` : `Delete ${entityLabel}`,
+              icon: 'delete',
+              tone: 'danger',
+              disabled: !canDelete || reconciled,
+              onSelect: () => attemptDelete(r),
+            },
           ];
           return <ActionMenu items={items} />;
         },
         meta: { align: 'center' },
       },
     ];
-    return list;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, canEdit, canDelete]);
+  }, [mode, canEdit, canDelete, canViewStmtTab, refFormatsQ.data]);
+
+  const kpiItems = metricsUnavailable
+    ? mode === 'BANK'
+      ? [
+          { id: 'bal', label: 'Cash & Bank Position', value: 'Unavailable', icon: 'bank' as const, tone: 'primary' as const, pill: 'Net', sublabel: 'Server data unavailable' },
+          { id: 'in', label: 'Bank & Cash Inflows', value: 'Unavailable', icon: 'amount' as const, tone: 'purple' as const, pill: 'Inflow', sublabel: 'Server data unavailable' },
+          { id: 'out', label: 'Bank & Cash Outflows', value: 'Unavailable', icon: 'wallet' as const, tone: 'success' as const, pill: 'Outflow', sublabel: 'Server data unavailable' },
+          { id: 'pen', label: 'Pending Reconcile', value: 'Unavailable', icon: 'payment' as const, tone: 'danger' as const, pill: 'Queue', sublabel: 'Server data unavailable' },
+        ]
+      : [
+          { id: 'mo', label: 'Total Expenses (This Month)', value: 'Unavailable', icon: 'bank' as const, tone: 'primary' as const, pill: 'Month', sublabel: 'Server data unavailable' },
+          { id: 'yr', label: 'Total Expenses (This Year)', value: 'Unavailable', icon: 'amount' as const, tone: 'purple' as const, pill: 'YTD', sublabel: 'Server data unavailable' },
+          { id: 'top', label: 'Top Expense Category', value: 'Unavailable', icon: 'wallet' as const, tone: 'success' as const, pill: 'Top', sublabel: 'Server data unavailable' },
+          { id: 'pen', label: 'Pending Reconcile', value: 'Unavailable', icon: 'payment' as const, tone: 'danger' as const, pill: 'Queue', sublabel: 'Server data unavailable' },
+        ]
+    : mode === 'BANK'
+      ? [
+          { id: 'bal', label: 'Cash & Bank Position', value: formatInr(m?.bankBalance ?? 0), icon: 'bank' as const, tone: 'primary' as const, pill: 'Net', pillTone: 'neutral' as const, sublabel: 'All inflows less outflows' },
+          { id: 'in', label: 'Bank & Cash Inflows', value: formatInr(m?.credits ?? 0), icon: 'amount' as const, tone: 'purple' as const, pill: 'Inflow', pillTone: 'success' as const, sublabel: `${m?.depositCount ?? 0} receipts / deposits` },
+          { id: 'out', label: 'Bank & Cash Outflows', value: formatInr(m?.debits ?? 0), icon: 'wallet' as const, tone: 'success' as const, pill: 'Outflow', pillTone: 'warning' as const, sublabel: `${m?.withdrawalCount ?? 0} payouts / refunds` },
+          { id: 'pen', label: 'Pending Reconcile', value: `${m?.pendingReconcile ?? 0} entries`, icon: 'payment' as const, tone: 'danger' as const, pill: 'Queue', pillTone: 'info' as const, sublabel: formatInr(m?.pendingReconcileAmount ?? 0) },
+        ]
+      : [
+          { id: 'mo', label: 'Total Expenses (This Month)', value: formatInr(m?.expenseMonth ?? 0), icon: 'bank' as const, tone: 'primary' as const, pill: 'Month', pillTone: 'info' as const, sublabel: `${m?.expenseEntries ?? 0} entries` },
+          { id: 'yr', label: 'Total Expenses (This Year)', value: formatInr(m?.expenseYear ?? 0), icon: 'amount' as const, tone: 'purple' as const, pill: 'YTD', pillTone: 'purple' as const, sublabel: 'Year to date' },
+          { id: 'top', label: 'Top Expense Category', value: m?.topExpenseCategory || 'No expenses', icon: 'wallet' as const, tone: 'success' as const, pill: 'Top', pillTone: 'success' as const, sublabel: formatInr(m?.topExpenseAmount ?? 0) },
+          { id: 'pen', label: 'Pending Reconcile', value: `${m?.pendingReconcile ?? 0} entries`, icon: 'payment' as const, tone: 'danger' as const, pill: 'Queue', pillTone: 'info' as const, sublabel: formatInr(m?.pendingReconcileAmount ?? 0) },
+        ];
+
+  const isBankMode = mode === 'BANK';
+  const entryNoun = isBankMode ? 'Bank Entry' : 'Expense';
+  const detailReconciled = detailItem ? isFinanceReconciled(detailItem) : false;
+  const detailStmtRef = detailItem
+    ? (detailItem.statementReference || formatStatementFallbackRef(detailItem.statementTransactionId, refFormatsQ.data))
+    : '';
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-2">
-          {canViewBankTab ? <ErpButton size="sm" roleVariant={mode === 'BANK' ? 'primary' : 'ghost'} onClick={() => { setMode('BANK'); setTypeFilter(''); setPage(1); }}>Bank Entry</ErpButton> : null}
-          {canViewExpTab ? <ErpButton size="sm" roleVariant={mode === 'EXPENSE' ? 'primary' : 'ghost'} onClick={() => { setMode('EXPENSE'); setTypeFilter(''); setPage(1); }}>Expense Entry</ErpButton> : null}
-          {canViewStmtTab ? <ErpButton size="sm" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: '', source: 'Bank Entry' })}>Bank Statement</ErpButton> : null}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {canCreate ? (
-            <ErpButton size="sm" roleVariant="create" icon="create" onClick={openNewEntry}>
-              {mode === 'BANK' ? 'Add Entry' : 'Add Expense'}
+          {canViewBankTab ? (
+            <ErpButton size="sm" icon="bank" roleVariant={isBankMode ? 'primary' : 'ghost'} onClick={() => switchMode('BANK')}>
+              Bank Entry
             </ErpButton>
           ) : null}
-          <ExportMenu exporting={exporting} onExportExcel={() => void exportCsv()} onExportPdf={() => void exportPdf()} />
+          {canViewExpTab ? (
+            <ErpButton size="sm" icon="payment" roleVariant={!isBankMode ? 'primary' : 'ghost'} onClick={() => switchMode('EXPENSE')}>
+              Expense Entry
+            </ErpButton>
+          ) : null}
+          {canViewStmtTab ? (
+            <ErpButton size="sm" icon="link" roleVariant="ghost" onClick={() => openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: '', source: entryNoun })}>
+              Bank Reconciliation
+            </ErpButton>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ErpButton size="sm" roleVariant="secondary" icon="refresh" disabled={listQ.isFetching} onClick={() => { void listQ.refetch(); void metricsQ.refetch(); }}>
+            Refresh
+          </ErpButton>
+          <ExportMenu exporting={exporting} onExportExcel={() => void exportExcel()} onExportPdf={() => void exportPdf()} />
+          <ErpButton size="sm" roleVariant="create" icon="create" disabled={!canCreate} onClick={openNewEntry}>
+            {isBankMode ? 'Add Entry' : 'Add Expense'}
+          </ErpButton>
         </div>
       </div>
 
-      <KpiCardRow items={mode === 'BANK' ? [
-        { id: 'bal', label: 'Cash & Bank Position', value: formatInr(m?.bankBalance ?? 0), icon: 'bank', tone: 'primary', sublabel: `${m?.bankEntries ?? 0} entries` },
-        { id: 'in', label: 'Inflows', value: formatInr(m?.credits ?? 0), icon: 'amount', tone: 'success', sublabel: `${m?.depositCount ?? 0} deposit(s)` },
-        { id: 'out', label: 'Outflows', value: formatInr(m?.debits ?? 0), icon: 'wallet', tone: 'danger', sublabel: `${m?.withdrawalCount ?? 0} withdrawal(s)` },
-        { id: 'pen', label: 'Pending Reconcile', value: String(m?.pendingReconcile ?? 0), icon: 'warning', tone: 'orange', sublabel: formatInr(m?.pendingReconcileAmount ?? 0) },
-      ] : [
-        { id: 'mo', label: 'Expenses (This Month)', value: formatInr(m?.expenseMonth ?? 0), icon: 'payment', tone: 'danger', sublabel: `${m?.expenseEntries ?? 0} entries` },
-        { id: 'yr', label: 'Expenses (This Year)', value: formatInr(m?.expenseYear ?? 0), icon: 'statement', tone: 'orange', sublabel: 'FY total' },
-        { id: 'top', label: 'Top Category', value: m?.topExpenseCategory || '—', icon: 'tag', tone: 'purple', sublabel: formatInr(m?.topExpenseAmount ?? 0) },
-        { id: 'pen', label: 'Pending Reconcile', value: String(m?.pendingReconcile ?? 0), icon: 'warning', tone: 'teal', sublabel: formatInr(m?.pendingReconcileAmount ?? 0) },
-      ]} />
+      <KpiCardRow items={kpiItems} />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="erp-w-search-md"><ErpInput placeholder="Search description, reference, account..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
-        <ErpSelect className="erp-w-filter-md" value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}>
-          <option value="">{mode === 'BANK' ? 'All Types' : 'All Categories'}</option>
-          {mode === 'BANK' ? (
-            <>
-              <option value="BANK DEPOSIT">BANK DEPOSIT</option>
-              <option value="BANK WITHDRAWAL">BANK WITHDRAWAL</option>
-            </>
-          ) : (
-            expCategoryOptions.map((c) => <option key={c} value={c}>{c}</option>)
-          )}
-        </ErpSelect>
-        <ErpDatePicker value={fromDate} onChange={(v) => { setFromDate(v); setPage(1); }} />
-        <ErpDatePicker value={toDate} onChange={(v) => { setToDate(v); setPage(1); }} />
-        <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={resetFilters}>Reset</ErpButton>
-        <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { void listQ.refetch(); void metricsQ.refetch(); }}>Refresh</ErpButton>
+      <div className="flex items-center justify-between">
+        <h2 className="m-0 text-sm font-bold">{isBankMode ? 'Bank Entries' : 'Expense Entries'}</h2>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="erp-w-search-md">
+          <FormField label="Search" htmlFor="be-search">
+            <ErpInput
+              id="be-search"
+              placeholder="Search reference, description..."
+              value={searchInput}
+              onChange={(e) => { setSearchInput(e.target.value); setPage(1); }}
+              onKeyDown={(e) => { if (e.key === 'Escape') { setSearchInput(''); setPage(1); } }}
+            />
+          </FormField>
+        </div>
+        <div className="erp-w-filter-md">
+          <FormField label="Type" htmlFor="be-type">
+            <ErpSelect id="be-type" value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}>
+              <option value="">{isBankMode ? 'All Types' : 'All Categories'}</option>
+              {isBankMode ? (
+                <>
+                  <option value="Deposit">Deposit</option>
+                  <option value="Withdrawal">Withdrawal</option>
+                </>
+              ) : (
+                expCategoryOptions.map((c) => <option key={c} value={c}>{c}</option>)
+              )}
+            </ErpSelect>
+          </FormField>
+        </div>
+        <FormField label="From Date" htmlFor="be-from">
+          <ErpDatePicker value={fromDate} onChange={(v) => { setFromDate(v); setPage(1); }} />
+        </FormField>
+        <FormField label="To Date" htmlFor="be-to">
+          <ErpDatePicker value={toDate} onChange={(v) => { setToDate(v); setPage(1); }} />
+        </FormField>
+        <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={resetFilters}>Reset</ErpButton>
       </div>
 
       <ErpDataTable
         data={rows.map((r, i) => ({ ...r, id: r.id ?? i }))}
         columns={cols}
-        isLoading={listQ.isLoading}
-        onRowClick={(r) => setDetailItem(r)}
+        isLoading={listQ.isLoading || listQ.isFetching}
         page={page}
         pageSize={pageSize}
         pageSizeOptions={[10, 25, 50, 100]}
@@ -419,116 +657,234 @@ export function BankExpenseView({ initialMode = 'BANK' }: { initialMode?: 'BANK'
         totalRows={listQ.data?.totalRows ?? rows.length}
         onPageChange={setPage}
         hideCsvButton
-        onExportCsv={() => void exportCsv()}
+        onExportCsv={() => void exportExcel()}
+        unitLabel="entries"
+        emptyMessage={isBankMode ? 'No bank entries found. Adjust the filters or add a new entry.' : 'No expenses found. Adjust the filters or add a new entry.'}
       />
 
-      <ModalFrame open={Boolean(detailItem)} title={`Entry Details — ${detailItem?.voucherNo || `#${detailItem?.id ?? ''}`}`} icon="view" size="md" onClose={() => setDetailItem(null)}>
+      <ModalFrame
+        open={Boolean(detailItem)}
+        title={`${entryNoun} Details`}
+        subtitle={detailItem ? `${formatBusinessDate(detailItem.voucherDate)} • ${isBankMode ? (String(detailItem.voucherType ?? '').toUpperCase().includes('DEPOSIT') ? 'Deposit' : 'Withdrawal') : (detailItem.category || 'Expense')}` : undefined}
+        icon="view"
+        size="lg"
+        onClose={() => setDetailItem(null)}
+      >
         {detailItem ? (
           <div className="space-y-3 text-xs">
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Voucher No.</div><div className="erp-mono font-bold">{detailItem.voucherNo || '—'}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Type</div><div className="font-bold">{detailItem.voucherType || mode}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Reconciled</div><div><StatusBadge status={isFinanceReconciled(detailItem) ? 'RECONCILED' : 'PENDING'} tone={isFinanceReconciled(detailItem) ? 'success' : 'warning'} /></div></div>
               <div className="erp-card p-2"><div className="erp-fg-neutral">Date</div><div className="font-bold">{formatBusinessDate(detailItem.voucherDate)}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Amount</div><div className={`erp-mono font-bold ${String(detailItem.voucherType ?? '').toUpperCase().includes('DEPOSIT') ? 'erp-fg-success' : 'erp-fg-danger'}`}>{formatInr(detailItem.amount ?? 0)}</div></div>
+              {detailItem.voucherNo ? (
+                <div className="erp-card p-2"><div className="erp-fg-neutral">Voucher No.</div><div className="erp-mono font-bold erp-fg-indigo">{detailItem.voucherNo}</div></div>
+              ) : null}
+              <div className="erp-card p-2">
+                <div className="erp-fg-neutral">{isBankMode ? 'Type' : 'Category'}</div>
+                <div className="font-bold">
+                  {isBankMode
+                    ? (String(detailItem.voucherType ?? '').toUpperCase().includes('DEPOSIT') ? 'Deposit' : 'Withdrawal')
+                    : (detailItem.category || '—')}
+                </div>
+              </div>
+              <div className="erp-card p-2">
+                <div className="erp-fg-neutral">Amount</div>
+                <div className={`erp-mono font-bold ${String(detailItem.voucherType ?? '').toUpperCase().includes('DEPOSIT') ? 'erp-fg-success' : 'erp-fg-danger'}`}>
+                  {formatInr(detailItem.amount ?? 0)}
+                </div>
+              </div>
               <div className="erp-card p-2"><div className="erp-fg-neutral">Account</div><div className="font-bold">{detailItem.accountName || '—'}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Mode</div><div className="font-bold">{detailItem.paymentMode || '—'}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Reference</div><div className="erp-mono">{detailItem.referenceNo || '—'}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Match / Link</div><div className="erp-mono">{[detailItem.statementReference, detailItem.linkedDocumentNo].filter(Boolean).join(' / ') || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Payment Mode</div><div className="font-bold">{detailItem.paymentMode || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Reference No.</div><div className="erp-mono">{detailItem.referenceNo || '—'}</div></div>
+              <div className="erp-card p-2">
+                <div className="erp-fg-neutral">Match / Link</div>
+                <div className="erp-mono">{[detailStmtRef, detailItem.linkedDocumentNo].filter(Boolean).join(' • ') || '—'}</div>
+              </div>
             </div>
             <div className="erp-card p-2"><div className="erp-fg-neutral">Description</div><div>{detailItem.notes || '—'}</div></div>
             <div className="flex flex-wrap justify-end gap-2">
-              {detailItem.statementTransactionId ? (
-                <ErpButton size="sm" roleVariant="secondary" icon="link" onClick={() => { setLinkageTxId(detailItem.statementTransactionId ?? null); setDetailItem(null); }}>Linked ERP Transactions</ErpButton>
+              {detailItem.statementTransactionId != null && canViewStmtTab ? (
+                <ErpButton size="sm" roleVariant="secondary" icon="bank" onClick={() => { setDetailItem(null); openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: detailStmtRef, source: entryNoun }); }}>
+                  Open Bank Statement
+                </ErpButton>
               ) : null}
-              {detailItem.statementReference ? (
-                <ErpButton size="sm" roleVariant="secondary" icon="bank" onClick={() => { const ref = detailItem.statementReference; setDetailItem(null); openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: ref, source: mode }); }}>Open Bank Statement</ErpButton>
+              {hasLinkedErpRecord(detailItem) ? (
+                <ErpButton size="sm" roleVariant="secondary" icon="link" onClick={() => { const ref = detailItem.linkedDocumentNo; const t = detailItem.linkedTargetType; setDetailItem(null); openDeepLink({ moduleKey: t, reference: ref, source: entryNoun }); }}>
+                  Open Linked ERP
+                </ErpButton>
               ) : null}
-              {detailItem.linkedDocumentNo ? (
-                <ErpButton size="sm" roleVariant="secondary" icon="view" onClick={() => { const ref = detailItem.linkedDocumentNo; const t = detailItem.linkedTargetType; setDetailItem(null); openDeepLink({ moduleKey: t, reference: ref, source: mode }); }}>Open Linked ERP</ErpButton>
+              {(detailItem.statementTransactionId != null || hasLinkedErpRecord(detailItem)) ? (
+                <ErpButton size="sm" roleVariant="secondary" icon="view" onClick={() => { setLinkageEntry(detailItem); setDetailItem(null); }}>
+                  Linked ERP Transactions
+                </ErpButton>
               ) : null}
-              {canEdit && !isFinanceReconciled(detailItem) ? (
-                <ErpButton size="sm" roleVariant="edit" icon="edit" onClick={() => { setEditItem(detailItem); setDetailItem(null); }}>Edit</ErpButton>
-              ) : null}
+              <ErpButton
+                size="sm"
+                roleVariant="edit"
+                icon="edit"
+                disabled={!canEdit || detailReconciled}
+                title={detailReconciled ? 'Reconciled entries must be reversed from Bank Statement before modification' : undefined}
+                onClick={() => { const target = detailItem; setDetailItem(null); attemptEdit(target); }}
+              >
+                Edit {entryNoun}
+              </ErpButton>
+              <ErpButton size="sm" roleVariant="ghost" onClick={() => setDetailItem(null)}>Close</ErpButton>
             </div>
           </div>
         ) : null}
       </ModalFrame>
 
-      <ModalFrame open={Boolean(editItem)} title={editItem?.id ? `Edit ${editItem.voucherNo || 'Entry'}` : `New ${mode === 'BANK' ? 'Bank Entry' : 'Expense'}`} subtitle={!editItem?.id && nextVoucherQ.data ? `Next Voucher: ${nextVoucherQ.data}` : undefined} icon="payment" onClose={() => setEditItem(null)}>
+      <ModalFrame
+        open={Boolean(editItem)}
+        title={editItem?.id ? `Edit ${entryNoun}` : `New ${isBankMode ? 'Bank Entry' : 'Expense Entry'}`}
+        subtitle={isBankMode ? 'Bank Account Ledger Record' : 'Corporate Expenditure Record'}
+        icon="payment"
+        size="lg"
+        onClose={() => setEditItem(null)}
+      >
         <form className="space-y-3 text-xs" onSubmit={(e: FormEvent) => { e.preventDefault(); if (editItem) saveMut.mutate(editItem); }}>
+          {!editItem?.id && nextVoucherQ.data ? (
+            <div className="erp-card p-2 erp-fg-neutral">Next Voucher: <strong className="erp-mono erp-fg-indigo">{nextVoucherQ.data}</strong></div>
+          ) : null}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FormField label="Date" required htmlFor="fe-dt"><ErpDatePicker value={editItem?.voucherDate ?? ''} onChange={(v) => setEditItem((p) => ({ ...p, voucherDate: v }))} /></FormField>
-            {mode === 'BANK' ? (
+            <FormField label="Date" required htmlFor="fe-dt">
+              <ErpDatePicker value={editItem?.voucherDate ?? ''} onChange={(v) => setEditItem((p) => ({ ...p, voucherDate: v }))} />
+            </FormField>
+            {isBankMode ? (
               <FormField label="Type" required htmlFor="fe-ty">
-                <ErpSelect id="fe-ty" value={editItem?.voucherType ?? 'BANK DEPOSIT'} onChange={(e) => setEditItem((p) => ({ ...p, voucherType: e.target.value, category: e.target.value.includes('DEPOSIT') ? 'Deposit' : 'Withdrawal' }))}>
-                  <option value="BANK DEPOSIT">BANK DEPOSIT</option>
-                  <option value="BANK WITHDRAWAL">BANK WITHDRAWAL</option>
-                </ErpSelect>
+                <div className="flex flex-wrap gap-2" id="fe-ty" role="radiogroup" aria-label="Bank entry type">
+                  <ErpButton
+                    size="sm"
+                    icon="amount"
+                    roleVariant={String(editItem?.voucherType ?? 'BANK DEPOSIT').toUpperCase().includes('DEPOSIT') ? 'primary' : 'secondary'}
+                    onClick={() => setEditItem((p) => ({ ...p, voucherType: 'BANK DEPOSIT', category: 'Deposit' }))}
+                  >
+                    Deposit
+                  </ErpButton>
+                  <ErpButton
+                    size="sm"
+                    icon="wallet"
+                    roleVariant={String(editItem?.voucherType ?? 'BANK DEPOSIT').toUpperCase().includes('WITHDRAW') ? 'delete' : 'secondary'}
+                    onClick={() => setEditItem((p) => ({ ...p, voucherType: 'BANK WITHDRAWAL', category: 'Withdrawal' }))}
+                  >
+                    Withdrawal
+                  </ErpButton>
+                </div>
               </FormField>
             ) : (
               <FormField label="Category" required htmlFor="fe-cat">
-                {expCategoryOptions.length > 0 ? (
-                  <ErpSelect id="fe-cat" value={editItem?.category ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, category: e.target.value }))}>
-                    <option value="">Select Category...</option>
-                    {expCategoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </ErpSelect>
-                ) : (
-                  <ErpInput id="fe-cat" value={editItem?.category ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, category: e.target.value }))} />
-                )}
+                <ErpSelect id="fe-cat" value={editItem?.category ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, category: e.target.value }))}>
+                  <option value="">Select Category...</option>
+                  {expCategoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+                </ErpSelect>
               </FormField>
             )}
             <FormField label="Account" required htmlFor="fe-ac">
-              {bankAcctOptions.length > 0 ? (
-                <ErpSelect id="fe-ac" value={editItem?.accountName ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, accountName: e.target.value }))}>
-                  <option value="">Select Bank Account...</option>
-                  {bankAcctOptions.map((a) => <option key={a} value={a}>{a}</option>)}
-                </ErpSelect>
-              ) : (
-                <ErpInput id="fe-ac" value={editItem?.accountName ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, accountName: e.target.value }))} />
-              )}
+              <ErpSelect id="fe-ac" value={editItem?.accountName ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, accountName: e.target.value }))}>
+                <option value="">Select Bank Account...</option>
+                {editItem?.accountName && !bankAcctOptions.includes(editItem.accountName) ? (
+                  <option value={editItem.accountName}>{editItem.accountName}</option>
+                ) : null}
+                {bankAcctOptions.map((a) => <option key={a} value={a}>{a}</option>)}
+              </ErpSelect>
             </FormField>
             <FormField label="Payment Mode" required htmlFor="fe-md">
-              {payModeOptions.length > 0 ? (
-                <ErpSelect id="fe-md" value={editItem?.paymentMode ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, paymentMode: e.target.value }))}>
-                  <option value="">Select Mode...</option>
-                  {payModeOptions.map((pm) => <option key={pm} value={pm}>{pm}</option>)}
-                </ErpSelect>
-              ) : (
-                <ErpInput id="fe-md" value={editItem?.paymentMode ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, paymentMode: e.target.value }))} />
-              )}
+              <ErpSelect id="fe-md" value={editItem?.paymentMode ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, paymentMode: e.target.value }))}>
+                <option value="">Select Mode...</option>
+                {editItem?.paymentMode && !payModeOptions.includes(editItem.paymentMode) ? (
+                  <option value={editItem.paymentMode}>{editItem.paymentMode}</option>
+                ) : null}
+                {payModeOptions.map((pm) => <option key={pm} value={pm}>{pm}</option>)}
+              </ErpSelect>
             </FormField>
-            <FormField label="Reference No." htmlFor="fe-rf"><ErpInput id="fe-rf" value={editItem?.referenceNo ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, referenceNo: e.target.value }))} /></FormField>
-            <FormField label="Amount (₹)" required htmlFor="fe-am"><ErpInput id="fe-am" type="number" step="0.01" min="0.01" value={String(editItem?.amount ?? 0)} onChange={(e) => setEditItem((p) => ({ ...p, amount: Number(e.target.value) || 0 }))} /></FormField>
+            <FormField label="Reference No." htmlFor="fe-rf">
+              <ErpInput id="fe-rf" placeholder="Enter reference / cheque no." value={editItem?.referenceNo ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, referenceNo: e.target.value }))} />
+            </FormField>
+            <FormField label="Amount" required htmlFor="fe-am">
+              <ErpInput id="fe-am" type="number" step="0.01" min="0.01" placeholder="₹   Enter amount" value={editItem?.amount ? String(editItem.amount) : ''} onChange={(e) => setEditItem((p) => ({ ...p, amount: Number(e.target.value) || 0 }))} />
+            </FormField>
           </div>
-          <FormField label="Description" required htmlFor="fe-nt"><ErpTextarea id="fe-nt" value={editItem?.notes ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, notes: e.target.value }))} /></FormField>
-          <div className="flex justify-end gap-2">
-            <ErpButton roleVariant="ghost" onClick={() => setEditItem(null)}>Cancel</ErpButton>
-            <ErpButton type="submit" roleVariant="save" disabled={saveMut.isPending}>{saveMut.isPending ? 'Saving...' : 'Save'}</ErpButton>
+          <FormField label="Description" required htmlFor="fe-nt">
+            <ErpTextarea id="fe-nt" placeholder="Enter description" value={editItem?.notes ?? ''} onChange={(e) => setEditItem((p) => ({ ...p, notes: e.target.value }))} />
+          </FormField>
+          <div className="flex flex-wrap justify-between gap-2">
+            <ErpButton
+              size="sm"
+              roleVariant="secondary"
+              icon="refresh"
+              onClick={() => setEditItem({
+                ...(editItem?.id ? { id: editItem.id, rowVersion: editItem.rowVersion, voucherNo: editItem.voucherNo } : {}),
+                voucherType: isBankMode ? 'BANK DEPOSIT' : 'EXPENSE',
+                voucherDate: todayBusinessIso(),
+                accountName: defaultBankAccount,
+                paymentMode: defaultPaymentMode,
+                category: isBankMode ? 'Deposit' : '',
+                referenceNo: '',
+                notes: '',
+                amount: 0,
+              })}
+            >
+              Clear
+            </ErpButton>
+            <div className="flex gap-2">
+              <ErpButton roleVariant="ghost" onClick={() => setEditItem(null)}>Cancel</ErpButton>
+              <ErpButton type="submit" roleVariant="save" disabled={saveMut.isPending}>
+                {saveMut.isPending
+                  ? 'Saving...'
+                  : editItem?.id
+                    ? (isBankMode ? 'Update Entry' : 'Update Expense')
+                    : (isBankMode ? 'Save Entry' : 'Save Expense')}
+              </ErpButton>
+            </div>
           </div>
         </form>
       </ModalFrame>
 
-      {/* Styled Delete Confirmation Modal */}
-      <ModalFrame open={Boolean(deleteTarget)} title={`Delete ${mode === 'BANK' ? 'Bank Entry' : 'Expense'}`} icon="warning" size="sm" onClose={() => setDeleteTarget(null)}>
+      {/* Locked Entry Alert (Desktop parity) */}
+      <ModalFrame open={Boolean(lockedAlertRow)} title="Locked Entry" icon="lock" size="sm" onClose={() => setLockedAlertRow(null)}>
         <div className="space-y-3 text-xs">
-          <p className="m-0">Delete <strong>{deleteTarget?.voucherNo || deleteTarget?.referenceNo || `#${deleteTarget?.id}`}</strong> ({formatInr(deleteTarget?.amount ?? 0)})?</p>
+          <p className="m-0">
+            This {isBankMode ? 'bank entry' : 'expense'} is reconciled with Bank Statement.
+          </p>
+          <p className="m-0 erp-fg-neutral">
+            To modify/delete it, please Unmatch / Reverse it in Bank Statement first.
+          </p>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="primary" onClick={() => setLockedAlertRow(null)}>OK</ErpButton>
+          </div>
+        </div>
+      </ModalFrame>
+
+      {/* Styled Delete Confirmation Modal */}
+      <ModalFrame open={Boolean(deleteTarget)} title={`Delete ${entryNoun}`} icon="warning" size="sm" onClose={() => setDeleteTarget(null)}>
+        <div className="space-y-3 text-xs">
+          <p className="m-0 font-bold">Delete this entry? This action cannot be undone.</p>
+          <p className="m-0 erp-fg-neutral">
+            The associated ledger voucher and journal entry for <strong>{deleteTarget?.voucherNo || deleteTarget?.referenceNo || `#${deleteTarget?.id}`}</strong> ({formatInr(deleteTarget?.amount ?? 0)}) will be removed permanently.
+          </p>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setDeleteTarget(null)}>Cancel</ErpButton>
             <ErpButton roleVariant="delete" disabled={delMut.isPending} onClick={() => { if (deleteTarget) delMut.mutate(deleteTarget); }}>
-              {delMut.isPending ? 'Deleting...' : 'Confirm Delete'}
+              {delMut.isPending ? 'Deleting...' : 'Delete Entry'}
             </ErpButton>
           </div>
         </div>
       </ModalFrame>
 
-      <LinkedRecordsModal txId={linkageTxId} onClose={() => setLinkageTxId(null)} />
+      <LinkedRecordsModal
+        txId={linkageEntry?.statementTransactionId ?? null}
+        bankRef={linkageEntry?.statementReference || linkageEntry?.voucherNo || undefined}
+        bankAmount={linkageEntry?.amount}
+        postingDate={linkageEntry?.voucherDate}
+        entryTitle={linkageEntry ? (linkageEntry.voucherNo || `Entry #${linkageEntry.id ?? ''}`) : undefined}
+        reconciliationLabel={linkageEntry ? (isFinanceReconciled(linkageEntry) ? 'RECONCILED' : 'UNMATCHED') : undefined}
+        onClose={() => setLinkageEntry(null)}
+      />
     </div>
   );
 }
 
 export function PurchaseReconView() {
-  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const debouncedSearch = useDebouncedValue(searchInput, 180);
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -538,9 +894,11 @@ export function PurchaseReconView() {
   const [supplierSearch, setSupplierSearch] = useState('');
   const [detailRow, setDetailRow] = useState<PurchaseReconDto | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PurchaseReconDto | null>(null);
+  const [deleteAttTarget, setDeleteAttTarget] = useState<{ reconId: number; att: AttachmentRow } | null>(null);
   const [quickAddSupOpen, setQuickAddSupOpen] = useState(false);
   const [quickSup, setQuickSup] = useState<Partial<PurchaseReconSupplierDto>>({ legalName: '', status: 'ACTIVE' });
   const [attFile, setAttFile] = useState<File | null>(null);
+  const [pendingAttFiles, setPendingAttFiles] = useState<File[]>([]);
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
@@ -551,7 +909,7 @@ export function PurchaseReconView() {
   const canCreate = hasPermission('PURCHASE_RECON.CREATE');
   const canEdit = hasPermission('PURCHASE_RECON.EDIT');
   const canDelete = hasPermission('PURCHASE_RECON.DELETE');
-  const canExport = hasPermission('PURCHASE_RECON.EXPORT') || hasPermission('PURCHASE_RECON.VIEW');
+  const canExport = hasPermission('PURCHASE_RECON.EXPORT');
   const canAddSupplier = hasPermission('RECON_SUPPLIER.CREATE');
 
   // Remote search handles server 100-row cap cleanly
@@ -577,51 +935,55 @@ export function PurchaseReconView() {
   });
 
   const listQ = useQuery({
-    queryKey: ['purchase-recon', 'page', page, pageSize, search, status],
+    queryKey: ['purchase-recon', 'page', page, pageSize, debouncedSearch, status],
     queryFn: async ({ signal }) => {
       const p = new URLSearchParams({ page: String(page - 1), size: String(pageSize) });
-      if (search.trim()) p.set('q', search.trim());
+      if (debouncedSearch.trim()) p.set('q', debouncedSearch.trim());
       if (status) p.set('status', status);
       return (await apiRequest<PurchaseReconPageDto>(`/api/purchase-recon/records/page?${p.toString()}`, { signal })).data;
     },
   });
 
+  const activeReconId = detailRow?.id ?? editRow?.id ?? null;
+
   const bankLinksQ = useQuery({
-    queryKey: ['purchase-recon', 'bank-links', detailRow?.id],
-    enabled: Boolean(detailRow?.id),
+    queryKey: ['purchase-recon', 'bank-links', activeReconId],
+    enabled: Boolean(activeReconId),
     queryFn: async ({ signal }) => {
-      const res = await apiRequest<BankLinkDto[]>(`/api/purchase-recon/records/${detailRow?.id ?? 0}/bank-links`, { signal });
+      const res = await apiRequest<BankLinkDto[]>(`/api/purchase-recon/records/${activeReconId ?? 0}/bank-links`, { signal });
       return Array.isArray(res.data) ? res.data : [];
     },
   });
 
   const attachmentsQ = useQuery({
-    queryKey: ['purchase-recon', 'attachments', detailRow?.id],
-    enabled: Boolean(detailRow?.id),
+    queryKey: ['purchase-recon', 'attachments', activeReconId],
+    enabled: Boolean(activeReconId),
     queryFn: async ({ signal }) => {
-      const res = await apiRequest<AttachmentRow[]>(`/api/support/documents/PURCHASE_RECON/${detailRow?.id ?? 0}/attachments`, { signal });
+      const res = await apiRequest<AttachmentRow[]>(`/api/support/documents/PURCHASE_RECON/${activeReconId ?? 0}/attachments`, { signal });
       return Array.isArray(res.data) ? res.data : [];
     },
   });
 
   const uploadAttMut = useMutation({
-    mutationFn: async () => {
-      if (!detailRow?.id || !attFile) throw new Error('Select a file first.');
-      return uploadBinary(`/api/support/documents/PURCHASE_RECON/${detailRow.id}/attachments`, attFile, attFile.name);
+    mutationFn: async (targetId: number) => {
+      if (!targetId || !attFile) throw new Error('Select a file first.');
+      return uploadBinary(`/api/support/documents/PURCHASE_RECON/${targetId}/attachments`, attFile, attFile.name);
     },
-    onSuccess: () => {
+    onSuccess: (_res, targetId) => {
       pushToast({ tone: 'success', title: 'Attachment Uploaded' });
       setAttFile(null);
-      void qc.invalidateQueries({ queryKey: ['purchase-recon', 'attachments', detailRow?.id] });
+      void qc.invalidateQueries({ queryKey: ['purchase-recon', 'attachments', targetId] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Upload Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const delAttMut = useMutation({
-    mutationFn: async (attId: number) => apiRequest(`/api/support/documents/PURCHASE_RECON/${detailRow?.id ?? 0}/attachments/${attId}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    mutationFn: async (req: { reconId: number; attId: number }) =>
+      apiRequest(`/api/support/documents/PURCHASE_RECON/${req.reconId}/attachments/${req.attId}`, { method: 'DELETE' }),
+    onSuccess: (_res, req) => {
       pushToast({ tone: 'info', title: 'Attachment Deleted' });
-      void qc.invalidateQueries({ queryKey: ['purchase-recon', 'attachments', detailRow?.id] });
+      setDeleteAttTarget(null);
+      void qc.invalidateQueries({ queryKey: ['purchase-recon', 'attachments', req.reconId] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
@@ -654,7 +1016,7 @@ export function PurchaseReconView() {
       if (!r.invoiceDate) throw new Error('Invoice Date is required.');
       const invVal = Number(r.invoiceValue ?? 0);
       if (!Number.isFinite(invVal) || invVal <= 0) throw new Error('Invoice Value must be greater than 0.');
-      return apiRequest(r.id ? `/api/purchase-recon/records/${r.id}` : '/api/purchase-recon/records', {
+      return apiRequest<PurchaseReconDto>(r.id ? `/api/purchase-recon/records/${r.id}` : '/api/purchase-recon/records', {
         method: r.id ? 'PUT' : 'POST',
         body: {
           ...r,
@@ -668,9 +1030,20 @@ export function PurchaseReconView() {
         },
       });
     },
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       const pending = Boolean(res.staged) || isPendingApprovalData(res.data);
+      const savedId = res.data?.id ?? editRow?.id ?? null;
+      if (!pending && savedId && pendingAttFiles.length > 0) {
+        for (const f of pendingAttFiles) {
+          try {
+            await uploadBinary(`/api/support/documents/PURCHASE_RECON/${savedId}/attachments`, f, f.name);
+          } catch (err) {
+            pushToast({ tone: 'warning', title: `Attachment skipped: ${f.name}`, body: err instanceof Error ? err.message : 'Upload failed' });
+          }
+        }
+      }
       pushToast({ tone: pending ? 'warning' : 'success', title: pending ? 'Sent for Maker/Checker Approval' : 'Purchase Recon Saved' });
+      setPendingAttFiles([]);
       setEditRow(null);
       void qc.invalidateQueries({ queryKey: ['purchase-recon'] });
     },
@@ -693,32 +1066,33 @@ export function PurchaseReconView() {
   const m = metricsQ.data;
   const bankLocked = Boolean(editRow?.id && Number(editRow.linkedAmount ?? 0) > 0.009);
 
-  const exportCsv = async () => {
+  const exportExcel = async () => {
     setExporting(true);
     try {
       const all = await fetchAllFilteredPages<PurchaseReconDto>((pIdx, size) => {
         const p = new URLSearchParams({ page: String(pIdx), size: String(size) });
-        if (search.trim()) p.set('q', search.trim());
+        if (debouncedSearch.trim()) p.set('q', debouncedSearch.trim());
         if (status) p.set('status', status);
         return `/api/purchase-recon/records/page?${p.toString()}`;
       });
-      triggerCsvDownload(
-        'purchase-recon-register.csv',
+      triggerXlsxDownload(
+        'Purchase_Recon_Register.xlsx',
+        'Purchase Recon',
         ['System Ref', 'Invoice Date', 'Supplier', 'GSTIN', 'Supplier Invoice', 'Taxable', 'CGST', 'SGST', 'IGST', 'Other Adj', 'Invoice Value', 'Linked Amount', 'Balance', 'Status', 'Bank Refs', 'Source'],
         all.map((r) => [
           r.reference ?? '',
-          r.invoiceDate ?? '',
+          formatBusinessDate(r.invoiceDate),
           r.supplierName ?? '',
           r.supplierGstin ?? '',
           r.supplierInvoiceNo ?? '',
-          r.taxableValue ?? 0,
-          r.cgst ?? 0,
-          r.sgst ?? 0,
-          r.igst ?? 0,
-          r.otherAdjustment ?? 0,
-          r.invoiceValue ?? 0,
-          r.linkedAmount ?? 0,
-          r.balance ?? 0,
+          Number(r.taxableValue ?? 0),
+          Number(r.cgst ?? 0),
+          Number(r.sgst ?? 0),
+          Number(r.igst ?? 0),
+          Number(r.otherAdjustment ?? 0),
+          Number(r.invoiceValue ?? 0),
+          Number(r.linkedAmount ?? 0),
+          Number(r.balance ?? 0),
           r.status ?? '',
           (r.bankLinks ?? []).map((b) => b.bankReference).filter(Boolean).join('; '),
           r.source ?? '',
@@ -737,7 +1111,7 @@ export function PurchaseReconView() {
     try {
       const all = await fetchAllFilteredPages<PurchaseReconDto>((pIdx, size) => {
         const p = new URLSearchParams({ page: String(pIdx), size: String(size) });
-        if (search.trim()) p.set('q', search.trim());
+        if (debouncedSearch.trim()) p.set('q', debouncedSearch.trim());
         if (status) p.set('status', status);
         return `/api/purchase-recon/records/page?${p.toString()}`;
       });
@@ -765,6 +1139,25 @@ export function PurchaseReconView() {
     }
   };
 
+  const openLinkedAmount = (r: PurchaseReconDto) => {
+    const links = r.bankLinks ?? [];
+    if (links.length === 1 && links[0]) {
+      openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: links[0].bankReference || '', source: `Purchase Recon ${r.reference ?? ''}`.trim() });
+      return;
+    }
+    setDetailRow(r);
+  };
+
+  const previewAttachment = async (reconId: number, a: AttachmentRow) => {
+    try {
+      const blob = await fetchAuthenticatedBlob(`/api/support/documents/PURCHASE_RECON/${reconId}/attachments/${a.id}`, a.fileName || 'attachment');
+      window.open(blob.blobUrl, '_blank', 'noopener');
+      window.setTimeout(() => URL.revokeObjectURL(blob.blobUrl), 60_000);
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Download Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
   const cols = useMemo<ColumnDef<PurchaseReconDto & { id: number }>[]>(() => [
     { accessorKey: 'reference', header: 'System Ref', cell: ({ row }) => <span className="erp-mono font-bold erp-fg-primary">{row.original.reference}</span> },
     { accessorKey: 'invoiceDate', header: 'Invoice Date', cell: ({ row }) => formatBusinessDate(row.original.invoiceDate) },
@@ -775,42 +1168,25 @@ export function PurchaseReconView() {
       id: 'linkedRef',
       header: 'Linked Ref',
       cell: ({ row }) => {
-        const links = row.original.bankLinks ?? [];
-        const amt = Number(row.original.linkedAmount ?? 0);
-        if (links.length === 0) {
-          return amt > 0 ? <span className="erp-mono erp-fg-success">{formatInr(amt)}</span> : <span>—</span>;
+        const r = row.original;
+        const links = r.bankLinks ?? [];
+        const amt = Number(r.linkedAmount ?? 0);
+        if (amt <= 0.009 || links.length === 0) {
+          return amt > 0.009 ? <span className="erp-mono erp-fg-success">{formatInr(amt)}</span> : <span>—</span>;
         }
+        const first = links[0];
+        const firstLabel = first?.bankReference || first?.financeVoucherNo || (first?.statementTransactionId ? `Bank #${first.statementTransactionId}` : 'Link');
+        const label = links.length > 1 ? `${firstLabel} +${links.length - 1}` : firstLabel;
+        const tooltip = links.map((lk) => `${lk.bankReference || lk.financeVoucherNo || 'Link'} • ${formatInr(lk.allocatedAmount ?? 0)}`).join('\n');
         return (
-          <div className="flex flex-col gap-0.5">
-            <div className="flex flex-wrap gap-1">
-              {links.map((lk, idx) => (
-                <ErpButton
-                  key={lk.allocationId ?? idx}
-                  size="sm"
-                  roleVariant="ghost"
-                  onClick={() => openDeepLink({ moduleKey: lk.financeVoucherNo ? 'BANK_ENTRY' : 'BANK_STATEMENT', reference: lk.bankReference || lk.financeVoucherNo || '', source: 'Purchase Recon' })}
-                >
-                  <span className="erp-mono erp-fg-indigo font-semibold">{lk.bankReference || lk.financeVoucherNo || 'Link'}</span>
-                </ErpButton>
-              ))}
-            </div>
-            <span className="erp-mono erp-fg-success">{formatInr(amt)}</span>
-          </div>
+          <ErpButton size="sm" roleVariant="ghost" icon="link" title={tooltip} onClick={() => openLinkedAmount(r)}>
+            <span className="erp-mono erp-fg-indigo font-semibold">{label}</span>
+          </ErpButton>
         );
       },
     },
     { accessorKey: 'balance', header: 'Balance', cell: ({ row }) => <span className="erp-mono erp-fg-danger">{formatInr(row.original.balance ?? 0)}</span>, meta: { align: 'right' } },
-    {
-      accessorKey: 'status',
-      header: 'Status',
-      cell: ({ row }) => (
-        <div className="flex flex-col items-center gap-0.5">
-          <StatusBadge status={row.original.status ?? 'OPEN'} />
-          {row.original.taxReviewRequired ? <StatusBadge status={`TAX DIFF ${formatInr(row.original.taxDifference ?? 0)}`} tone="warning" /> : null}
-        </div>
-      ),
-      meta: { align: 'center' },
-    },
+    { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'OPEN'} />, meta: { align: 'center' } },
     { accessorKey: 'source', header: 'Source' },
     {
       id: 'actions',
@@ -818,10 +1194,14 @@ export function PurchaseReconView() {
       cell: ({ row }) => {
         const r = row.original;
         const locked = Number(r.linkedAmount ?? 0) > 0.009;
+        const linksCount = (r.bankLinks ?? []).length;
         const items: ActionMenuItem[] = [
-          { id: 'vw', label: 'View Details & Links', icon: 'view', tone: 'info', onSelect: () => setDetailRow(r) },
-          ...(canEdit ? [{ id: 'ed', label: locked ? 'Edit Notes' : 'Edit Record', icon: 'edit' as const, tone: 'primary' as const, onSelect: () => setEditRow(r) }] : []),
-          ...(canDelete ? [{ id: 'del', label: 'Delete', icon: 'delete' as const, tone: 'danger' as const, dividerBefore: true, disabled: locked, onSelect: () => setDeleteTarget(r) }] : []),
+          { id: 'vw', label: 'View', icon: 'view', tone: 'info', onSelect: () => setDetailRow(r) },
+          ...(locked
+            ? [{ id: 'bs', label: linksCount > 1 ? 'View Bank Statement Links' : 'Open Bank Statement', icon: 'bank' as const, tone: 'purple' as const, onSelect: () => openLinkedAmount(r) }]
+            : []),
+          { id: 'ed', label: locked ? 'Edit Notes' : 'Edit', icon: 'edit', tone: 'primary', disabled: !canEdit, onSelect: () => { setPendingAttFiles([]); setEditRow(r); } },
+          { id: 'del', label: 'Delete', icon: 'delete', tone: 'danger', disabled: !canDelete || locked, onSelect: () => setDeleteTarget(r) },
         ];
         return <ActionMenu items={items} />;
       },
@@ -841,39 +1221,50 @@ export function PurchaseReconView() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 flex-1">
-          <div className="erp-w-search-md"><ErpInput placeholder="Search PRC ref, supplier, GSTIN, invoice..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
-          <ErpSelect className="erp-w-filter-sm" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-            <option value="">All Status</option>
-            {['OPEN', 'PARTIAL', 'RECONCILED', 'NEEDS REVIEW'].map((s) => <option key={s} value={s}>{s}</option>)}
-          </ErpSelect>
-          <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setSearch(''); setStatus(''); setPage(1); }}>Reset</ErpButton>
-          <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { void listQ.refetch(); void metricsQ.refetch(); }}>Refresh</ErpButton>
-          <ErpButton size="sm" roleVariant="ghost" icon="bank" onClick={() => openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: '', source: 'Purchase Recon' })}>Bank Statement</ErpButton>
-        </div>
+        <h2 className="m-0 text-sm font-bold">Purchase Recon Register</h2>
         <div className="flex flex-wrap gap-2">
-          {canCreate ? (
-            <ErpButton size="sm" roleVariant="create" icon="create" onClick={() => setEditRow({ invoiceDate: todayBusinessIso(), taxableValue: 0, cgst: 0, sgst: 0, igst: 0, otherAdjustment: 0, invoiceValue: 0 })}>
-              New Purchase Recon
-            </ErpButton>
-          ) : null}
-          {canExport ? <ExportMenu exporting={exporting} onExportExcel={() => void exportCsv()} onExportPdf={() => void exportPdf()} /> : null}
+          <ErpButton size="sm" roleVariant="ghost" icon="bank" onClick={() => openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: '', source: 'Purchase Recon' })}>Bank Statement</ErpButton>
+          <ErpButton size="sm" roleVariant="secondary" icon="refresh" disabled={listQ.isFetching} onClick={() => { void listQ.refetch(); void metricsQ.refetch(); }}>Refresh</ErpButton>
+          <ExportMenu exporting={exporting} disabled={!canExport} onExportExcel={() => void exportExcel()} onExportPdf={() => void exportPdf()} />
+          <ErpButton size="sm" roleVariant="create" icon="create" disabled={!canCreate} onClick={() => { setPendingAttFiles([]); setEditRow({ invoiceDate: todayBusinessIso(), taxableValue: 0, cgst: 0, sgst: 0, igst: 0, otherAdjustment: 0, invoiceValue: 0 }); }}>
+            New Purchase Recon
+          </ErpButton>
         </div>
       </div>
 
       <KpiCardRow items={[
-        { id: 't', label: 'Total', value: String(m?.total ?? 0), icon: 'reconcile', tone: 'primary' },
-        { id: 'o', label: 'Open', value: String(m?.open ?? 0), icon: 'warning', tone: 'warning' },
-        { id: 'p', label: 'Partial', value: String(m?.partial ?? 0), icon: 'clock', tone: 'orange' },
-        { id: 'r', label: 'Reconciled', value: String(m?.reconciled ?? 0), icon: 'approve', tone: 'success' },
-        { id: 'rv', label: 'Needs Review', value: String(m?.review ?? 0), icon: 'warning', tone: 'danger' },
-        { id: 'ou', label: 'Outstanding', value: formatInr(m?.outstandingValue ?? 0), icon: 'wallet', tone: 'teal' },
+        { id: 't', label: 'Total', value: String(m?.total ?? 0), icon: 'purchase', tone: 'primary', pill: 'Total', pillTone: 'neutral', sublabel: 'Purchase Recon records' },
+        { id: 'o', label: 'Open', value: String(m?.open ?? 0), icon: 'warning', tone: 'danger', pill: 'Open', pillTone: 'danger', sublabel: 'Not yet linked' },
+        { id: 'p', label: 'Partial', value: String(m?.partial ?? 0), icon: 'clock', tone: 'orange', pill: 'Partial', pillTone: 'warning', sublabel: 'Partially reconciled' },
+        { id: 'r', label: 'Reconciled', value: String(m?.reconciled ?? 0), icon: 'approve', tone: 'success', pill: 'Done', pillTone: 'success', sublabel: 'Fully linked' },
+        { id: 'rv', label: 'Needs Review', value: String(m?.review ?? 0), icon: 'warning', tone: 'orange', pill: 'Review', pillTone: 'warning', sublabel: 'Tax difference review' },
+        { id: 'ou', label: 'Outstanding', value: formatInr(m?.outstandingValue ?? 0), icon: 'amount', tone: 'purple', pill: 'Balance', pillTone: 'info', sublabel: 'Awaiting bank linkage' },
       ]} />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="erp-w-search-md">
+          <ErpInput
+            placeholder="Search PRC ref, supplier, GSTIN, invoice..."
+            value={searchInput}
+            onChange={(e) => { setSearchInput(e.target.value); setPage(1); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') { setSearchInput(''); setPage(1); }
+              if (e.key === 'Enter') { setPage(1); void listQ.refetch(); }
+            }}
+          />
+        </div>
+        <ErpSelect className="erp-w-filter-sm" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+          <option value="">All Status</option>
+          {['OPEN', 'PARTIAL', 'RECONCILED', 'NEEDS REVIEW'].map((s) => <option key={s} value={s}>{s}</option>)}
+        </ErpSelect>
+        <ErpButton size="sm" roleVariant="secondary" icon="search" onClick={() => { setPage(1); void listQ.refetch(); }}>Search</ErpButton>
+        <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { setSearchInput(''); setStatus(''); setPage(1); }}>Reset</ErpButton>
+      </div>
 
       <ErpDataTable
         data={rows.map((r, i) => ({ ...r, id: r.id ?? i }))}
         columns={cols}
-        isLoading={listQ.isLoading}
+        isLoading={listQ.isLoading || listQ.isFetching}
         onRowClick={(r) => setDetailRow(r)}
         page={page}
         pageSize={pageSize}
@@ -882,31 +1273,36 @@ export function PurchaseReconView() {
         totalRows={listQ.data?.totalRows ?? rows.length}
         onPageChange={setPage}
         hideCsvButton
-        onExportCsv={() => void exportCsv()}
+        onExportCsv={() => void exportExcel()}
       />
 
-      {/* Single-click Detail Drawer w/ Bank Statement Links & Attachments */}
-      <ModalFrame open={Boolean(detailRow)} size="lg" title={`Purchase Recon — ${detailRow?.reference ?? ''}`} subtitle={detailRow?.supplierName} icon="reconcile" onClose={() => { setDetailRow(null); setAttFile(null); }}>
+      {/* Detail View w/ Supplier GSTIN, Import Sheet/Row, Bank Links & Attachments */}
+      <ModalFrame open={Boolean(detailRow)} size="lg" title="Purchase Recon Details" subtitle={detailRow ? [detailRow.reference, detailRow.financialYear].filter(Boolean).join(' • ') : undefined} icon="reconcile" onClose={() => { setDetailRow(null); setAttFile(null); }}>
         {detailRow ? (
           <div className="space-y-3 text-xs">
             {detailRow.taxReviewRequired ? (
               <div className="erp-card p-2.5 erp-tone-warning font-semibold">
-                Tax Difference Review Required: Invoice Value differs from Taxable + GST + Adjustment by {formatInr(detailRow.taxDifference ?? 0)}.
+                Tax review required • Difference {formatInr(detailRow.taxDifference ?? 0)}. Original Invoice Value is preserved.
               </div>
             ) : null}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="erp-card p-2"><div className="erp-fg-neutral">System Ref</div><div className="erp-mono font-bold">{detailRow.reference || '—'}</div></div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="erp-card p-2"><div className="erp-fg-neutral">System Ref</div><div className="erp-mono font-bold erp-fg-primary">{detailRow.reference || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Recon Supplier</div><div className="font-bold">{detailRow.supplierName || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Supplier GSTIN</div><div className="erp-mono">{detailRow.supplierGstin || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Supplier Invoice No.</div><div className="erp-mono font-bold">{detailRow.supplierInvoiceNo || '—'}</div></div>
               <div className="erp-card p-2"><div className="erp-fg-neutral">Invoice Date</div><div className="font-bold">{formatBusinessDate(detailRow.invoiceDate)}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Supplier Invoice</div><div className="erp-mono font-bold">{detailRow.supplierInvoiceNo || '—'}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Status</div><div><StatusBadge status={detailRow.status ?? 'OPEN'} /></div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Taxable</div><div className="erp-mono font-bold">{formatInr(detailRow.taxableValue ?? 0)}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">CGST / SGST / IGST</div><div className="erp-mono">{formatInr(detailRow.cgst ?? 0)} / {formatInr(detailRow.sgst ?? 0)} / {formatInr(detailRow.igst ?? 0)}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Other Adjustment</div><div className="erp-mono">{formatInr(detailRow.otherAdjustment ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Taxable Value</div><div className="erp-mono font-bold">{formatInr(detailRow.taxableValue ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">CGST</div><div className="erp-mono">{formatInr(detailRow.cgst ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">SGST / UTGST</div><div className="erp-mono">{formatInr(detailRow.sgst ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">IGST</div><div className="erp-mono">{formatInr(detailRow.igst ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Other / Rounding</div><div className="erp-mono">{formatInr(detailRow.otherAdjustment ?? 0)}</div></div>
               <div className="erp-card p-2"><div className="erp-fg-neutral">Invoice Value</div><div className="erp-mono font-bold">{formatInr(detailRow.invoiceValue ?? 0)}</div></div>
               <div className="erp-card p-2"><div className="erp-fg-neutral">Linked Amount</div><div className="erp-mono erp-fg-success font-bold">{formatInr(detailRow.linkedAmount ?? 0)}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">Balance</div><div className="erp-mono erp-fg-danger font-bold">{formatInr(detailRow.balance ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Outstanding Balance</div><div className="erp-mono erp-fg-danger font-bold">{formatInr(detailRow.balance ?? 0)}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Status</div><div><StatusBadge status={detailRow.status ?? 'OPEN'} /></div></div>
               <div className="erp-card p-2"><div className="erp-fg-neutral">Source</div><div>{detailRow.source || '—'}</div></div>
-              <div className="erp-card p-2"><div className="erp-fg-neutral">FY</div><div>{detailRow.financialYear || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Import Sheet / Row</div><div className="erp-mono">{detailRow.sourceSheet ? `${detailRow.sourceSheet}${detailRow.sourceRow != null ? ` / Row ${detailRow.sourceRow}` : ''}` : '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Tax Review</div><div>{detailRow.taxReviewRequired ? `Required (${formatInr(detailRow.taxDifference ?? 0)})` : 'OK'}</div></div>
             </div>
             {detailRow.notes ? <div className="erp-card p-2"><div className="erp-fg-neutral">Notes</div><div>{detailRow.notes}</div></div> : null}
 
@@ -929,6 +1325,21 @@ export function PurchaseReconView() {
                   { accessorKey: 'bankTransactionDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.bankTransactionDate) },
                   { accessorKey: 'financeVoucherNo', header: 'Finance Voucher' },
                   { accessorKey: 'allocatedAmount', header: 'Allocated', cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{formatInr(row.original.allocatedAmount ?? 0)}</span>, meta: { align: 'right' } },
+                  {
+                    id: 'act',
+                    header: 'Open',
+                    cell: ({ row }) => (
+                      <div className="flex flex-wrap justify-center gap-1">
+                        <ErpButton size="sm" roleVariant="secondary" icon="bank" onClick={() => { setDetailRow(null); openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: row.original.bankReference ?? '', source: 'Purchase Recon' }); }}>
+                          Open Bank Statement
+                        </ErpButton>
+                        <ErpButton size="sm" roleVariant="secondary" icon="link" disabled={!row.original.financeEntryId && !row.original.financeVoucherNo} onClick={() => { setDetailRow(null); openDeepLink({ moduleKey: 'BANK_ENTRY', reference: row.original.financeVoucherNo ?? '', source: 'Purchase Recon' }); }}>
+                          Open Bank Entry
+                        </ErpButton>
+                      </div>
+                    ),
+                    meta: { align: 'center' },
+                  },
                 ]}
               />
             </div>
@@ -938,7 +1349,7 @@ export function PurchaseReconView() {
               {canEdit ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <ErpInput type="file" onChange={(e) => setAttFile(e.target.files?.[0] ?? null)} />
-                  <ErpButton size="sm" roleVariant="save" icon="attachment" disabled={!attFile || uploadAttMut.isPending} onClick={() => uploadAttMut.mutate()}>
+                  <ErpButton size="sm" roleVariant="save" icon="attachment" disabled={!attFile || uploadAttMut.isPending || !detailRow.id} onClick={() => { if (detailRow.id) uploadAttMut.mutate(detailRow.id); }}>
                     {uploadAttMut.isPending ? 'Uploading...' : 'Upload Attachment'}
                   </ErpButton>
                 </div>
@@ -950,23 +1361,14 @@ export function PurchaseReconView() {
                     <div className="erp-fg-neutral">{a.createdBy ?? '—'} • {formatBusinessDateTime(a.createdAt)}</div>
                   </div>
                   <div className="flex gap-1.5">
-                    <ErpButton
-                      size="sm"
-                      roleVariant="secondary"
-                      icon="view"
-                      onClick={async () => {
-                        try {
-                          const blob = await fetchAuthenticatedBlob(`/api/support/documents/PURCHASE_RECON/${detailRow.id}/attachments/${a.id}`, a.fileName || 'attachment');
-                          window.open(blob.blobUrl, '_blank', 'noopener');
-                          window.setTimeout(() => URL.revokeObjectURL(blob.blobUrl), 60_000);
-                        } catch (err) {
-                          pushToast({ tone: 'danger', title: 'Download Failed', body: err instanceof Error ? err.message : 'Error' });
-                        }
-                      }}
-                    >
-                      View
+                    <ErpButton size="sm" roleVariant="secondary" icon="view" onClick={() => { if (detailRow.id) void previewAttachment(detailRow.id, a); }}>
+                      Preview Attachment
                     </ErpButton>
-                    {canEdit ? <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => delAttMut.mutate(a.id)}>Delete</ErpButton> : null}
+                    {canEdit ? (
+                      <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => { if (detailRow.id) setDeleteAttTarget({ reconId: detailRow.id, att: a }); }}>
+                        Delete
+                      </ErpButton>
+                    ) : null}
                   </div>
                 </div>
               ))}
@@ -974,16 +1376,26 @@ export function PurchaseReconView() {
             </div>
 
             <div className="flex flex-wrap justify-end gap-2">
-              {canEdit ? <ErpButton size="sm" roleVariant="edit" icon="edit" onClick={() => { setEditRow(detailRow); setDetailRow(null); }}>Edit</ErpButton> : null}
-              {canDelete && Number(detailRow.linkedAmount ?? 0) <= 0.009 ? <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => setDeleteTarget(detailRow)}>Delete</ErpButton> : null}
+              <ErpButton size="sm" roleVariant="edit" icon="edit" disabled={!canEdit} onClick={() => { setPendingAttFiles([]); setEditRow(detailRow); setDetailRow(null); }}>
+                Edit Purchase Recon
+              </ErpButton>
+              <ErpButton size="sm" roleVariant="delete" icon="delete" disabled={!canDelete || Number(detailRow.linkedAmount ?? 0) > 0.009} onClick={() => setDeleteTarget(detailRow)}>
+                Delete
+              </ErpButton>
+              <ErpButton size="sm" roleVariant="ghost" onClick={() => { setDetailRow(null); setAttFile(null); }}>Close</ErpButton>
             </div>
           </div>
         ) : null}
       </ModalFrame>
 
-      {/* Edit / Create Purchase Recon Modal w/ bankLocked guard, otherAdjustment, tax review banner & inline Add Supplier */}
-      <ModalFrame open={Boolean(editRow)} size="lg" title={editRow?.id ? `Edit ${editRow.reference ?? ''}` : 'New Purchase Recon'} subtitle={!editRow?.id && nextRefQ.data ? `Next Reference: ${nextRefQ.data}` : undefined} icon="reconcile" onClose={() => setEditRow(null)}>
+      {/* Edit / Create Purchase Recon Modal w/ live Linked/Balance/Status strip, Attachments & Bank Links panels */}
+      <ModalFrame open={Boolean(editRow)} size="xl" title={editRow?.id ? 'Edit Purchase Recon' : 'New Purchase Recon'} subtitle={editRow?.id ? [editRow.reference, editRow.financialYear].filter(Boolean).join(' • ') : (nextRefQ.data || undefined)} icon="reconcile" onClose={() => { setEditRow(null); setPendingAttFiles([]); }}>
         <form className="space-y-3 text-xs" onSubmit={(e: FormEvent) => { e.preventDefault(); if (editRow) saveMut.mutate(editRow); }}>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="erp-card p-2"><div className="erp-fg-neutral">Linked Amount</div><div className="erp-mono font-bold erp-fg-success">{formatInr(editRow?.linkedAmount ?? 0)}</div></div>
+            <div className="erp-card p-2"><div className="erp-fg-neutral">Balance</div><div className="erp-mono font-bold erp-fg-danger">{formatInr(editRow?.id ? (editRow.balance ?? 0) : Math.max(0, Number(editRow?.invoiceValue ?? 0) - Number(editRow?.linkedAmount ?? 0)))}</div></div>
+            <div className="erp-card p-2"><div className="erp-fg-neutral">Status</div><div><StatusBadge status={editRow?.status ?? 'OPEN'} /></div></div>
+          </div>
           {bankLocked ? (
             <div className="erp-card p-2.5 erp-tone-warning font-semibold">
               Bank-Linked Lock Active: {formatInr(editRow?.linkedAmount ?? 0)} is already linked to bank statement transaction(s). Core fields are locked; only Notes can be updated.
@@ -994,13 +1406,11 @@ export function PurchaseReconView() {
               <strong>Tax Review Warning:</strong> Invoice Value differs from Taxable + CGST + SGST + IGST + Other Adj by <span className="erp-mono font-bold">{formatInr(taxDiffPreview)}</span>.
             </div>
           ) : null}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <FormField label="Search Recon Supplier (server returns top 100)" htmlFor="pr-sq">
               <div className="flex gap-2">
                 <ErpInput id="pr-sq" disabled={bankLocked} placeholder="Filter suppliers by name/GSTIN..." value={supplierSearch} onChange={(e) => setSupplierSearch(e.target.value)} />
-                {canAddSupplier && !bankLocked ? (
-                  <ErpButton size="sm" roleVariant="secondary" icon="create" onClick={() => setQuickAddSupOpen(true)}>+ Add</ErpButton>
-                ) : null}
+                <ErpButton size="sm" roleVariant="secondary" icon="supplier" disabled={!canAddSupplier || bankLocked} onClick={() => setQuickAddSupOpen(true)}>Add Recon Supplier</ErpButton>
               </div>
             </FormField>
             <FormField label="Recon Supplier" required htmlFor="pr-sn">
@@ -1022,41 +1432,125 @@ export function PurchaseReconView() {
                 ))}
               </ErpSelect>
             </FormField>
-            <FormField label="Supplier Invoice No." required htmlFor="pr-in"><ErpInput id="pr-in" disabled={bankLocked} value={editRow?.supplierInvoiceNo ?? ''} onChange={(e) => setEditRow((p) => ({ ...p, supplierInvoiceNo: e.target.value }))} /></FormField>
-            <FormField label="Invoice Date" required htmlFor="pr-dt"><ErpDatePicker disabled={bankLocked} value={editRow?.invoiceDate ?? ''} onChange={(v) => setEditRow((p) => ({ ...p, invoiceDate: v }))} /></FormField>
+            <FormField label="Supplier Invoice No." required htmlFor="pr-in">
+              <ErpInput id="pr-in" disabled={bankLocked} placeholder="e.g. SUP/2026/0142" value={editRow?.supplierInvoiceNo ?? ''} onChange={(e) => setEditRow((p) => ({ ...p, supplierInvoiceNo: e.target.value }))} />
+            </FormField>
+            <FormField label="Invoice Date" required htmlFor="pr-dt">
+              <ErpDatePicker disabled={bankLocked} value={editRow?.invoiceDate ?? ''} onChange={(v) => setEditRow((p) => ({ ...p, invoiceDate: v }))} />
+            </FormField>
             <FormField label="Taxable Value" htmlFor="pr-tv"><ErpInput id="pr-tv" disabled={bankLocked} type="number" step="0.01" value={String(editRow?.taxableValue ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, taxableValue: Number(e.target.value) || 0 }))} /></FormField>
+            <FormField label="Invoice Value" required htmlFor="pr-iv"><ErpInput id="pr-iv" disabled={bankLocked} type="number" step="0.01" min="0.01" value={String(editRow?.invoiceValue ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, invoiceValue: Number(e.target.value) || 0 }))} /></FormField>
+            <FormField label="Other / Rounding" htmlFor="pr-oa"><ErpInput id="pr-oa" disabled={bankLocked} type="number" step="0.01" value={String(editRow?.otherAdjustment ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, otherAdjustment: Number(e.target.value) || 0 }))} /></FormField>
             <FormField label="CGST" htmlFor="pr-cg"><ErpInput id="pr-cg" disabled={bankLocked} type="number" step="0.01" value={String(editRow?.cgst ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, cgst: Number(e.target.value) || 0 }))} /></FormField>
             <FormField label="SGST / UTGST" htmlFor="pr-sg"><ErpInput id="pr-sg" disabled={bankLocked} type="number" step="0.01" value={String(editRow?.sgst ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, sgst: Number(e.target.value) || 0 }))} /></FormField>
             <FormField label="IGST" htmlFor="pr-ig"><ErpInput id="pr-ig" disabled={bankLocked} type="number" step="0.01" value={String(editRow?.igst ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, igst: Number(e.target.value) || 0 }))} /></FormField>
-            <FormField label="Other Adjustment / Round-off" htmlFor="pr-oa"><ErpInput id="pr-oa" disabled={bankLocked} type="number" step="0.01" value={String(editRow?.otherAdjustment ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, otherAdjustment: Number(e.target.value) || 0 }))} /></FormField>
-            <FormField label="Invoice Value" required htmlFor="pr-iv"><ErpInput id="pr-iv" disabled={bankLocked} type="number" step="0.01" min="0.01" value={String(editRow?.invoiceValue ?? 0)} onChange={(e) => setEditRow((p) => ({ ...p, invoiceValue: Number(e.target.value) || 0 }))} /></FormField>
           </div>
-          <FormField label="Notes" htmlFor="pr-nt"><ErpTextarea id="pr-nt" value={editRow?.notes ?? ''} onChange={(e) => setEditRow((p) => ({ ...p, notes: e.target.value }))} /></FormField>
+          <FormField label="Notes" htmlFor="pr-nt">
+            <ErpTextarea id="pr-nt" placeholder="Optional reconciliation remarks or supplier bill references..." value={editRow?.notes ?? ''} onChange={(e) => setEditRow((p) => ({ ...p, notes: e.target.value }))} />
+          </FormField>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="erp-card p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold erp-fg-teal">Attachments</span>
+                <span className="erp-fg-neutral">Stored on server</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <ErpInput
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) setPendingAttFiles((prev) => [...prev, f]);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+              {pendingAttFiles.map((f, idx) => (
+                <div key={`${f.name}-${idx}`} className="erp-card p-1.5 flex items-center justify-between gap-2">
+                  <span>{f.name} <em>(pending save)</em></span>
+                  <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => setPendingAttFiles((prev) => prev.filter((_, i) => i !== idx))}>Remove</ErpButton>
+                </div>
+              ))}
+              {editRow?.id ? (attachmentsQ.data ?? []).map((a) => (
+                <div key={a.id} className="erp-card p-1.5 flex items-center justify-between gap-2">
+                  <span>{a.fileName || `Attachment #${a.id}`}</span>
+                  <div className="flex gap-1">
+                    <ErpButton size="sm" roleVariant="secondary" icon="view" onClick={() => { if (editRow.id) void previewAttachment(editRow.id, a); }}>Preview</ErpButton>
+                    <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => { if (editRow.id) setDeleteAttTarget({ reconId: editRow.id, att: a }); }}>Delete</ErpButton>
+                  </div>
+                </div>
+              )) : null}
+              {pendingAttFiles.length === 0 && (!editRow?.id || (attachmentsQ.data ?? []).length === 0) ? (
+                <div className="erp-fg-neutral">No attachments queued or uploaded.</div>
+              ) : null}
+            </div>
+
+            <div className="erp-card p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold erp-fg-indigo">Bank Statement Links</span>
+                <span className="erp-fg-neutral">Linked entries</span>
+              </div>
+              {editRow?.id && (bankLinksQ.data ?? editRow.bankLinks ?? []).length > 0 ? (
+                (bankLinksQ.data ?? editRow.bankLinks ?? []).map((lk, idx) => (
+                  <div key={lk.allocationId ?? idx} className="erp-card p-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="erp-mono">
+                      {formatBusinessDate(lk.bankTransactionDate)} • {lk.bankReference || '—'} • {formatInr(lk.allocatedAmount ?? 0)}
+                    </span>
+                    <div className="flex gap-1">
+                      <ErpButton size="sm" roleVariant="secondary" icon="bank" onClick={() => { setEditRow(null); openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: lk.bankReference ?? '', source: 'Purchase Recon' }); }}>Open Bank Statement</ErpButton>
+                      <ErpButton size="sm" roleVariant="secondary" icon="link" disabled={!lk.financeEntryId && !lk.financeVoucherNo} onClick={() => { setEditRow(null); openDeepLink({ moduleKey: 'BANK_ENTRY', reference: lk.financeVoucherNo ?? '', source: 'Purchase Recon' }); }}>Open Bank Entry</ErpButton>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="erp-fg-neutral">No linked bank statement entries.</div>
+              )}
+            </div>
+          </div>
+
           <div className="flex justify-end gap-2">
-            <ErpButton roleVariant="ghost" onClick={() => setEditRow(null)}>Cancel</ErpButton>
-            <ErpButton type="submit" roleVariant="save" disabled={saveMut.isPending}>{saveMut.isPending ? 'Saving...' : 'Save'}</ErpButton>
+            <ErpButton roleVariant="ghost" onClick={() => { setEditRow(null); setPendingAttFiles([]); }}>Cancel</ErpButton>
+            <ErpButton type="submit" roleVariant="save" disabled={saveMut.isPending || (editRow?.id ? !canEdit : !canCreate)}>
+              {saveMut.isPending ? 'Saving...' : 'Save Purchase Recon'}
+            </ErpButton>
           </div>
         </form>
       </ModalFrame>
 
-      {/* Inline Quick Add Recon Supplier Modal */}
-      <ModalFrame open={quickAddSupOpen} size="sm" title="Quick Add Recon Supplier" icon="supplier" onClose={() => setQuickAddSupOpen(false)}>
+      {/* Inline Quick Add Recon Supplier Modal (Email + PAN) */}
+      <ModalFrame open={quickAddSupOpen} size="sm" title="New Recon Supplier" icon="supplier" onClose={() => setQuickAddSupOpen(false)}>
         <form className="space-y-3 text-xs" onSubmit={(e) => { e.preventDefault(); quickAddSupMut.mutate(); }}>
-          <FormField label="Legal / Trade Name" required htmlFor="qrs-ln"><ErpInput id="qrs-ln" value={quickSup.legalName ?? ''} onChange={(e) => setQuickSup((p) => ({ ...p, legalName: e.target.value }))} /></FormField>
-          <FormField label="GSTIN" htmlFor="qrs-gs"><ErpInput id="qrs-gs" value={quickSup.gstin ?? ''} onChange={(e) => { const g = e.target.value.toUpperCase(); setQuickSup((p) => ({ ...p, gstin: g, ...(g.length >= 12 ? { pan: g.slice(2, 12) } : {}) })); }} /></FormField>
+          <FormField label="Trade / Legal Name" required htmlFor="qrs-ln"><ErpInput id="qrs-ln" value={quickSup.legalName ?? ''} onChange={(e) => setQuickSup((p) => ({ ...p, legalName: e.target.value }))} /></FormField>
+          <FormField label="GSTIN" htmlFor="qrs-gs"><ErpInput id="qrs-gs" placeholder="GSTIN (unique when present)" value={quickSup.gstin ?? ''} onChange={(e) => { const g = e.target.value.toUpperCase(); setQuickSup((p) => ({ ...p, gstin: g, ...(g.length >= 12 ? { pan: g.slice(2, 12) } : {}) })); }} /></FormField>
           <FormField label="PAN" htmlFor="qrs-pn"><ErpInput id="qrs-pn" value={quickSup.pan ?? ''} onChange={(e) => setQuickSup((p) => ({ ...p, pan: e.target.value.toUpperCase() }))} /></FormField>
           <FormField label="Phone" htmlFor="qrs-ph"><ErpInput id="qrs-ph" value={quickSup.phone ?? ''} onChange={(e) => setQuickSup((p) => ({ ...p, phone: e.target.value }))} /></FormField>
+          <FormField label="Email" htmlFor="qrs-em"><ErpInput id="qrs-em" type="email" placeholder="accounts@supplier.com" value={quickSup.email ?? ''} onChange={(e) => setQuickSup((p) => ({ ...p, email: e.target.value }))} /></FormField>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setQuickAddSupOpen(false)}>Cancel</ErpButton>
-            <ErpButton type="submit" roleVariant="save" disabled={quickAddSupMut.isPending}>Add Supplier</ErpButton>
+            <ErpButton type="submit" roleVariant="save" disabled={quickAddSupMut.isPending}>Create Supplier</ErpButton>
           </div>
         </form>
+      </ModalFrame>
+
+      {/* Confirm Attachment Delete Modal */}
+      <ModalFrame open={Boolean(deleteAttTarget)} title="Delete Attachment" icon="warning" size="sm" onClose={() => setDeleteAttTarget(null)}>
+        <div className="space-y-3 text-xs">
+          <p className="m-0">Delete attachment <strong>{deleteAttTarget?.att.fileName || `#${deleteAttTarget?.att.id}`}</strong>? This cannot be undone.</p>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={() => setDeleteAttTarget(null)}>Cancel</ErpButton>
+            <ErpButton roleVariant="delete" disabled={delAttMut.isPending} onClick={() => { if (deleteAttTarget) delAttMut.mutate({ reconId: deleteAttTarget.reconId, attId: deleteAttTarget.att.id }); }}>
+              {delAttMut.isPending ? 'Deleting...' : 'Confirm Delete'}
+            </ErpButton>
+          </div>
+        </div>
       </ModalFrame>
 
       {/* Styled Delete Confirmation */}
-      <ModalFrame open={Boolean(deleteTarget)} title="Delete Purchase Recon Record" icon="warning" size="sm" onClose={() => setDeleteTarget(null)}>
+      <ModalFrame open={Boolean(deleteTarget)} title="Delete Purchase Recon" icon="warning" size="sm" onClose={() => setDeleteTarget(null)}>
         <div className="space-y-3 text-xs">
-          <p className="m-0">Delete Purchase Recon <strong>{deleteTarget?.reference || `#${deleteTarget?.id}`}</strong>?</p>
+          <p className="m-0 font-bold">Delete {deleteTarget?.reference || `#${deleteTarget?.id}`}?</p>
+          <p className="m-0 erp-fg-neutral">Only unlinked records can be deleted. This action cannot be undone.</p>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setDeleteTarget(null)}>Cancel</ErpButton>
             <ErpButton roleVariant="delete" disabled={delMut.isPending} onClick={() => { if (deleteTarget?.id) delMut.mutate(deleteTarget.id); }}>
@@ -1070,9 +1564,11 @@ export function PurchaseReconView() {
 }
 
 export function ReconSupplierView() {
-  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const debouncedSearch = useDebouncedValue(searchInput, 180);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [detailSup, setDetailSup] = useState<PurchaseReconSupplierDto | null>(null);
   const [editSup, setEditSup] = useState<Partial<PurchaseReconSupplierDto> | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PurchaseReconSupplierDto | null>(null);
   const [recordsSup, setRecordsSup] = useState<PurchaseReconSupplierDto | null>(null);
@@ -1088,10 +1584,10 @@ export function ReconSupplierView() {
   const canDelete = hasPermission('RECON_SUPPLIER.DELETE');
 
   const supQ = useQuery({
-    queryKey: ['purchase-recon', 'suppliers', search],
+    queryKey: ['purchase-recon', 'suppliers', debouncedSearch],
     queryFn: async ({ signal }) => {
       const p = new URLSearchParams({ limit: '100' });
-      if (search.trim()) p.set('q', search.trim());
+      if (debouncedSearch.trim()) p.set('q', debouncedSearch.trim());
       const res = await apiRequest<PurchaseReconSupplierDto[]>(`/api/purchase-recon/suppliers?${p.toString()}`, { signal });
       return Array.isArray(res.data) ? res.data : [];
     },
@@ -1126,7 +1622,7 @@ export function ReconSupplierView() {
 
   const saveMut = useMutation({
     mutationFn: async (s: Partial<PurchaseReconSupplierDto>) => {
-      if (!s.legalName?.trim()) throw new Error('Legal / Trade Name is required.');
+      if (!s.legalName?.trim()) throw new Error('Enter the Trade / Legal Name.');
       if (s.gstin?.trim()) {
         const check = validateGstin(s.gstin);
         if (!check.valid) throw new Error(check.error || 'Invalid GSTIN.');
@@ -1149,6 +1645,7 @@ export function ReconSupplierView() {
       const pending = Boolean(res.staged) || isPendingApprovalData(res.data);
       pushToast({ tone: pending ? 'warning' : 'info', title: pending ? 'Delete Sent for Approval' : 'Recon Supplier Deleted' });
       setDeleteTarget(null);
+      setDetailSup(null);
       void qc.invalidateQueries({ queryKey: ['purchase-recon', 'suppliers'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
@@ -1158,11 +1655,12 @@ export function ReconSupplierView() {
   const totalRecs = rows.reduce((s, r) => s + Number(r.reconCount ?? 0), 0);
   const pagedRows = useMemo(() => rows.slice((page - 1) * pageSize, page * pageSize), [rows, page, pageSize]);
 
-  const exportCsv = () => {
-    triggerCsvDownload(
-      'recon-suppliers.csv',
+  const exportExcel = () => {
+    triggerXlsxDownload(
+      'Recon_Suppliers.xlsx',
+      'Recon Suppliers',
       ['Reference', 'Legal Name', 'GSTIN', 'PAN', 'Contact Person', 'Phone', 'Email', 'Status', 'Source', 'Recon Records', 'Notes'],
-      rows.map((r) => [r.reference ?? '', r.legalName, r.gstin ?? '', r.pan ?? '', r.contactPerson ?? '', r.phone ?? '', r.email ?? '', r.status ?? '', r.source ?? '', r.reconCount ?? 0, r.notes ?? ''])
+      rows.map((r) => [r.reference ?? '', r.legalName, r.gstin ?? '', r.pan ?? '', r.contactPerson ?? '', r.phone ?? '', r.email ?? '', r.status ?? '', r.source ?? '', Number(r.reconCount ?? 0), r.notes ?? ''])
     );
   };
 
@@ -1180,32 +1678,43 @@ export function ReconSupplierView() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 flex-1">
-          <div className="erp-w-search-md"><ErpInput placeholder="Search ref, name, GSTIN, phone..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
-          <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setSearch(''); setPage(1); }}>Reset</ErpButton>
-          <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void supQ.refetch()}>Refresh</ErpButton>
-          {rows.length >= 100 ? <StatusBadge status="Showing top 100 — refine search" tone="warning" /> : null}
-        </div>
+        <h2 className="m-0 text-sm font-bold">Recon Supplier Register</h2>
         <div className="flex flex-wrap gap-2">
-          {canCreate ? (
-            <ErpButton size="sm" roleVariant="create" icon="create" onClick={() => { setGstinMsg(null); setEditSup({ legalName: '', status: 'ACTIVE' }); }}>
-              New Recon Supplier
-            </ErpButton>
-          ) : null}
-          <ExportMenu onExportExcel={exportCsv} onExportPdf={exportPdf} />
+          <ErpButton size="sm" roleVariant="secondary" icon="refresh" disabled={supQ.isFetching} onClick={() => void supQ.refetch()}>Refresh</ErpButton>
+          <ExportMenu onExportExcel={exportExcel} onExportPdf={exportPdf} />
+          <ErpButton size="sm" roleVariant="create" icon="create" disabled={!canCreate} onClick={() => { setGstinMsg(null); setEditSup({ legalName: '', status: 'ACTIVE' }); }}>
+            New Recon Supplier
+          </ErpButton>
         </div>
       </div>
 
       <KpiCardRow items={[
-        { id: 'tot', label: 'Total Suppliers', value: String(rows.length), icon: 'supplier', tone: 'primary' },
-        { id: 'act', label: 'Active', value: String(rows.filter((r) => r.status !== 'INACTIVE').length), icon: 'approve', tone: 'success' },
-        { id: 'imp', label: 'Imported', value: String(rows.filter((r) => (r.source ?? '').toUpperCase().includes('IMPORT')).length), icon: 'import', tone: 'purple' },
-        { id: 'rec', label: 'Recon Records', value: String(totalRecs), icon: 'reconcile', tone: 'orange' },
+        { id: 'tot', label: 'Total Suppliers', value: String(rows.length), icon: 'supplier', tone: 'primary', pill: 'All', pillTone: 'neutral', sublabel: 'Recon supplier master' },
+        { id: 'act', label: 'Active', value: String(rows.filter((r) => String(r.status ?? '').toUpperCase() === 'ACTIVE').length), icon: 'approve', tone: 'success', pill: 'Live', pillTone: 'success', sublabel: 'Available for reconciliation' },
+        { id: 'imp', label: 'Imported', value: String(rows.filter((r) => String(r.source ?? '').toUpperCase() === 'IMPORT').length), icon: 'import', tone: 'purple', pill: 'Auto', pillTone: 'info', sublabel: 'Created by Purchase Recon import' },
+        { id: 'rec', label: 'Recon Records', value: String(totalRecs), icon: 'reconcile', tone: 'orange', pill: 'Linked', pillTone: 'warning', sublabel: 'Linked Purchase Recon records' },
       ]} />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="erp-w-search-md">
+          <ErpInput
+            placeholder="Search reference, name, GSTIN, phone..."
+            value={searchInput}
+            onChange={(e) => { setSearchInput(e.target.value); setPage(1); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') { setSearchInput(''); setPage(1); }
+              if (e.key === 'Enter') { setPage(1); void supQ.refetch(); }
+            }}
+          />
+        </div>
+        <ErpButton size="sm" roleVariant="secondary" icon="search" onClick={() => { setPage(1); void supQ.refetch(); }}>Search</ErpButton>
+        <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { setSearchInput(''); setPage(1); }}>Reset</ErpButton>
+        {rows.length >= 100 ? <StatusBadge status="Showing top 100 — refine search" tone="warning" /> : null}
+      </div>
 
       <ErpDataTable
         data={pagedRows.map((r, i) => ({ ...r, id: r.id ?? i }))}
-        isLoading={supQ.isLoading}
+        isLoading={supQ.isLoading || supQ.isFetching}
         page={page}
         pageSize={pageSize}
         pageSizeOptions={[25, 50, 100, 200]}
@@ -1213,19 +1722,18 @@ export function ReconSupplierView() {
         totalRows={rows.length}
         onPageChange={setPage}
         hideCsvButton
-        onExportCsv={exportCsv}
-        onRowClick={(r) => setRecordsSup(r)}
+        onExportCsv={exportExcel}
+        onRowClick={(r) => setDetailSup(r)}
         columns={[
           { accessorKey: 'reference', header: 'Reference', cell: ({ row }) => <span className="erp-mono erp-fg-indigo font-semibold">{row.original.reference || '—'}</span> },
           { accessorKey: 'legalName', header: 'Legal / Trade Name' },
           { accessorKey: 'gstin', header: 'GSTIN', cell: ({ row }) => <span className="erp-mono">{row.original.gstin || '—'}</span> },
-          { accessorKey: 'pan', header: 'PAN', cell: ({ row }) => <span className="erp-mono">{row.original.pan || '—'}</span> },
           { accessorKey: 'phone', header: 'Phone' },
           {
             accessorKey: 'reconCount',
             header: 'Recon Records',
             cell: ({ row }) => (
-              <ErpButton size="sm" roleVariant="ghost" onClick={() => setRecordsSup(row.original)}>
+              <ErpButton size="sm" roleVariant="ghost" icon={Number(row.original.reconCount ?? 0) > 0 ? 'reconcile' : undefined} title="View linked Purchase Recon records" onClick={() => setRecordsSup(row.original)}>
                 <StatusBadge status={String(row.original.reconCount ?? 0)} tone="indigo" />
               </ErpButton>
             ),
@@ -1238,10 +1746,12 @@ export function ReconSupplierView() {
             header: 'Actions',
             cell: ({ row }) => {
               const r = row.original;
+              const cnt = Number(r.reconCount ?? 0);
               const items: ActionMenuItem[] = [
-                { id: 'rec', label: 'View Recon Records', icon: 'reconcile', tone: 'indigo', onSelect: () => setRecordsSup(r) },
-                ...(canEdit ? [{ id: 'ed', label: 'Edit Supplier', icon: 'edit' as const, tone: 'primary' as const, onSelect: () => { setGstinMsg(null); setEditSup(r); } }] : []),
-                ...(canDelete ? [{ id: 'del', label: 'Delete Supplier', icon: 'delete' as const, tone: 'danger' as const, dividerBefore: true, onSelect: () => setDeleteTarget(r) }] : []),
+                { id: 'view', label: 'View', icon: 'view', tone: 'info', onSelect: () => setDetailSup(r) },
+                { id: 'rec', label: `View Recon Records (${cnt})`, icon: 'reconcile', tone: 'indigo', onSelect: () => setRecordsSup(r) },
+                { id: 'ed', label: 'Edit', icon: 'edit', tone: 'primary', disabled: !canEdit, onSelect: () => { setGstinMsg(null); setEditSup(r); } },
+                { id: 'del', label: 'Delete', icon: 'delete', tone: 'danger', disabled: !canDelete || cnt > 0, onSelect: () => setDeleteTarget(r) },
               ];
               return <ActionMenu items={items} />;
             },
@@ -1250,19 +1760,51 @@ export function ReconSupplierView() {
         ]}
       />
 
-      <ModalFrame open={Boolean(editSup)} size="lg" title={editSup?.id ? `Edit Recon Supplier — ${editSup.reference || ''}` : 'New Recon Supplier'} icon="supplier" onClose={() => { setEditSup(null); setGstinMsg(null); }}>
+      {/* 11-Field Recon Supplier Details Modal (Desktop RegisterDetailDrawer parity) */}
+      <ModalFrame open={Boolean(detailSup)} size="lg" title="Recon Supplier Details" subtitle={detailSup?.legalName} icon="supplier" onClose={() => setDetailSup(null)}>
+        {detailSup ? (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Reference</div><div className="erp-mono font-bold erp-fg-indigo">{detailSup.reference || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Trade / Legal Name</div><div className="font-bold">{detailSup.legalName || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Status</div><div><StatusBadge status={detailSup.status ?? 'ACTIVE'} /></div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">GSTIN</div><div className="erp-mono">{detailSup.gstin || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">PAN</div><div className="erp-mono">{detailSup.pan || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Contact Person</div><div>{detailSup.contactPerson || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Phone</div><div>{detailSup.phone || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Email</div><div>{detailSup.email || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Source</div><div>{detailSup.source || '—'}</div></div>
+              <div className="erp-card p-2"><div className="erp-fg-neutral">Recon Records</div><div className="font-bold">{detailSup.reconCount ?? 0}</div></div>
+            </div>
+            <div className="erp-card p-2"><div className="erp-fg-neutral">Notes</div><div>{detailSup.notes || '—'}</div></div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <ErpButton size="sm" roleVariant="secondary" icon="reconcile" onClick={() => { setRecordsSup(detailSup); setDetailSup(null); }}>
+                View Recon Records ({detailSup.reconCount ?? 0})
+              </ErpButton>
+              <ErpButton size="sm" roleVariant="edit" icon="edit" disabled={!canEdit} onClick={() => { setGstinMsg(null); setEditSup(detailSup); setDetailSup(null); }}>
+                Edit Recon Supplier
+              </ErpButton>
+              <ErpButton size="sm" roleVariant="ghost" onClick={() => setDetailSup(null)}>Close</ErpButton>
+            </div>
+          </div>
+        ) : null}
+      </ModalFrame>
+
+      <ModalFrame open={Boolean(editSup)} size="lg" title={editSup?.id ? 'Edit Recon Supplier' : 'New Recon Supplier'} subtitle={editSup?.id ? (editSup.reference || undefined) : (nextRefQ.data || undefined)} icon="supplier" onClose={() => { setEditSup(null); setGstinMsg(null); }}>
         <form className="space-y-3 text-xs" onSubmit={(e: FormEvent) => { e.preventDefault(); if (editSup) saveMut.mutate(editSup); }}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FormField label="System Reference" htmlFor="rs-ref">
-              <ErpInput id="rs-ref" readOnly value={editSup?.id ? (editSup.reference ?? '') : (nextRefQ.data ?? 'Auto-generated')} />
-            </FormField>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <FormField label="Trade / Legal Name" required htmlFor="rs-ln"><ErpInput id="rs-ln" value={editSup?.legalName ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, legalName: e.target.value }))} /></FormField>
+            </div>
             <FormField label="Status" htmlFor="rs-st">
               <ErpSelect id="rs-st" value={editSup?.status ?? 'ACTIVE'} onChange={(e) => setEditSup((p) => ({ ...p, status: e.target.value }))}>
                 <option value="ACTIVE">ACTIVE</option>
                 <option value="INACTIVE">INACTIVE</option>
               </ErpSelect>
             </FormField>
-            <FormField label="Trade / Legal Name" required htmlFor="rs-ln"><ErpInput id="rs-ln" value={editSup?.legalName ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, legalName: e.target.value }))} /></FormField>
+            <FormField label="Supplier Reference (Auto-Generated)" htmlFor="rs-ref">
+              <ErpInput id="rs-ref" readOnly value={editSup?.id ? (editSup.reference ?? '') : (nextRefQ.data ?? 'Auto-generated')} />
+            </FormField>
             <FormField label="GSTIN" htmlFor="rs-gs">
               <div className="flex gap-2">
                 <ErpInput
@@ -1285,20 +1827,22 @@ export function ReconSupplierView() {
                 </ErpButton>
               </div>
             </FormField>
+            <FormField label="PAN" htmlFor="rs-pn"><ErpInput id="rs-pn" placeholder="10-character PAN (optional)" value={editSup?.pan ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, pan: e.target.value.toUpperCase() }))} /></FormField>
             {gstinMsg ? (
-              <div className={`sm:col-span-2 erp-card p-2 ${gstinMsg.tone === 'success' ? 'erp-tone-success' : 'erp-tone-danger'}`}>
+              <div className={`sm:col-span-3 erp-card p-2 ${gstinMsg.tone === 'success' ? 'erp-tone-success' : 'erp-tone-danger'}`}>
                 {gstinMsg.text}
               </div>
             ) : null}
-            <FormField label="PAN" htmlFor="rs-pn"><ErpInput id="rs-pn" value={editSup?.pan ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, pan: e.target.value.toUpperCase() }))} /></FormField>
-            <FormField label="Contact Person" htmlFor="rs-cp"><ErpInput id="rs-cp" value={editSup?.contactPerson ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, contactPerson: e.target.value }))} /></FormField>
-            <FormField label="Phone" htmlFor="rs-ph"><ErpInput id="rs-ph" value={editSup?.phone ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, phone: e.target.value }))} /></FormField>
-            <FormField label="Email" htmlFor="rs-em"><ErpInput id="rs-em" type="email" value={editSup?.email ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, email: e.target.value }))} /></FormField>
+            <FormField label="Contact Person" htmlFor="rs-cp"><ErpInput id="rs-cp" placeholder="Primary accounts / dispatch contact" value={editSup?.contactPerson ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, contactPerson: e.target.value }))} /></FormField>
+            <FormField label="Phone" htmlFor="rs-ph"><ErpInput id="rs-ph" placeholder="Mobile or landline number" value={editSup?.phone ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, phone: e.target.value }))} /></FormField>
+            <FormField label="Email" htmlFor="rs-em"><ErpInput id="rs-em" type="email" placeholder="accounts@supplier.com" value={editSup?.email ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, email: e.target.value }))} /></FormField>
           </div>
-          <FormField label="Notes" htmlFor="rs-nt"><ErpTextarea id="rs-nt" value={editSup?.notes ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, notes: e.target.value }))} /></FormField>
+          <FormField label="Notes" htmlFor="rs-nt"><ErpTextarea id="rs-nt" placeholder="Payment terms, reconciliation remarks, or vendor notes..." value={editSup?.notes ?? ''} onChange={(e) => setEditSup((p) => ({ ...p, notes: e.target.value }))} /></FormField>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setEditSup(null)}>Cancel</ErpButton>
-            <ErpButton type="submit" roleVariant="save" disabled={saveMut.isPending}>{saveMut.isPending ? 'Saving...' : 'Save'}</ErpButton>
+            <ErpButton type="submit" roleVariant="save" disabled={saveMut.isPending || (editSup?.id ? !canEdit : !canCreate)}>
+              {saveMut.isPending ? 'Saving...' : 'Save Recon Supplier'}
+            </ErpButton>
           </div>
         </form>
       </ModalFrame>
@@ -1306,7 +1850,8 @@ export function ReconSupplierView() {
       {/* Styled Delete Confirmation Modal */}
       <ModalFrame open={Boolean(deleteTarget)} title="Delete Recon Supplier" icon="warning" size="sm" onClose={() => setDeleteTarget(null)}>
         <div className="space-y-3 text-xs">
-          <p className="m-0">Delete Recon Supplier <strong>{deleteTarget?.legalName}</strong> ({deleteTarget?.reference || `#${deleteTarget?.id}`})?</p>
+          <p className="m-0 font-bold">Delete {deleteTarget?.legalName}?</p>
+          <p className="m-0 erp-fg-neutral">Only suppliers with no Purchase Recon records can be deleted.</p>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setDeleteTarget(null)}>Cancel</ErpButton>
             <ErpButton roleVariant="delete" disabled={delMut.isPending} onClick={() => { if (deleteTarget?.id) delMut.mutate(deleteTarget.id); }}>
