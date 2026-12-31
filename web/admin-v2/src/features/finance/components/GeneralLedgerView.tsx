@@ -37,7 +37,7 @@ import type {
   TrialBalanceItemDto,
 } from '../../../core/api/financeTypes';
 import { formatBusinessDate, formatInr, resolveDatePreset, todayBusinessIso, type QuickDatePreset } from '../../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../../core/export/exportCsv';
+import { triggerCsvDownload, triggerMultiSheetXlsxDownload } from '../../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../../core/export/exportRegister';
 import { useSettings } from '../../../core/settings/settingsStore';
 
@@ -684,6 +684,38 @@ export function GeneralLedgerView() {
       moduleName: 'GENERAL_LEDGER',
     });
 
+  const exportGlWorkbook = () =>
+    triggerMultiSheetXlsxDownload('general-ledger-pack.xlsx', [
+      { sheetName: 'Journals', headers: ['Voucher No', 'Date', 'Type', 'Reference', 'Narration', 'Debit', 'Credit', 'Status'], rows: displayedJournals.map((j) => [j.entryNumber, j.entryDate, j.entryType, j.referenceNo, j.narration, j.totalDebit, j.totalCredit, j.status]) },
+      { sheetName: 'Chart of Accounts', headers: ['Code', 'Name', 'Type', 'Subtype', 'Opening', 'Balance', 'Active'], rows: accounts.map((a) => [a.accountCode, a.accountName, a.accountType, a.accountSubtype ?? '', a.openingBalance ?? 0, a.currentBalance ?? 0, a.isActive === false ? 'NO' : 'YES']) },
+      { sheetName: 'Trial Balance', headers: ['Code', 'Account', 'Type', 'Opening', 'Debit', 'Credit', 'Closing'], rows: tbRows.map((r) => [r.accountCode, r.accountName, r.accountType, r.openingBalance, r.debitAmount, r.creditAmount, r.closingBalance]) },
+      { sheetName: 'Profit & Loss', headers: ['Category', 'Code', 'Account', 'Subtype', 'Amount'], rows: pnlTableRows.map((r) => [r.cat, r.accountCode, r.accountName, r.subtype ?? '', r.amount ?? 0]) },
+      { sheetName: 'Balance Sheet', headers: ['Side', 'Code', 'Account', 'Subtype', 'Balance'], rows: [...(bsQ.data?.assetLines ?? []).map((l) => ['ASSET', l.accountCode, l.accountName, l.subtype ?? '', l.balance ?? 0]), ...bsRightRows.map((l) => [l.kind, l.accountCode, l.accountName, l.subtype ?? '', l.balance ?? 0])] },
+    ]);
+
+  const exportTallyXml = async () => {
+    try {
+      const res = await apiRequest<{ xml?: string; content?: string }>('/api/tally-automation/erp-vouchers/xml', {
+        method: 'POST',
+        body: { fromDate: fromDate || undefined, toDate: toDate || undefined, companyName: settings.companyName },
+      });
+      const xml = typeof res.data === 'string' ? res.data : res.data?.xml ?? res.data?.content ?? '';
+      if (!xml) {
+        pushToast({ tone: 'warning', title: 'Empty Tally XML', body: 'No vouchers returned for the selected period.' });
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([xml], { type: 'application/xml;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tally-vouchers-${fromDate || 'all'}-${toDate || 'today'}.xml`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast({ tone: 'success', title: 'TallyPrime XML Exported' });
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'Tally XML Export Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
   const ccSummaryRows = ccQ.data ?? [];
   const ccTotalRev = ccSummaryRows.reduce((s, c) => s + Number(c.revenue ?? 0), 0);
   const ccTotalExp = ccSummaryRows.reduce((s, c) => s + Number(c.expense ?? 0), 0);
@@ -701,6 +733,8 @@ export function GeneralLedgerView() {
           <ErpButton size="sm" roleVariant="secondary" icon="lock" onClick={() => { setLockDate(periodLockQ.data?.lockedUntil ?? ''); setLockOpen(true); }}>Period Lock</ErpButton>
           <ErpButton size="sm" roleVariant="secondary" icon="calendar" onClick={() => { setFyFrom(fromDate); setFyTo(toDate); setCloseYearOpen(true); }}>Close Fiscal Year</ErpButton>
           <ErpButton size="sm" roleVariant="create" icon="create" onClick={() => setNewJournalOpen(true)}>New Journal Voucher</ErpButton>
+          <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportGlWorkbook}>5-Sheet Excel</ErpButton>
+          <ErpButton size="sm" roleVariant="export" icon="export" onClick={() => void exportTallyXml()}>Tally XML</ErpButton>
           <ExportMenu onExportExcel={subTab === 'JOURNALS' ? exportJournalCsv : exportTbCsv} onExportPdf={exportTbPdf} />
           <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={invalidateAllGl}>Refresh</ErpButton>
         </div>
@@ -722,18 +756,26 @@ export function GeneralLedgerView() {
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        {([
-          ['JOURNALS', 'Journal Vouchers'],
-          ['COA', 'Chart of Accounts'],
-          ['TB', 'Trial Balance'],
-          ['PNL', 'Profit & Loss'],
-          ['BS', 'Balance Sheet'],
-          ['DAYBOOK', 'Unified Day Book'],
-          ['COST_CENTERS', 'Cost Centres'],
-        ] as const).map(([k, lbl]) => (
-          <ErpButton key={k} size="sm" roleVariant={subTab === k ? 'primary' : 'ghost'} onClick={() => setSubTab(k)}>{lbl}</ErpButton>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {([
+            ['JOURNALS', 'Journal Vouchers'],
+            ['COA', 'Chart of Accounts'],
+            ['TB', 'Trial Balance'],
+            ['PNL', 'Profit & Loss'],
+            ['BS', 'Balance Sheet'],
+            ['DAYBOOK', 'Unified Day Book'],
+            ['COST_CENTERS', 'Cost Centres'],
+          ] as const).map(([k, lbl]) => (
+            <ErpButton key={k} size="sm" roleVariant={subTab === k ? 'primary' : 'ghost'} onClick={() => setSubTab(k)}>{lbl}</ErpButton>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <ErpButton size="sm" roleVariant="secondary" icon="return" onClick={() => openDeepLink({ moduleKey: 'SALES_RETURN', reference: '', source: 'General Ledger' })}>Sales Returns</ErpButton>
+          <ErpButton size="sm" roleVariant="secondary" icon="return" onClick={() => openDeepLink({ moduleKey: 'PURCHASE_RETURN', reference: '', source: 'General Ledger' })}>Purchase Returns</ErpButton>
+          <ErpButton size="sm" roleVariant="secondary" icon="sales" onClick={() => openDeepLink({ moduleKey: 'CREDIT_NOTE', reference: '', source: 'General Ledger' })}>Credit Notes</ErpButton>
+          <ErpButton size="sm" roleVariant="secondary" icon="purchase" onClick={() => openDeepLink({ moduleKey: 'DEBIT_NOTE', reference: '', source: 'General Ledger' })}>Debit Notes</ErpButton>
+        </div>
       </div>
 
       {subTab === 'JOURNALS' ? (

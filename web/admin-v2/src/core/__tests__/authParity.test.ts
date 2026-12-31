@@ -96,4 +96,24 @@ describe('Auth / Startup / Login / Registration / SuperAdmin Desktop Parity', ()
       expect(content).not.toContain('style={{');
     }
   });
+
+  it('enforces 40/60 AuthShell split, Settings background opacity/fallbacks, Rule 13 clock & 2-col LicenseRenewalDialog', () => {
+    const css = readSrc('styles/forms.css');
+    expect(css).toContain('grid-template-columns: 40% 60%');
+    expect(css).toContain('.auth-bg-op-25');
+
+    const shell = readSrc('features/auth/AuthShell.tsx');
+    expect(shell).toContain('bgOpacityClass');
+    expect(shell).toContain('formatBusinessDateTime');
+    expect(shell).toContain('backgroundFallback');
+    expect(shell).not.toContain('toLocaleString');
+
+    const dialogs = readSrc('features/auth/AuthDialogs.tsx');
+    expect(dialogs).toContain('fetchLicenseCatalog');
+    expect(dialogs).toContain('fetchLicenseUpiPayload');
+    expect(dialogs).toContain('submitLicenseLead');
+    expect(dialogs).toContain('/api/license/upi-qr-image');
+    expect(dialogs).toContain('formatBusinessDate');
+    expect(dialogs).toContain('size="workspace"');
+  });
 });

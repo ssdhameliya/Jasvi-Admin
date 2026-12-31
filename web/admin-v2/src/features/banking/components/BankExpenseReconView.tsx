@@ -134,7 +134,11 @@ export function BankExpenseView({
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
+  useEffect(() => {
+    const dl = consumeForView(mode === 'BANK' ? 'bank-entry' : 'expense-entry');
+    if (dl?.reference) setSearchInput(dl.reference);
+  }, [pending, consumeForView, mode]);
   const { hasPermission } = useAuth();
   const { state: settings, getSetting } = useSettings();
   const refFormatsQ = useReferenceFormats();
@@ -908,7 +912,11 @@ export function PurchaseReconView() {
   const qc = useQueryClient();
   const { hasPermission } = useAuth();
   const { state: settings } = useSettings();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
+  useEffect(() => {
+    const dl = consumeForView('purchase-recon');
+    if (dl?.reference) setSearchInput(dl.reference);
+  }, [pending, consumeForView]);
 
   const canCreate = hasPermission('PURCHASE_RECON.CREATE');
   const canEdit = hasPermission('PURCHASE_RECON.EDIT');

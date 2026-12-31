@@ -447,7 +447,7 @@ export function LoginPage({
   };
 
   return (
-    <AuthShellLayout>
+    <AuthShellLayout companyNameFallback={license?.companyName} onLogoTap={handleEmblemTap}>
       <section className={`auth-card ${view === 'register' ? 'auth-card-wide' : view === 'reset' ? 'auth-card-medium' : ''}`.trim()}>
         {view === 'reset' ? (
           <PasswordResetFlow
@@ -672,21 +672,31 @@ export function LoginPage({
               </FormField>
             ) : null}
 
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <ErpToggleSwitch
-                id="auth-remember"
-                checked={rememberMe}
-                disabled={loginLockedByLicense}
-                onChange={(next) => {
-                  setRememberMe(next);
-                  if (!next) saveRememberedSlot(ownerStealthMode ? 'OWNER' : 'STANDARD', false, '', '');
-                }}
-                label="Remember Me"
-                tone="primary"
-              />
-              <ErpButton roleVariant="secondary" size="sm" onClick={toggleTheme}>
-                {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-              </ErpButton>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <ErpToggleSwitch
+                  id="auth-remember"
+                  checked={rememberMe}
+                  disabled={loginLockedByLicense}
+                  onChange={(next) => {
+                    setRememberMe(next);
+                    saveRememberedSlot(
+                      ownerStealthMode ? 'OWNER' : 'STANDARD',
+                      next,
+                      next ? identity : '',
+                      next ? effectiveRole : ''
+                    );
+                  }}
+                  label="Remember Me"
+                  tone="primary"
+                />
+                <ErpButton roleVariant="secondary" size="sm" onClick={toggleTheme}>
+                  {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+                </ErpButton>
+              </div>
+              {rememberMe ? (
+                <div className="erp-field-hint">Username &amp; Role saved on this device; browser manages password autofill securely.</div>
+              ) : null}
             </div>
 
             <ErpButton type="submit" roleVariant="primary" size="lg" icon="key" className="w-full" disabled={submitting || loginLockedByLicense}>

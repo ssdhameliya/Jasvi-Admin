@@ -1056,6 +1056,8 @@ export function PaymentRecordModal({
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [previewDocOpen, setPreviewDocOpen] = useState(false);
+  const [postSavePayment, setPostSavePayment] = useState<PaymentRowDto | null>(null);
+  const [postTransmitOpen, setPostTransmitOpen] = useState(false);
 
   const isCashMode = mode.trim().toLowerCase().includes('cash');
   const bankRequired = isSale && !isCashMode;
@@ -1178,6 +1180,19 @@ export function PaymentRecordModal({
       void qc.invalidateQueries({ queryKey: ['c360'] });
       void qc.invalidateQueries({ queryKey: ['supplier-360'] });
       const nextDue = Math.max(0, liveDue - numeric);
+      if (!makerCheckerStaged && createdId > 0) {
+        setPostSavePayment({
+          id: createdId,
+          date: payDate,
+          amount: numeric,
+          mode: mode.trim(),
+          bankAccount: isCashMode || !bankAccount.trim() ? undefined : bankAccount.trim(),
+          reference: ref.trim(),
+          notes: notes.trim(),
+          receivedFrom: receivedFrom.trim(),
+          paymentReference: undefined,
+        });
+      }
       resetForm(nextDue);
       onRecorded?.(createdId > 0 ? createdId : undefined);
     },
@@ -1199,6 +1214,17 @@ export function PaymentRecordModal({
         onClose={onClose}
       >
         <div className="space-y-3 text-xs">
+          {postSavePayment ? (
+            <div className="erp-card p-2.5 erp-tone-success flex flex-wrap items-center justify-between gap-2">
+              <span><strong>Payment Saved ({formatInr(postSavePayment.amount ?? 0)})</strong> — Transmit official {isSale ? 'Payment Receipt' : 'Remittance Advice'} now?</span>
+              <div className="flex gap-2">
+                <ErpButton size="sm" roleVariant="primary" icon="send" onClick={() => setPostTransmitOpen(true)}>
+                  Open Transmission Dialog
+                </ErpButton>
+                <ErpButton size="sm" roleVariant="ghost" onClick={() => setPostSavePayment(null)}>Dismiss</ErpButton>
+              </div>
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {isSale && onEmailInvoice ? (
               <ErpButton size="sm" roleVariant="comms" icon="email" onClick={onEmailInvoice}>Email Invoice</ErpButton>
@@ -1400,6 +1426,19 @@ export function PaymentRecordModal({
         </div>
       </ModalFrame>
       {previewDocOpen ? <OfficialDocPreviewModal open type={documentType} docNumber={documentNo} onClose={() => setPreviewDocOpen(false)} /> : null}
+      {postSavePayment && postTransmitOpen ? (
+        <PaymentTransmissionModal
+          open
+          documentType={documentType}
+          documentNo={documentNo}
+          payment={postSavePayment}
+          partyName={partyName}
+          partyEmail={partyEmail}
+          partyPhone={partyPhone}
+          onClose={() => { setPostTransmitOpen(false); setPostSavePayment(null); }}
+          onCompleted={() => { void historyQ.refetch(); }}
+        />
+      ) : null}
     </>
   );
 }
@@ -1689,6 +1728,21 @@ export function PaymentHistoryList({
   );
 }
 
+function isPhysicalStockReturn(reason: string): boolean {
+  if (!reason.trim()) return true;
+  const r = reason.trim().toUpperCase();
+  if (r.includes('RATE DIFF') || r.includes('PRICE') || r.includes('OVER BILL') || r.includes('TAX RATE')) return false;
+  if (r.includes('DISCOUNT') || r.includes('REBATE') || r.includes('INCENTIVE') || r.includes('GOODWILL')) return false;
+  if (r.includes('COMMERCIAL')) return false;
+  return true;
+}
+
+function isCommercialRebate(reason: string): boolean {
+  if (!reason.trim()) return false;
+  const r = reason.trim().toUpperCase();
+  return r.includes('COMMERCIAL') || r.includes('DISCOUNT') || r.includes('REBATE') || r.includes('INCENTIVE') || r.includes('GOODWILL');
+}
+
 export function CreateSalesReturnModal({
   open,
   onClose,
@@ -1707,8 +1761,20 @@ export function CreateSalesReturnModal({
   const isPurchase = returnType === 'PURCHASE RETURN';
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const reasonsQ = useLookupValues(isPurchase ? 'PURCHASE_RETURN_REASON' : 'SALES_RETURN_REASON');
+
+  // Desktop ReturnEditorService.java:436-455 lookup fallback chain
+  const primaryReasonsQ = useLookupValues(isPurchase ? 'PURCHASE_RETURN_REASON' : 'SALES_RETURN_REASON');
+  const secondaryReasonsQ = useLookupValues(isPurchase ? 'DEBIT_NOTE_REASON' : 'CREDIT_NOTE_REASON');
+  const tertiaryReasonsQ = useLookupValues('RETURN_REASON');
+  const reasonOptions = useMemo(() => {
+    if (primaryReasonsQ.data?.length) return primaryReasonsQ.data;
+    if (secondaryReasonsQ.data?.length) return secondaryReasonsQ.data;
+    if (!isPurchase && tertiaryReasonsQ.data?.length) return tertiaryReasonsQ.data;
+    return [];
+  }, [primaryReasonsQ.data, secondaryReasonsQ.data, tertiaryReasonsQ.data, isPurchase]);
+
   const [returnDate, setReturnDate] = useState(() => todayBusinessIso());
+  const [selectedMap, setSelectedMap] = useState<Record<number, boolean>>({});
   const [qtyMap, setQtyMap] = useState<Record<number, string>>({});
   const [reasonMap, setReasonMap] = useState<Record<number, string>>({});
 
@@ -1724,13 +1790,112 @@ export function CreateSalesReturnModal({
       ).data ?? [],
   });
 
+  // Fetch original invoice/purchase header to derive retainedExtraCharges (Freight / Packing) automatically
+  const originDocQ = useQuery({
+    queryKey: ['returns', 'origin-doc', returnType, invoiceNo],
+    enabled: open && Boolean(invoiceNo),
+    queryFn: async ({ signal }) => {
+      const path = isPurchase
+        ? `/api/operations/purchases/by-invoice?invoiceNo=${encodeURIComponent(invoiceNo)}`
+        : `/api/operations/sales/by-invoice?invoiceNo=${encodeURIComponent(invoiceNo)}`;
+      return (await apiRequest<{ totalAmount?: number; customer?: { name?: string }; supplier?: { name?: string } }>(path, { signal })).data;
+    },
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedMap({});
+    setQtyMap({});
+    setReasonMap({});
+    setReturnDate(todayBusinessIso());
+  }, [open, invoiceNo]);
+
+  const lines = linesQ.data ?? [];
+  const originPartyName = isPurchase ? originDocQ.data?.supplier?.name : originDocQ.data?.customer?.name;
+
+  const lineAvail = (l: ReturnableLineDto) => Math.max(0, Number(l.quantity ?? 0) - Number(l.returnedQuantity ?? 0));
+  const lineUnitAmount = (l: ReturnableLineDto) =>
+    Number(l.quantity ?? 0) > 0 ? Number(l.lineTotal ?? 0) / Number(l.quantity) : Number(l.rate ?? 0);
+
+  const retainedExtraCharges = useMemo(() => {
+    const docTotal = Number(originDocQ.data?.totalAmount ?? 0);
+    if (!docTotal || lines.length === 0) return 0;
+    const itemsSum = lines.reduce((sum, l) => sum + Number(l.lineTotal ?? 0), 0);
+    return Math.max(0, docTotal - itemsSum);
+  }, [originDocQ.data?.totalAmount, lines]);
+
+  const selectedLines = lines.filter((l) => selectedMap[l.sourceLineId]);
+  const estimatedTotal = selectedLines.reduce((sum, l) => {
+    const q = Number(qtyMap[l.sourceLineId] ?? '0');
+    return sum + (Number.isFinite(q) && q > 0 ? q * lineUnitAmount(l) : 0);
+  }, 0);
+
+  const allAvailableIds = lines.filter((l) => lineAvail(l) > 0.0001).map((l) => l.sourceLineId);
+  const allAvailableSelected = allAvailableIds.length > 0 && allAvailableIds.every((id) => selectedMap[id]);
+
+  const toggleSelectAllAvailable = (checked: boolean) => {
+    const nextSel: Record<number, boolean> = {};
+    const nextQty: Record<number, string> = { ...qtyMap };
+    const nextReason: Record<number, string> = { ...reasonMap };
+    for (const l of lines) {
+      const av = lineAvail(l);
+      if (av <= 0.0001) continue;
+      nextSel[l.sourceLineId] = checked;
+      if (checked) {
+        if (!nextQty[l.sourceLineId] || Number(nextQty[l.sourceLineId]) <= 0) {
+          nextQty[l.sourceLineId] = String(av);
+        }
+        if (!nextReason[l.sourceLineId] && reasonOptions[0]) {
+          nextReason[l.sourceLineId] = reasonOptions[0];
+        }
+      }
+    }
+    setSelectedMap(nextSel);
+    setQtyMap(nextQty);
+    setReasonMap(nextReason);
+  };
+
+  // Live Posting Profile strip matching ReturnEditorService.java:181-199
+  const postingProfile = useMemo(() => {
+    if (selectedLines.length === 0) {
+      return {
+        tone: 'info' as const,
+        label: 'SELECT ITEMS TO PREVIEW POSTING',
+        detail: 'Select items and reasons to see real-time GL double-entry, inventory movement, and GST impact.',
+      };
+    }
+    const anyRebate = selectedLines.some((l) => isCommercialRebate(reasonMap[l.sourceLineId] ?? ''));
+    const anyPhysical = selectedLines.some((l) => isPhysicalStockReturn(reasonMap[l.sourceLineId] ?? ''));
+    if (anyRebate) {
+      return {
+        tone: 'warning' as const,
+        label: 'COMMERCIAL REBATE (CGST SEC 15(3)(b))',
+        detail: 'ZERO Inventory Movement (Stock unaffected) • Dr Discount Allowed / Cr Debtors • Zero GST Reversal',
+      };
+    }
+    if (!anyPhysical) {
+      return {
+        tone: 'purple' as const,
+        label: 'RATE DIFFERENCE / PRICE ADJUSTMENT',
+        detail: `ZERO Inventory Movement (Stock unaffected) • Reverses Revenue & Output GST • Statutory ${isPurchase ? 'Debit' : 'Credit'} Note`,
+      };
+    }
+    return {
+      tone: 'success' as const,
+      label: 'PHYSICAL GOODS RESTOCK PROFILE',
+      detail: `Inventory ${isPurchase ? 'Outward Dispatch' : 'Inward Restock at FIFO Valuation'} • Reverses Revenue & GST • Statutory ${isPurchase ? 'Debit Note (GSTR-3B 4B(2))' : 'Credit Note (GSTR-1 Table 9B)'}`,
+    };
+  }, [selectedLines, reasonMap, isPurchase]);
+
   const createMut = useMutation({
     mutationFn: async () => {
-      const selected: { code: string; sourceLineId: number; quantity: number; amount: number; reason: string }[] = [];
-      for (const l of linesQ.data ?? []) {
+      const payloadLines: { code: string; sourceLineId: number; quantity: number; amount: number; reason: string }[] = [];
+      for (const l of selectedLines) {
         const q = Number(qtyMap[l.sourceLineId] ?? '0');
-        if (!Number.isFinite(q) || q <= 0) continue;
-        const avail = Math.max(0, Number(l.quantity ?? 0) - Number(l.returnedQuantity ?? 0));
+        const avail = lineAvail(l);
+        if (!Number.isFinite(q) || q <= 0) {
+          throw new Error(`Enter a valid return quantity > 0 for ${l.description ?? l.code}.`);
+        }
         if (q > avail + 0.0001) {
           throw new Error(`Return qty for ${l.description ?? l.code} exceeds available (${avail}).`);
         }
@@ -1738,19 +1903,18 @@ export function CreateSalesReturnModal({
         if (!reason) {
           throw new Error(`Enter a return reason for ${l.description ?? l.code}.`);
         }
-        const unitAmount = Number(l.quantity ?? 0) > 0 ? Number(l.lineTotal ?? 0) / Number(l.quantity) : Number(l.rate ?? 0);
-        selected.push({
+        payloadLines.push({
           code: l.code ?? '',
           sourceLineId: l.sourceLineId,
           quantity: q,
-          amount: Number((q * unitAmount).toFixed(2)),
+          amount: Number((q * lineUnitAmount(l)).toFixed(2)),
           reason,
         });
       }
-      if (selected.length === 0) throw new Error('Enter a return quantity > 0 for at least one line.');
+      if (payloadLines.length === 0) throw new Error('Select at least one return line and enter quantity > 0.');
       return apiRequest<{ returnNo?: string }>('/api/returns', {
         method: 'POST',
-        body: { type: returnType, invoiceNo, partyId, returnDate, lines: selected },
+        body: { type: returnType, invoiceNo, partyId, returnDate, lines: payloadLines },
       });
     },
     onSuccess: (res) => {
@@ -1767,60 +1931,175 @@ export function CreateSalesReturnModal({
     onError: (err) => pushToast({ tone: 'danger', title: 'Return Create Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
+  // 11-column editable table matching ReturnEditorService.java 1:1
+  const columns = useMemo<ColumnDef<ReturnableLineDto & { id: number }>[]>(
+    () => [
+      {
+        id: 'select',
+        header: 'Sel',
+        cell: ({ row }) => {
+          const l = row.original;
+          const avail = lineAvail(l);
+          const checked = Boolean(selectedMap[l.sourceLineId]);
+          return (
+            <ErpButton
+              size="sm"
+              roleVariant={checked ? 'primary' : 'ghost'}
+              disabled={avail <= 0.0001}
+              icon={checked ? 'approve' : undefined}
+              onClick={() => {
+                const next = !checked;
+                setSelectedMap((p) => ({ ...p, [l.sourceLineId]: next }));
+                if (next && (!qtyMap[l.sourceLineId] || Number(qtyMap[l.sourceLineId]) <= 0)) {
+                  setQtyMap((p) => ({ ...p, [l.sourceLineId]: String(avail) }));
+                }
+                if (next && !reasonMap[l.sourceLineId] && reasonOptions[0]) {
+                  setReasonMap((p) => ({ ...p, [l.sourceLineId]: reasonOptions[0] ?? '' }));
+                }
+              }}
+            >
+              {checked ? 'Yes' : 'No'}
+            </ErpButton>
+          );
+        },
+        meta: { align: 'center' },
+      },
+      { accessorKey: 'code', header: 'Item Code', cell: ({ row }) => <span className="erp-mono font-bold erp-fg-primary">{row.original.code || '—'}</span> },
+      { accessorKey: 'description', header: 'Item Name', cell: ({ row }) => row.original.description || '—' },
+      { accessorKey: 'quantity', header: isPurchase ? 'Billed' : 'Invoiced', cell: ({ row }) => <span className="erp-mono">{row.original.quantity ?? 0}</span>, meta: { align: 'right' } },
+      { accessorKey: 'returnedQuantity', header: 'Returned', cell: ({ row }) => <span className="erp-mono erp-fg-warning">{row.original.returnedQuantity ?? 0}</span>, meta: { align: 'right' } },
+      { id: 'avail', header: 'Available', cell: ({ row }) => <span className="erp-mono erp-fg-success font-bold">{lineAvail(row.original)}</span>, meta: { align: 'right' } },
+      {
+        id: 'returnQty',
+        header: 'Return Qty',
+        cell: ({ row }) => {
+          const l = row.original;
+          const avail = lineAvail(l);
+          return (
+            <ErpInput
+              aria-label={`Return Qty for ${l.code ?? l.sourceLineId}`}
+              type="number"
+              step="0.01"
+              min="0"
+              max={String(avail)}
+              disabled={avail <= 0.0001}
+              value={qtyMap[l.sourceLineId] ?? ''}
+              onChange={(e) => {
+                const v = e.target.value;
+                setQtyMap((p) => ({ ...p, [l.sourceLineId]: v }));
+                if (Number(v) > 0 && !selectedMap[l.sourceLineId]) {
+                  setSelectedMap((p) => ({ ...p, [l.sourceLineId]: true }));
+                }
+              }}
+            />
+          );
+        },
+      },
+      { accessorKey: 'rate', header: 'Rate (₹)', cell: ({ row }) => <span className="erp-mono">{formatInr(row.original.rate ?? 0)}</span>, meta: { align: 'right' } },
+      { accessorKey: 'taxPercent', header: 'Tax %', cell: ({ row }) => <span className="erp-mono">{row.original.taxPercent ?? 0}%</span>, meta: { align: 'right' } },
+      {
+        id: 'retAmt',
+        header: 'Return Amount',
+        cell: ({ row }) => {
+          const l = row.original;
+          const q = Number(qtyMap[l.sourceLineId] ?? '0');
+          const amt = Number.isFinite(q) && q > 0 ? q * lineUnitAmount(l) : 0;
+          return <span className="erp-mono font-bold erp-fg-warning">{formatInr(amt)}</span>;
+        },
+        meta: { align: 'right' },
+      },
+      {
+        id: 'reason',
+        header: 'Reason *',
+        cell: ({ row }) => {
+          const l = row.original;
+          const datalistId = `ret-reasons-${l.sourceLineId}`;
+          return (
+            <>
+              <ErpInput
+                aria-label={`Return reason for ${l.code ?? l.sourceLineId}`}
+                list={reasonOptions.length > 0 ? datalistId : undefined}
+                value={reasonMap[l.sourceLineId] ?? ''}
+                placeholder="Select or type reason..."
+                onChange={(e) => setReasonMap((p) => ({ ...p, [l.sourceLineId]: e.target.value }))}
+              />
+              {reasonOptions.length > 0 ? (
+                <datalist id={datalistId}>
+                  {reasonOptions.map((rsn) => <option key={rsn} value={rsn} />)}
+                </datalist>
+              ) : null}
+            </>
+          );
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedMap, qtyMap, reasonMap, reasonOptions, isPurchase]
+  );
+
   return (
-    <ModalFrame open={open} size="lg" title={`Create ${isPurchase ? 'Purchase' : 'Sales'} Return — ${invoiceNo}`} icon="return" onClose={onClose}>
+    <ModalFrame
+      open={open}
+      size="workspace"
+      title={`Create ${isPurchase ? 'Purchase' : 'Sales'} Return — ${invoiceNo}`}
+      subtitle="11-column line selector • Live GL / Inventory / GST posting profile preview"
+      icon="return"
+      onClose={onClose}
+    >
       <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); createMut.mutate(); }}>
-        <FormField label="Return Date" icon="calendar" required htmlFor="cr-dt">
-          <ErpDatePicker id="cr-dt" value={returnDate} onChange={setReturnDate} />
-        </FormField>
-        {linesQ.isLoading ? <p className="text-xs erp-fg-neutral m-0">Loading returnable {isPurchase ? 'purchase' : 'invoice'} lines...</p> : null}
-        {linesQ.isError ? <div className="erp-card p-3 erp-tone-danger text-xs">Failed to load returnable lines.</div> : null}
-        <div className="space-y-2 max-h-80 overflow-y-auto">
-          {(linesQ.data ?? []).map((l) => {
-            const avail = Math.max(0, Number(l.quantity ?? 0) - Number(l.returnedQuantity ?? 0));
-            return (
-              <div key={l.sourceLineId} className="erp-card p-2.5 grid grid-cols-1 sm:grid-cols-4 gap-2 items-end text-xs">
-                <div className="sm:col-span-2">
-                  <div className="font-bold">{l.description ?? l.code}</div>
-                  <div className="erp-fg-neutral erp-mono">{isPurchase ? 'Purchased' : 'Sold'}: {l.quantity} • Returned: {l.returnedQuantity ?? 0} • Avail: {avail}</div>
-                </div>
-                <FormField label="Return Qty" htmlFor={`rq-${l.sourceLineId}`}>
-                  <ErpInput
-                    id={`rq-${l.sourceLineId}`}
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max={String(avail)}
-                    value={qtyMap[l.sourceLineId] ?? ''}
-                    onChange={(e) => setQtyMap((p) => ({ ...p, [l.sourceLineId]: e.target.value }))}
-                  />
-                </FormField>
-                <FormField label="Reason" required htmlFor={`rr-${l.sourceLineId}`}>
-                  {(reasonsQ.data ?? []).length > 0 ? (
-                    <ErpSelect
-                      id={`rr-${l.sourceLineId}`}
-                      value={reasonMap[l.sourceLineId] ?? ''}
-                      onChange={(e) => setReasonMap((p) => ({ ...p, [l.sourceLineId]: e.target.value }))}
-                    >
-                      <option value="">Select Reason...</option>
-                      {(reasonsQ.data ?? []).map((rsn) => <option key={rsn} value={rsn}>{rsn}</option>)}
-                    </ErpSelect>
-                  ) : (
-                    <ErpInput
-                      id={`rr-${l.sourceLineId}`}
-                      value={reasonMap[l.sourceLineId] ?? ''}
-                      placeholder="Enter reason"
-                      onChange={(e) => setReasonMap((p) => ({ ...p, [l.sourceLineId]: e.target.value }))}
-                    />
-                  )}
-                </FormField>
-              </div>
-            );
-          })}
+        {/* Metric Strip (1:1 ReturnEditorService.java:160-165) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          <div className="erp-card p-2.5"><div className="erp-fg-neutral">Invoice</div><div className="erp-mono font-bold erp-fg-primary">{invoiceNo}</div></div>
+          <div className="erp-card p-2.5"><div className="erp-fg-neutral">{isPurchase ? 'Supplier' : 'Customer'}</div><div className="font-semibold">{originPartyName || `#${partyId}`}</div></div>
+          <div className="erp-card p-2.5">
+            <FormField label="Return Date" icon="calendar" required htmlFor="cr-dt">
+              <ErpDatePicker id="cr-dt" value={returnDate} onChange={setReturnDate} />
+            </FormField>
+          </div>
+          <div className="erp-card p-2.5"><div className="erp-fg-neutral">Estimated Total</div><div className="erp-mono font-bold text-sm erp-fg-warning">{formatInr(estimatedTotal)}</div></div>
         </div>
-        <div className="flex justify-end gap-2">
-          <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
-          <ErpButton type="submit" roleVariant="save" icon="return" disabled={createMut.isPending}>Submit Return</ErpButton>
+
+        {/* Select All Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ErpToggleSwitch
+            checked={allAvailableSelected}
+            onChange={toggleSelectAllAvailable}
+            label="Select all available items"
+            tone="primary"
+          />
+          <StatusBadge status={`${selectedLines.length} selected`} tone={selectedLines.length > 0 ? 'primary' : 'neutral'} />
+        </div>
+
+        {linesQ.isError ? <div className="erp-card p-3 erp-tone-danger text-xs">Failed to load returnable lines.</div> : null}
+
+        <ErpDataTable
+          data={lines.map((l) => ({ ...l, id: l.sourceLineId }))}
+          columns={columns}
+          isLoading={linesQ.isLoading}
+          hideCsvButton
+          emptyMessage={`No returnable ${isPurchase ? 'purchase' : 'invoice'} lines found.`}
+        />
+
+        {/* Live Posting Profile Strip */}
+        <div className="erp-card p-2.5 flex flex-wrap items-center gap-2.5 text-xs">
+          <StatusBadge status={postingProfile.label} tone={postingProfile.tone} />
+          <span className="erp-fg-neutral">{postingProfile.detail}</span>
+        </div>
+
+        {/* Retained Extra Charges Notice */}
+        {retainedExtraCharges > 0.01 ? (
+          <div className="erp-card p-2.5 text-xs erp-fg-warning font-semibold">
+            Note: This invoice includes {formatInr(retainedExtraCharges)} in additional charges (e.g. Freight / Packing). Item returns cover goods only; charges remain retained unless adjusted separately.
+          </div>
+        ) : null}
+
+        {/* Footer */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-xs erp-fg-warning">Enter a reason for every selected return item.</span>
+          <div className="flex gap-2">
+            <ErpButton roleVariant="ghost" onClick={onClose}>Cancel</ErpButton>
+            <ErpButton type="submit" roleVariant="save" icon="return" disabled={createMut.isPending}>Create Return</ErpButton>
+          </div>
         </div>
       </form>
     </ModalFrame>

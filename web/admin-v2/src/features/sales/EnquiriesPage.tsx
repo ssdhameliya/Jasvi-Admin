@@ -108,7 +108,7 @@ export function EnquiriesPage() {
     setDebouncedQ(target.reference);
     setPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [consumeForView]);
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
@@ -607,6 +607,8 @@ export function EnquiriesPage() {
           defaultRecipient={emailRow.email ?? ''}
           defaultSubject={`Re: ${emailRow.subject || emailRow.enquiryNo}${companyName ? ` — ${companyName}` : ''}`}
           defaultBody={`Dear ${clientDisplay(emailRow)},\n\nThank you for your ${emailRow.enquiryType === 'FEEDBACK' ? 'feedback' : 'enquiry'} (${emailRow.enquiryNo})${companyName ? ` to ${companyName}` : ''}.`}
+          partyName={clientDisplay(emailRow)}
+          statusBadge={emailRow.status}
           onSent={() => void qc.invalidateQueries({ queryKey: ['enquiries'] })}
         />
       ) : null}
@@ -620,6 +622,7 @@ export function EnquiriesPage() {
           defaultPhone={waRow.phone ?? ''}
           defaultMessage={`Hello ${clientDisplay(waRow)}, thank you for your ${waRow.enquiryType === 'FEEDBACK' ? 'feedback' : 'enquiry'} ${waRow.enquiryNo}.`}
           rowVersion={waRow.rowVersion}
+          partyName={clientDisplay(waRow)}
           onSent={() => void qc.invalidateQueries({ queryKey: ['enquiries'] })}
         />
       ) : null}

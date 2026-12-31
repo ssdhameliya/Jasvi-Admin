@@ -190,7 +190,7 @@ export function SalesRegisterPage({
     }
     setPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [consumeForView]);
 
   const canCreate = isAdmin || hasPermission('SALES.CREATE');
   const canEdit = isAdmin || hasPermission('SALES.EDIT');
@@ -1086,6 +1086,15 @@ export function SalesRegisterPage({
           defaultSubject={`Tax Invoice ${emailSale.invoiceNo} — ${settings.companyName}`}
           defaultBody={`Dear ${partyNameOf(emailSale.customer)},\n\nPlease find attached Tax Invoice ${emailSale.invoiceNo} dated ${formatBusinessDate(emailSale.invoiceDate)} for ${formatInr(emailSale.totalAmount ?? 0)}.\n\nRegards,\n${settings.companyName}`}
           renderType="SALE"
+          partyId={emailSale.customer?.id ?? null}
+          partyType="CUSTOMER"
+          partyName={partyNameOf(emailSale.customer)}
+          totalAmount={Number(emailSale.totalAmount ?? 0)}
+          paidAmount={Number(emailSale.paidAmount ?? 0)}
+          balanceAmount={saleDueAmount(emailSale)}
+          statusBadge={payStatusOf(emailSale)}
+          documentDate={emailSale.invoiceDate}
+          dueDate={emailSale.dueDate}
           onSent={() => void qc.invalidateQueries({ queryKey: ['operations', 'sales'] })}
         />
       ) : null}
@@ -1099,6 +1108,12 @@ export function SalesRegisterPage({
           defaultPhone={partyPhoneOf(waSale.customer)}
           defaultMessage={`Hello ${partyNameOf(waSale.customer)}, please find Tax Invoice ${waSale.invoiceNo} for ${formatInr(waSale.totalAmount ?? 0)} from ${settings.companyName}.`}
           rowVersion={waSale.rowVersion ?? 0}
+          partyId={waSale.customer?.id ?? null}
+          partyName={partyNameOf(waSale.customer)}
+          totalAmount={Number(waSale.totalAmount ?? 0)}
+          balanceAmount={saleDueAmount(waSale)}
+          documentDate={waSale.invoiceDate}
+          dueDate={waSale.dueDate}
           onSent={() => void qc.invalidateQueries({ queryKey: ['operations', 'sales'] })}
         />
       ) : null}

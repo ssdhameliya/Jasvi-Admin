@@ -3,10 +3,12 @@ import QRCode from 'qrcode';
 import { ErpIcon } from '../../components/erp/ErpControls';
 import {
   PUBLIC_BRAND_ASSET_URLS,
+  bgOpacityClass,
   loadCachedBrandSnapshot,
   resolveEffectiveBrandTitle,
   type BrandSettingsSnapshot,
 } from '../../core/auth/authBranding';
+import { formatBusinessDateTime } from '../../core/clock/businessClock';
 
 export function QrCodePreview({ value, size = 210 }: { value: string; size?: number }) {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
@@ -42,7 +44,14 @@ export function QrCodePreview({ value, size = 210 }: { value: string; size?: num
   return <img src={dataUrl} alt="Authenticator QR code" width={size} height={size} className="auth-qr-image" />;
 }
 
-export function AuthBrandPanel({ brand }: { brand: BrandSettingsSnapshot }) {
+export function AuthBrandPanel({
+  brand,
+  onLogoTap,
+}: {
+  brand: BrandSettingsSnapshot;
+  onLogoTap?: () => void;
+}) {
+  const [bannerSrc, setBannerSrc] = useState<string>(PUBLIC_BRAND_ASSET_URLS.banner);
   const [bannerOk, setBannerOk] = useState(true);
   const [markSrc, setMarkSrc] = useState<string>(PUBLIC_BRAND_ASSET_URLS.mark);
   const [markOk, setMarkOk] = useState(true);
@@ -52,23 +61,30 @@ export function AuthBrandPanel({ brand }: { brand: BrandSettingsSnapshot }) {
     <aside className="auth-brand-panel" aria-label="Application Branding">
       <div className="auth-brand-spacer" />
       {bannerOk ? (
-        <div className="auth-brand-banner-box">
+        <div className="auth-brand-banner-box" onClick={onLogoTap}>
           <img
-            src={PUBLIC_BRAND_ASSET_URLS.banner}
+            src={bannerSrc}
             alt={appTitle}
             className="auth-brand-banner-img"
-            onError={() => setBannerOk(false)}
+            onError={() => {
+              if (bannerSrc === PUBLIC_BRAND_ASSET_URLS.banner) {
+                setBannerSrc(PUBLIC_BRAND_ASSET_URLS.bannerFallback);
+              } else {
+                setBannerOk(false);
+              }
+            }}
           />
         </div>
-      ) : null}
-      {markOk ? (
-        <div className="auth-brand-mark-box">
+      ) : markOk ? (
+        <div className="auth-brand-mark-box" onClick={onLogoTap}>
           <img
             src={markSrc}
             alt={`${appTitle} mark`}
             className="auth-brand-mark-img"
             onError={() => {
               if (markSrc === PUBLIC_BRAND_ASSET_URLS.mark) {
+                setMarkSrc(PUBLIC_BRAND_ASSET_URLS.markFallback);
+              } else if (markSrc === PUBLIC_BRAND_ASSET_URLS.markFallback) {
                 setMarkSrc(PUBLIC_BRAND_ASSET_URLS.companyLogoFallback);
               } else {
                 setMarkOk(false);
@@ -77,7 +93,7 @@ export function AuthBrandPanel({ brand }: { brand: BrandSettingsSnapshot }) {
           />
         </div>
       ) : (
-        <div className="auth-brand-mark-box">
+        <div className="auth-brand-mark-box" onClick={onLogoTap}>
           <ErpIcon name="security" size={32} tone="primary" />
         </div>
       )}
@@ -92,10 +108,10 @@ export function AuthBrandPanel({ brand }: { brand: BrandSettingsSnapshot }) {
 }
 
 export function SharedAuthFooter({ brand }: { brand: BrandSettingsSnapshot }) {
-  const [nowText, setNowText] = useState(() => new Date().toLocaleString());
+  const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowText(new Date().toLocaleString()), 1000);
+    const id = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -130,7 +146,7 @@ export function SharedAuthFooter({ brand }: { brand: BrandSettingsSnapshot }) {
       ) : null}
       <span className="auth-footer-item erp-mono erp-fg-neutral">
         <ErpIcon name="calendar" size={13} tone="neutral" />
-        <span>{nowText}</span>
+        <span>{formatBusinessDateTime(now)}</span>
       </span>
     </footer>
   );
@@ -139,25 +155,40 @@ export function SharedAuthFooter({ brand }: { brand: BrandSettingsSnapshot }) {
 export function AuthShellLayout({
   children,
   brandOverride,
+  companyNameFallback,
+  onLogoTap,
 }: {
   children: ReactNode;
   brandOverride?: BrandSettingsSnapshot;
+  companyNameFallback?: string;
+  onLogoTap?: () => void;
 }) {
-  const brand = brandOverride ?? loadCachedBrandSnapshot();
+  const cached = brandOverride ?? loadCachedBrandSnapshot();
+  const brand: BrandSettingsSnapshot =
+    !cached.companyName && companyNameFallback
+      ? { ...cached, companyName: companyNameFallback }
+      : cached;
+  const [bgSrc, setBgSrc] = useState<string>(PUBLIC_BRAND_ASSET_URLS.background);
   const [bgOk, setBgOk] = useState(brand.backgroundEnabled);
 
   return (
     <div className="auth-shell-root">
       <div className="auth-shell-main">
-        <AuthBrandPanel brand={brand} />
+        <AuthBrandPanel brand={brand} onLogoTap={onLogoTap} />
         <main className="auth-center-panel">
           {brand.backgroundEnabled && bgOk ? (
             <img
-              src={PUBLIC_BRAND_ASSET_URLS.background}
+              src={bgSrc}
               alt=""
               aria-hidden="true"
-              className="auth-center-bg-img"
-              onError={() => setBgOk(false)}
+              className={`auth-center-bg-img ${bgOpacityClass(brand.backgroundOpacity)}`}
+              onError={() => {
+                if (bgSrc === PUBLIC_BRAND_ASSET_URLS.background) {
+                  setBgSrc(PUBLIC_BRAND_ASSET_URLS.backgroundFallback);
+                } else {
+                  setBgOk(false);
+                }
+              }}
             />
           ) : null}
           <div className="auth-center-scroll">{children}</div>

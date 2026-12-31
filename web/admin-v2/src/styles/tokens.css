@@ -118,6 +118,13 @@
   --radius-xl: 1rem;
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+  --auth-brand-bg: linear-gradient(145deg, #0b3f86 0%, #1764d8 58%, #5b21b6 100%);
+  --auth-brand-fg: #ffffff;
+  --auth-brand-sub: #dff3ff;
+  --auth-brand-muted: rgba(255, 255, 255, 0.84);
+  --auth-brand-line: rgba(255, 255, 255, 0.52);
+  --auth-brand-pill-bg: rgba(255, 255, 255, 0.14);
+  --auth-brand-pill-border: rgba(255, 255, 255, 0.28);
 }
 
 [data-theme='dark'] {
@@ -233,6 +240,13 @@
   --radius-xl: 1rem;
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+  --auth-brand-bg: linear-gradient(145deg, #061b44 0%, #0d3a8a 58%, #3b1478 100%);
+  --auth-brand-fg: #f8fafc;
+  --auth-brand-sub: #bae6fd;
+  --auth-brand-muted: rgba(226, 232, 240, 0.86);
+  --auth-brand-line: rgba(186, 230, 253, 0.45);
+  --auth-brand-pill-bg: rgba(255, 255, 255, 0.1);
+  --auth-brand-pill-border: rgba(186, 230, 253, 0.25);
 }
 
 /* Global base resets mapped to theme tokens */

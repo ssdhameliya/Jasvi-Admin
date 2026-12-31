@@ -191,7 +191,7 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
       setHighlightedRowId(target.recordId ?? target.reference);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [consumeForView]);
 
   const buildPurchaseParams = (pageIdx: number, size: number, includeSummary: boolean) => {
     const p = new URLSearchParams({
@@ -920,6 +920,15 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
           defaultRecipient={partyEmailOf(emailDoc.supplier)}
           defaultSubject={`Purchase Order ${emailDoc.invoiceNo} — ${settings.companyName}`}
           defaultBody={`Dear ${partyNameOf(emailDoc.supplier) || 'Supplier'},\n\nPlease find attached Purchase document ${emailDoc.invoiceNo} dated ${formatBusinessDate(emailDoc.invoiceDate)} for ${formatInr(emailDoc.totalAmount ?? 0)}.\n\nRegards,\n${settings.companyName}`}
+          partyId={emailDoc.supplier?.id ?? null}
+          partyType="SUPPLIER"
+          partyName={partyNameOf(emailDoc.supplier)}
+          totalAmount={Number(emailDoc.totalAmount ?? 0)}
+          paidAmount={Number(emailDoc.paidAmount ?? 0)}
+          balanceAmount={purchaseDueAmount(emailDoc)}
+          statusBadge={payStatusOf(emailDoc)}
+          documentDate={emailDoc.invoiceDate}
+          dueDate={emailDoc.dueDate}
           onSent={() => invalidateAll()}
           onClose={() => setEmailDoc(null)}
         />
@@ -933,6 +942,12 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
           defaultPhone={partyPhoneOf(waDoc.supplier) || waDoc.contactPersonMobile || ''}
           defaultMessage={`Purchase Order ${waDoc.invoiceNo} from ${settings.companyName} for ${formatInr(waDoc.totalAmount ?? 0)} dated ${formatBusinessDate(waDoc.invoiceDate)}.`}
           rowVersion={waDoc.rowVersion ?? 0}
+          partyId={waDoc.supplier?.id ?? null}
+          partyName={partyNameOf(waDoc.supplier)}
+          totalAmount={Number(waDoc.totalAmount ?? 0)}
+          balanceAmount={purchaseDueAmount(waDoc)}
+          documentDate={waDoc.invoiceDate}
+          dueDate={waDoc.dueDate}
           onSent={() => invalidateAll()}
           onClose={() => setWaDoc(null)}
         />

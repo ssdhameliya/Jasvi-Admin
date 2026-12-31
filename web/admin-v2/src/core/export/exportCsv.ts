@@ -61,3 +61,34 @@ export function triggerXlsxDownload(
   XLSX.utils.book_append_sheet(wb, ws, safeSheet);
   XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
 }
+
+/**
+ * Multi-sheet formula-injection-safe Excel (.xlsx) workbook download.
+ */
+export function triggerMultiSheetXlsxDownload(
+  filename: string,
+  sheets: readonly { sheetName: string; headers: readonly string[]; rows: readonly (readonly unknown[])[] }[]
+): void {
+  const wb = XLSX.utils.book_new();
+  for (const s of sheets) {
+    const safeRows = s.rows.map((row) =>
+      row.map((val) => {
+        if (typeof val === 'number' || typeof val === 'boolean') return val;
+        const raw = val === null || val === undefined ? '' : String(val);
+        return FORMULA_PREFIX.test(raw) ? `'${raw}` : raw;
+      })
+    );
+    const ws = XLSX.utils.aoa_to_sheet([[...s.headers], ...safeRows]);
+    ws['!cols'] = s.headers.map((h, colIdx) => {
+      let maxLen = h.length;
+      for (const r of safeRows) {
+        const len = String(r[colIdx] ?? '').length;
+        if (len > maxLen) maxLen = len;
+      }
+      return { wch: Math.min(48, Math.max(10, maxLen + 2)) };
+    });
+    const safeName = s.sheetName.replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31) || 'Sheet';
+    XLSX.utils.book_append_sheet(wb, ws, safeName);
+  }
+  XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
+}

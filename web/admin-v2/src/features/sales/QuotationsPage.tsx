@@ -73,7 +73,7 @@ export function QuotationsPage() {
     setDebouncedQ(target.reference);
     setPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [consumeForView]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
@@ -488,6 +488,13 @@ export function QuotationsPage() {
           defaultSubject={`Quotation ${emailRow.no}${companyName ? ` — ${companyName}` : ''}`}
           defaultBody={`Dear ${emailRow.customer ?? 'Customer'},\n\nPlease find attached Quotation ${emailRow.no} for ${formatInr(emailRow.amount ?? 0)}.`}
           renderType="QUOTATION"
+          partyId={emailRow.customerId || null}
+          partyType="CUSTOMER"
+          partyName={emailRow.customer ?? ''}
+          totalAmount={Number(emailRow.amount ?? 0)}
+          statusBadge={emailRow.status}
+          documentDate={emailRow.date}
+          dueDate={emailRow.valid}
           onSent={() => markSentAfterDispatch(emailRow, 'EMAIL')}
         />
       ) : null}
@@ -501,6 +508,11 @@ export function QuotationsPage() {
           defaultPhone={waRow.phone ?? ''}
           defaultMessage={`Quotation ${waRow.no} for ${formatInr(waRow.amount ?? 0)}.`}
           rowVersion={waRow.rowVersion}
+          partyId={waRow.customerId || null}
+          partyName={waRow.customer ?? ''}
+          totalAmount={Number(waRow.amount ?? 0)}
+          documentDate={waRow.date}
+          dueDate={waRow.valid}
           onSent={() => markSentAfterDispatch(waRow, 'WHATSAPP')}
         />
       ) : null}

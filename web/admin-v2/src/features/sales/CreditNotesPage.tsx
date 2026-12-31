@@ -2,7 +2,16 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
-import { ErpButton, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../components/erp/ErpControls';
+import {
+  ErpButton,
+  ErpDatePicker,
+  ErpInput,
+  ErpSelect,
+  ErpTextarea,
+  ErpToggleSwitch,
+  FormField,
+  StatusBadge,
+} from '../../components/erp/ErpControls';
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
@@ -21,9 +30,6 @@ import { SalesReturnsPage } from './SalesReturnsPage';
 import { DispatchBarcodeModal, EmailDispatchModal, OfficialDocPreviewModal, WhatsappDispatchModal } from './components/SalesDialogs';
 import { PostingFlowModal } from './components/PostingFlowModal';
 
-const FALLBACK_REASONS = ['Sales Return', 'Rate Difference', 'Post-Sale Discount', 'Correction'] as const;
-const FALLBACK_GST_RATES = ['0', '5', '12', '18', '28'] as const;
-
 const LINKED_RETURN_RE = /(SRT|PRT)\/[A-Za-z0-9/-]+/;
 
 function extractReturnRef(notes?: string | null): string | null {
@@ -40,28 +46,56 @@ function formatReason(code?: string | null): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function getReasonGuidance(reason: string): string {
+  const r = reason.trim().toUpperCase();
+  if (!r) return 'Select a reason to preview GL double-entry, inventory restock, and GSTR-1 Table 9B impact.';
+  if (r.includes('RATE DIFF') || r.includes('PRICE') || r.includes('OVER BILL') || r.includes('TAX RATE')) {
+    return 'Price / Rate Difference: ZERO stock movement. Reverses excess invoice revenue & output GST in GSTR-1 Table 9B.';
+  }
+  if (r.includes('DISCOUNT') || r.includes('REBATE') || r.includes('INCENTIVE') || r.includes('GOODWILL')) {
+    return 'Commercial Rebate (CGST Sec 15(3)(b)): ZERO stock movement. Posts Discount Allowed vs Debtors; verify whether GST reversal applies.';
+  }
+  return 'Physical Goods Return: Increases warehouse stock at original valuation, reverses sales revenue, and reduces output GST in GSTR-1 Table 9B.';
+}
+
+interface DraftLine {
+  itemDescription: string;
+  hsnSac: string;
+  quantity: string;
+  unitPrice: string;
+  gstRate: string;
+}
+
+const emptyLine = (defaultGst = ''): DraftLine => ({
+  itemDescription: '',
+  hsnSac: '',
+  quantity: '1',
+  unitPrice: '',
+  gstRate: defaultGst,
+});
+
 export function CreditNotesPage() {
   const [activeTab, setActiveTab] = useState<'NOTES' | 'RETURNS'>('NOTES');
   const [search, setSearch] = useState('');
   const [reasonFilter, setReasonFilter] = useState('');
   const [inspectedRow, setInspectedRow] = useState<CreditNoteDto | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState({
-    category: 'GOODS_RETURN' as 'GOODS_RETURN' | 'FINANCIAL',
+    noteDate: todayBusinessIso(),
     partyId: '',
     partyName: '',
     partyGstin: '',
     originalInvoiceNo: '',
     reasonCode: '',
-    taxableAmount: '',
-    gstRate: '18',
     stockReturned: true,
     notes: '',
   });
+  const [draftLines, setDraftLines] = useState<DraftLine[]>([emptyLine('')]);
   const [createConfirmOpen, setCreateConfirmOpen] = useState(false);
 
-  const [editTarget, setEditTarget] = useState<{ id: number; creditNoteNo: string; notes: string } | null>(null);
+  const [editTarget, setEditTarget] = useState<{ id: number; creditNoteNo: string; reasonCode: string; notes: string } | null>(null);
   const [reverseConfirm, setReverseConfirm] = useState('');
   const [reverseMode, setReverseMode] = useState(false);
   const [confirmState, setConfirmState] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
@@ -85,6 +119,8 @@ export function CreditNotesPage() {
 
   const reasonLookupsQ = useLookupValues('CREDIT_NOTE_REASON');
   const gstLookupsQ = useLookupValues('GST');
+  const lookupReasons = useMemo(() => reasonLookupsQ.data ?? [], [reasonLookupsQ.data]);
+  const gstRates = useMemo(() => gstLookupsQ.data ?? [], [gstLookupsQ.data]);
   const { pending, consumeForView, openDeepLink } = useDeepLink();
 
   const query = useQuery({
@@ -94,7 +130,10 @@ export function CreditNotesPage() {
 
   useEffect(() => {
     const dl = consumeForView('credit-notes');
-    if (dl?.reference) setSearch(dl.reference);
+    if (dl?.reference) {
+      setActiveTab('NOTES');
+      setSearch(dl.reference);
+    }
   }, [pending, consumeForView]);
 
   const detailQ = useQuery({
@@ -147,7 +186,7 @@ export function CreditNotesPage() {
     try {
       const r = await apiRequest<{ id?: number }>(`/api/support/resolve-record?moduleKey=SALES_RETURN&reference=${enc}`);
       docId = r.data?.id ?? 0;
-    } catch { /* fallback */ }
+    } catch { /* fallback 0 */ }
     try {
       const det = await apiRequest<{ rowVersion?: number; invoice?: string }>(`/api/returns/details?no=${enc}`);
       rowVersion = det.data?.rowVersion ?? 0;
@@ -159,46 +198,70 @@ export function CreditNotesPage() {
     setWaCtx({ note, returnNo, docId, rowVersion, phone });
   };
 
+  const lineSummary = useMemo(() => {
+    let taxable = 0;
+    let tax = 0;
+    for (const l of draftLines) {
+      const q = Number(l.quantity) || 0;
+      const p = Number(l.unitPrice) || 0;
+      const r = Number(l.gstRate) || 0;
+      const lt = q * p;
+      taxable += lt;
+      tax += (lt * r) / 100;
+    }
+    return {
+      taxable: Number(taxable.toFixed(2)),
+      tax: Number(tax.toFixed(2)),
+      total: Number((taxable + tax).toFixed(2)),
+    };
+  }, [draftLines]);
+
   const createMut = useMutation({
     mutationFn: async () => {
-      const taxable = Number(createForm.taxableAmount);
-      const gstRate = Number(createForm.gstRate);
       if (!createForm.partyId) throw new Error('Select a customer.');
-      if (!Number.isFinite(taxable) || taxable <= 0) throw new Error('Taxable amount must be greater than 0.');
-      if (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 100) throw new Error('GST % must be between 0 and 100.');
-      const resolvedReason = createForm.reasonCode || reasonLookupsQ.data?.[0] || FALLBACK_REASONS[0];
-      const taxTotal = Number((taxable * (gstRate / 100)).toFixed(2));
-      const grandTotal = Number((taxable + taxTotal).toFixed(2));
+      if (!createForm.reasonCode.trim()) throw new Error('Select or enter a credit note reason.');
+      const lines = draftLines.map((l) => {
+        const qty = Number(l.quantity);
+        const unitPrice = Number(l.unitPrice);
+        const gstRate = Number(l.gstRate);
+        if (!Number.isFinite(qty) || qty <= 0) throw new Error('Line quantity must be greater than 0.');
+        if (!Number.isFinite(unitPrice) || unitPrice <= 0) throw new Error('Line unit price must be greater than 0.');
+        if (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 100) throw new Error('GST % must be between 0 and 100.');
+        const tv = Number((qty * unitPrice).toFixed(2));
+        const tx = Number(((tv * gstRate) / 100).toFixed(2));
+        return {
+          itemDescription: l.itemDescription.trim() || `Credit Note Adjustment: ${createForm.reasonCode.trim()}`,
+          hsnSac: l.hsnSac.trim() || undefined,
+          quantity: qty,
+          unitPrice,
+          gstRate,
+          taxableValue: tv,
+          // Server CreditDebitNoteService.java:185-212 automatically computes CGST+SGST vs IGST when 0 is sent
+          cgstAmount: 0,
+          sgstAmount: 0,
+          igstAmount: 0,
+          totalLineAmount: Number((tv + tx).toFixed(2)),
+        };
+      });
+      if (lines.length === 0) throw new Error('Add at least one line item.');
       return apiRequest<CreditNoteDto>('/api/credit-notes', {
         method: 'POST',
         body: {
-          noteDate: todayBusinessIso(),
+          noteDate: createForm.noteDate || todayBusinessIso(),
           originalInvoiceNo: createForm.originalInvoiceNo.trim(),
           partyId: Number(createForm.partyId),
           partyName: createForm.partyName,
           partyGstin: createForm.partyGstin,
-          reasonCode: resolvedReason,
-          taxableAmount: taxable,
+          reasonCode: createForm.reasonCode.trim(),
+          taxableAmount: lineSummary.taxable,
           cgstAmount: 0,
           sgstAmount: 0,
           igstAmount: 0,
           roundoffAmount: 0,
-          totalAmount: grandTotal,
+          totalAmount: lineSummary.total,
           stockReturned: createForm.stockReturned,
           notes: createForm.notes.trim(),
-          lines: [
-            {
-              itemDescription: `Credit Note Adjustment: ${resolvedReason}`,
-              quantity: 1,
-              unitPrice: taxable,
-              gstRate,
-              taxableValue: taxable,
-              cgstAmount: 0,
-              sgstAmount: 0,
-              igstAmount: 0,
-              totalLineAmount: grandTotal,
-            },
-          ],
+          lines,
         },
       });
     },
@@ -206,7 +269,7 @@ export function CreditNotesPage() {
       setCreateConfirmOpen(false);
       setCreateOpen(false);
       void qc.invalidateQueries({ queryKey: ['credit-notes'] });
-      if (res.staged) return; // Global httpClient hook already displays Maker/Checker toast
+      if (res.staged) return; // Global httpClient displays Maker/Checker toast
       pushToast({ tone: 'success', title: 'Credit Note Created', body: res.data?.creditNoteNo });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Create Failed', body: err instanceof Error ? err.message : 'Error' }),
@@ -217,6 +280,7 @@ export function CreditNotesPage() {
       if (!editTarget) return;
       const params = new URLSearchParams({
         notes: editTarget.notes.trim(),
+        reasonCode: editTarget.reasonCode.trim(),
         user: session?.username ?? 'User',
       });
       return apiRequest<boolean | { success?: boolean }>(`/api/credit-notes/${editTarget.id}?${params.toString()}`, { method: 'PUT' });
@@ -238,10 +302,7 @@ export function CreditNotesPage() {
   const cancelMut = useMutation({
     mutationFn: async (id: number) => apiRequest<boolean | { success?: boolean }>(`/api/credit-notes/${id}/cancel`, { method: 'POST' }),
     onSuccess: (res) => {
-      if (res.staged) {
-        pushToast({ tone: 'warning', title: 'Staged (HTTP 202)', body: res.staged.userMessage });
-        return;
-      }
+      if (res.staged) return; // Global httpClient displays Maker/Checker toast (no duplicate warning)
       if (res.data === false || (typeof res.data === 'object' && res.data?.success === false)) {
         pushToast({ tone: 'warning', title: 'Not Cancelled', body: 'Credit note is already cancelled or cannot be cancelled.' });
         return;
@@ -255,10 +316,7 @@ export function CreditNotesPage() {
   const delMut = useMutation({
     mutationFn: async (id: number) => apiRequest<boolean | { success?: boolean }>(`/api/credit-notes/${id}`, { method: 'DELETE' }),
     onSuccess: (res) => {
-      if (res.staged) {
-        pushToast({ tone: 'warning', title: 'Staged (HTTP 202)', body: res.staged.userMessage });
-        return;
-      }
+      if (res.staged) return; // Global httpClient displays Maker/Checker toast (no duplicate warning)
       if (res.data === false || (typeof res.data === 'object' && res.data?.success === false)) {
         pushToast({ tone: 'warning', title: 'Not Deleted', body: 'Credit note could not be deleted.' });
         return;
@@ -271,10 +329,9 @@ export function CreditNotesPage() {
 
   const allRows = query.data ?? [];
   const distinctReasons = useMemo(
-    () => Array.from(new Set([...(reasonLookupsQ.data?.length ? reasonLookupsQ.data : FALLBACK_REASONS), ...allRows.map((r) => r.reasonCode ?? '').filter(Boolean)])),
-    [reasonLookupsQ.data, allRows]
+    () => Array.from(new Set([...lookupReasons, ...allRows.map((r) => r.reasonCode ?? '').filter(Boolean)])),
+    [lookupReasons, allRows]
   );
-  const gstRates = gstLookupsQ.data?.length ? gstLookupsQ.data : [...FALLBACK_GST_RATES];
 
   const filtered = allRows.filter((r) => {
     if (reasonFilter && (r.reasonCode ?? '').toUpperCase() !== reasonFilter.toUpperCase() && formatReason(r.reasonCode).toUpperCase() !== reasonFilter.toUpperCase()) return false;
@@ -319,16 +376,17 @@ export function CreditNotesPage() {
           const isLocked = isCancelled || isDeleted;
           const returnRef = extractReturnRef(row.original.notes);
           const items: ActionMenuItem[] = [
-            { id: 'view', label: 'View / Inspect', icon: 'view', onSelect: () => setInspectedRow(row.original) },
-            ...(canEdit && !isLocked ? [{ id: 'edit', label: 'Edit Note', icon: 'edit' as const, onSelect: () => { setReverseMode(false); setReverseConfirm(''); setEditTarget({ id: row.original.id ?? 0, creditNoteNo: row.original.creditNoteNo ?? '', notes: row.original.notes ?? '' }); } }] : []),
+            { id: 'view', label: 'View Note', icon: 'view', onSelect: () => setInspectedRow(row.original) },
+            ...(canEdit && !isLocked ? [{ id: 'edit', label: 'Edit Note', icon: 'edit' as const, onSelect: () => { setReverseMode(false); setReverseConfirm(''); setEditTarget({ id: row.original.id ?? 0, creditNoteNo: row.original.creditNoteNo ?? '', reasonCode: row.original.reasonCode ?? '', notes: row.original.notes ?? '' }); } }] : []),
+            ...(canPrint ? [{ id: 'bc', label: 'Print Barcode', icon: 'barcode' as const, onSelect: () => setBarcodeNote(row.original) }] : []),
             ...(returnRef ? [
-              { id: 'pdf', label: 'Return PDF', icon: 'pdf' as const, dividerBefore: true, onSelect: () => setPreviewReturnNo(returnRef) },
-              { id: 'xlsx', label: 'Return Excel', icon: 'excel' as const, onSelect: () => void downloadOfficialDocument('SALES_RETURN', returnRef, 'XLSX').catch((e) => pushToast({ tone: 'danger', title: 'Excel Failed', body: String(e) })) },
-              ...(canEmail ? [{ id: 'em', label: 'Send Email', icon: 'email' as const, onSelect: () => void openLinkedEmail(row.original, returnRef) }] : []),
-              ...(canWhatsapp ? [{ id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp' as const, onSelect: () => void openLinkedWa(row.original, returnRef) }] : []),
+              { id: 'pdf', label: 'Print Return PDF', icon: 'pdf' as const, dividerBefore: true, onSelect: () => setPreviewReturnNo(returnRef) },
+              { id: 'xlsx', label: 'View / Download Return Excel', icon: 'excel' as const, onSelect: () => void downloadOfficialDocument('SALES_RETURN', returnRef, 'XLSX').catch((e) => pushToast({ tone: 'danger', title: 'Excel Failed', body: String(e) })) },
+              ...(canEmail ? [{ id: 'em', label: 'Send Return Email', icon: 'email' as const, onSelect: () => void openLinkedEmail(row.original, returnRef) }] : []),
+              ...(canWhatsapp ? [{ id: 'wa', label: 'Send Return WhatsApp', icon: 'whatsapp' as const, onSelect: () => void openLinkedWa(row.original, returnRef) }] : []),
             ] : []),
-            ...(canPrint ? [{ id: 'bc', label: 'Print Barcode', icon: 'barcode' as const, dividerBefore: !returnRef, onSelect: () => setBarcodeNote(row.original) }] : []),
-            { id: 'flow', label: 'View Posting Flow (GL/Stock/GST)', icon: 'ledger', onSelect: () => setPostingCnNo(row.original.creditNoteNo ?? null) },
+            { id: 'flow', label: 'View Posting Flow (GL/Stock/GST)', icon: 'ledger', dividerBefore: !returnRef, onSelect: () => setPostingCnNo(row.original.creditNoteNo ?? null) },
+            { id: 'audit', label: 'Audit Trail', icon: 'audit', onSelect: () => openDeepLink({ moduleKey: 'AUDIT', reference: row.original.creditNoteNo ?? '', source: 'Credit Notes' }) },
             ...(canCancel && !isLocked ? [{ id: 'cancel', label: 'Cancel Note', icon: 'cancel' as const, dividerBefore: true, onSelect: () => setConfirmState({ title: 'Cancel Credit Note', message: `Cancel ${row.original.creditNoteNo}? This will reverse GL postings and adjust inventory.`, onConfirm: () => cancelMut.mutate(row.original.id ?? 0) }) }] : []),
             ...(canDelete && !isDeleted ? [{ id: 'del', label: 'Delete Note', icon: 'delete' as const, onSelect: () => setConfirmState({ title: 'Delete Credit Note', message: `Delete ${row.original.creditNoteNo}? This voids the credit note, reverses GL postings, and restores inventory.`, onConfirm: () => delMut.mutate(row.original.id ?? 0) }) }] : []),
           ];
@@ -341,54 +399,45 @@ export function CreditNotesPage() {
     [canEdit, canCancel, canDelete, canPrint, canEmail, canWhatsapp]
   );
 
-  if (activeTab === 'RETURNS') {
-    return (
-      <div className="space-y-3">
-        <div className="flex gap-2">
-          <ErpButton roleVariant="ghost" size="sm" onClick={() => setActiveTab('NOTES')}>Issued Credit Notes</ErpButton>
-          <ErpButton roleVariant="primary" size="sm" onClick={() => setActiveTab('RETURNS')}>Return Approvals ({pendingReturnsQ.data ?? 0})</ErpButton>
-        </div>
-        <SalesReturnsPage />
-      </div>
-    );
-  }
-
   const inspected = detailQ.data ?? inspectedRow;
   const partySales = (customerSalesQ.data ?? []).filter((s) => String(s.customer?.id ?? '') === createForm.partyId);
-  const previewTax = Number((((Number(createForm.taxableAmount) || 0) * (Number(createForm.gstRate) || 0)) / 100).toFixed(2));
-  const previewTotal = Number(((Number(createForm.taxableAmount) || 0) + previewTax).toFixed(2));
+
+  const tabBar = (
+    <div className="flex flex-wrap gap-2">
+      <ErpButton roleVariant={activeTab === 'NOTES' ? 'primary' : 'ghost'} size="sm" icon="sales" onClick={() => setActiveTab('NOTES')}>Issued Credit Notes</ErpButton>
+      <ErpButton roleVariant={activeTab === 'RETURNS' ? 'primary' : 'ghost'} size="sm" icon="return" onClick={() => setActiveTab('RETURNS')}>
+        Return Approvals ({pendingReturnsQ.data ?? 0})
+      </ErpButton>
+    </div>
+  );
 
   return (
     <>
-      <div className="flex gap-2 mb-3">
-        <ErpButton roleVariant="primary" size="sm" onClick={() => setActiveTab('NOTES')}>Issued Credit Notes</ErpButton>
-        <ErpButton roleVariant="ghost" size="sm" onClick={() => setActiveTab('RETURNS')}>Return Approvals ({pendingReturnsQ.data ?? 0})</ErpButton>
-      </div>
       <RegisterPageTemplate
         title="Sales Return & Credit Notes"
         subtitle="Manage sales returns, price adjustments, dealer discounts, and GST output liability reversals"
         icon="sales"
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <ErpButton roleVariant="secondary" size="sm" icon="ledger" onClick={() => setGuideOpen(true)}>How It Works</ErpButton>
             {canCreate ? (
               <ErpButton
                 roleVariant="create"
                 size="sm"
                 icon="create"
                 onClick={() => {
-                  const defaultGst = gstRates.includes('18') ? '18' : gstRates[0] ?? '18';
+                  const defaultGst = gstRates.includes('18') ? '18' : (gstRates[0] ?? '0');
                   setCreateForm({
-                    category: 'GOODS_RETURN',
+                    noteDate: todayBusinessIso(),
                     partyId: '',
                     partyName: '',
                     partyGstin: '',
                     originalInvoiceNo: '',
-                    reasonCode: reasonLookupsQ.data?.[0] ?? FALLBACK_REASONS[0],
-                    taxableAmount: '',
-                    gstRate: defaultGst,
+                    reasonCode: lookupReasons[0] ?? '',
                     stockReturned: true,
                     notes: '',
                   });
+                  setDraftLines([emptyLine(defaultGst)]);
                   setCreateOpen(true);
                 }}
               >
@@ -401,16 +450,41 @@ export function CreditNotesPage() {
         }
         kpis={<KpiCardRow items={kpis} />}
         filters={
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <ErpInput placeholder="Search credit note #, invoice, customer, reason..." value={search} onChange={(e) => setSearch(e.target.value)} />
-            <ErpSelect value={reasonFilter} onChange={(e) => setReasonFilter(e.target.value)}>
-              <option value="">All Reasons</option>
-              {distinctReasons.map((rsn) => <option key={rsn} value={rsn}>{formatReason(rsn)}</option>)}
-            </ErpSelect>
+          <div className="space-y-2">
+            {tabBar}
+            {activeTab === 'NOTES' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <ErpInput placeholder="Search credit note #, invoice, customer, reason..." value={search} onChange={(e) => setSearch(e.target.value)} />
+                <ErpSelect value={reasonFilter} onChange={(e) => setReasonFilter(e.target.value)}>
+                  <option value="">All Reasons</option>
+                  {distinctReasons.map((rsn) => <option key={rsn} value={rsn}>{formatReason(rsn)}</option>)}
+                </ErpSelect>
+              </div>
+            ) : null}
           </div>
         }
-        table={<ErpDataTable data={filtered.map((r, i) => ({ ...r, id: r.id ?? i }))} columns={columns} onRowClick={(r) => setInspectedRow(r)} emptyMessage={query.isLoading ? 'Loading credit notes...' : 'No credit notes found.'} />}
+        table={
+          activeTab === 'RETURNS' ? (
+            <SalesReturnsPage
+              embedded
+              onOpenLinkedNote={(retNo) => {
+                setActiveTab('NOTES');
+                setSearch(retNo);
+              }}
+            />
+          ) : (
+            <ErpDataTable data={filtered.map((r, i) => ({ ...r, id: r.id ?? i }))} columns={columns} onRowClick={(r) => setInspectedRow(r)} emptyMessage={query.isLoading ? 'Loading credit notes...' : 'No credit notes found.'} />
+          )
+        }
       />
+
+      <ModalFrame open={guideOpen} size="md" icon="ledger" title="Credit Notes & Sales Returns — How It Works" onClose={() => setGuideOpen(false)}>
+        <div className="space-y-2 text-xs">
+          <div className="erp-card p-3"><strong>1. Physical Goods Return:</strong> Restocks inventory at warehouse valuation, reverses sales revenue, and reduces Output GST in GSTR-1 Table 9B.</div>
+          <div className="erp-card p-3"><strong>2. Rate Difference / Financial Adjustment:</strong> Zero inventory change; adjusts customer balance and posts balanced GL journals.</div>
+          <div className="erp-card p-3"><strong>3. Statutory Tax Split:</strong> Server automatically computes CGST+SGST vs IGST from the original invoice place of supply.</div>
+        </div>
+      </ModalFrame>
 
       <DocumentInspectionModal
         open={Boolean(inspectedRow)}
@@ -492,24 +566,30 @@ export function CreditNotesPage() {
       />
       {postingCnNo ? <PostingFlowModal open docType="CREDIT_NOTE" docNo={postingCnNo} onClose={() => setPostingCnNo(null)} /> : null}
 
-      <ModalFrame open={createOpen} size="lg" title="Create Credit Note" icon="sales" onClose={() => setCreateOpen(false)}>
+      <ModalFrame open={createOpen} size="xl" title="Create Credit Note" icon="sales" onClose={() => setCreateOpen(false)}>
         <form
           className="space-y-3"
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
-            const taxable = Number(createForm.taxableAmount);
-            const gstRate = Number(createForm.gstRate);
             if (!createForm.partyId) { pushToast({ tone: 'warning', title: 'Customer Required' }); return; }
-            if (!Number.isFinite(taxable) || taxable <= 0) { pushToast({ tone: 'warning', title: 'Valid Taxable Amount Required' }); return; }
-            if (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 100) { pushToast({ tone: 'warning', title: 'GST % must be 0–100' }); return; }
+            if (!createForm.reasonCode.trim()) { pushToast({ tone: 'warning', title: 'Reason Required' }); return; }
+            if (lineSummary.taxable <= 0) { pushToast({ tone: 'warning', title: 'Valid Line Amounts Required' }); return; }
             setCreateConfirmOpen(true);
           }}
         >
-          <div className="flex gap-2">
-            <ErpButton size="sm" roleVariant={createForm.category === 'GOODS_RETURN' ? 'primary' : 'ghost'} onClick={() => setCreateForm((p) => ({ ...p, category: 'GOODS_RETURN', stockReturned: true }))}>Physical Goods Return</ErpButton>
-            <ErpButton size="sm" roleVariant={createForm.category === 'FINANCIAL' ? 'primary' : 'ghost'} onClick={() => setCreateForm((p) => ({ ...p, category: 'FINANCIAL', stockReturned: false }))}>Financial Adjustment</ErpButton>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ErpToggleSwitch
+              checked={createForm.stockReturned}
+              onChange={(v) => setCreateForm((p) => ({ ...p, stockReturned: v }))}
+              label={createForm.stockReturned ? 'Physical Goods Return (Restock Inventory)' : 'Financial Adjustment Only (No Stock Change)'}
+              tone={createForm.stockReturned ? 'success' : 'info'}
+            />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <FormField label="Note Date" icon="calendar" required htmlFor="cn-dt">
+              <ErpDatePicker id="cn-dt" value={createForm.noteDate} onChange={(v) => setCreateForm((p) => ({ ...p, noteDate: v }))} />
+            </FormField>
             <FormField label="Customer" icon="customer" required htmlFor="cn-cust">
               <ErpSelect id="cn-cust" value={createForm.partyId} onChange={(e) => {
                 const found = (customersQ.data ?? []).find((c) => String(c.id) === e.target.value);
@@ -522,38 +602,86 @@ export function CreditNotesPage() {
             <FormField label="Original Invoice #" icon="sales" htmlFor="cn-inv">
               <ErpSelect id="cn-inv" value={createForm.originalInvoiceNo} onChange={(e) => {
                 const s = partySales.find((x) => x.invoiceNo === e.target.value);
-                const fallbackTaxable = Number(s?.subtotal ?? 0) > 0 ? String(s?.subtotal) : Number(s?.totalAmount ?? 0) > 0 ? String(s?.totalAmount) : createForm.taxableAmount;
-                setCreateForm((p) => ({ ...p, originalInvoiceNo: e.target.value, taxableAmount: fallbackTaxable }));
+                const fallbackTaxable = Number(s?.subtotal ?? 0) > 0 ? String(s?.subtotal) : Number(s?.totalAmount ?? 0) > 0 ? String(s?.totalAmount) : '';
+                setCreateForm((p) => ({ ...p, originalInvoiceNo: e.target.value }));
+                if (fallbackTaxable) {
+                  setDraftLines((prev) => prev.map((ln, idx) => (idx === 0 && !ln.unitPrice ? { ...ln, unitPrice: fallbackTaxable } : ln)));
+                }
               }}>
                 <option value="">Select Invoice (optional)...</option>
                 {partySales.map((s) => <option key={s.id} value={s.invoiceNo}>{s.invoiceNo} ({formatInr(s.totalAmount ?? 0)})</option>)}
               </ErpSelect>
             </FormField>
-            <FormField label="Reason" required htmlFor="cn-rsn">
-              <ErpSelect id="cn-rsn" value={createForm.reasonCode} onChange={(e) => setCreateForm((p) => ({ ...p, reasonCode: e.target.value }))}>
-                <option value="">Select Reason...</option>
-                {(reasonLookupsQ.data?.length ? reasonLookupsQ.data : FALLBACK_REASONS).map((rsn) => <option key={rsn} value={rsn}>{formatReason(rsn)}</option>)}
-              </ErpSelect>
-            </FormField>
-            <FormField label="Taxable Amount ₹" required htmlFor="cn-tax">
-              <ErpInput id="cn-tax" type="number" step="0.01" min="0.01" value={createForm.taxableAmount} onChange={(e) => setCreateForm((p) => ({ ...p, taxableAmount: e.target.value }))} />
-            </FormField>
-            <FormField label="GST Rate %" required htmlFor="cn-gr">
-              <ErpSelect id="cn-gr" value={createForm.gstRate} onChange={(e) => setCreateForm((p) => ({ ...p, gstRate: e.target.value }))}>
-                {gstRates.map((g) => <option key={g} value={g}>{g}%</option>)}
-              </ErpSelect>
+            <FormField label="Reason" icon="tag" required htmlFor="cn-rsn">
+              {lookupReasons.length > 0 ? (
+                <ErpSelect id="cn-rsn" value={createForm.reasonCode} onChange={(e) => setCreateForm((p) => ({ ...p, reasonCode: e.target.value }))}>
+                  <option value="">Select Reason...</option>
+                  {lookupReasons.map((rsn) => <option key={rsn} value={rsn}>{formatReason(rsn)}</option>)}
+                </ErpSelect>
+              ) : (
+                <ErpInput id="cn-rsn" placeholder="Master lookup empty — enter reason" value={createForm.reasonCode} onChange={(e) => setCreateForm((p) => ({ ...p, reasonCode: e.target.value }))} />
+              )}
             </FormField>
           </div>
+
+          {/* Dynamic Reason-Specific Guidance Callout (lblReasonHelp) */}
+          <div className="erp-card p-2.5 text-xs erp-fg-primary">
+            <strong>Impact Preview:</strong> {getReasonGuidance(createForm.reasonCode)}
+          </div>
+
+          {/* Multi-Line Item Editor */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold">Credit Note Lines ({draftLines.length})</span>
+              <ErpButton size="sm" roleVariant="secondary" icon="create" onClick={() => setDraftLines((p) => [...p, emptyLine(gstRates[0] ?? '0')])}>Add Line</ErpButton>
+            </div>
+            {draftLines.map((ln, idx) => (
+              <div key={idx} className="erp-card p-2.5 grid grid-cols-1 sm:grid-cols-6 gap-2 items-end text-xs">
+                <div className="sm:col-span-2">
+                  <FormField label="Description" htmlFor={`cn-ld-${idx}`}>
+                    <ErpInput id={`cn-ld-${idx}`} value={ln.itemDescription} placeholder="Item / adjustment description" onChange={(e) => setDraftLines((p) => p.map((x, i) => (i === idx ? { ...x, itemDescription: e.target.value } : x)))} />
+                  </FormField>
+                </div>
+                <FormField label="HSN/SAC" htmlFor={`cn-lh-${idx}`}>
+                  <ErpInput id={`cn-lh-${idx}`} value={ln.hsnSac} onChange={(e) => setDraftLines((p) => p.map((x, i) => (i === idx ? { ...x, hsnSac: e.target.value } : x)))} />
+                </FormField>
+                <FormField label="Qty" htmlFor={`cn-lq-${idx}`}>
+                  <ErpInput id={`cn-lq-${idx}`} type="number" step="0.01" min="0.01" value={ln.quantity} onChange={(e) => setDraftLines((p) => p.map((x, i) => (i === idx ? { ...x, quantity: e.target.value } : x)))} />
+                </FormField>
+                <FormField label="Unit Price ₹" htmlFor={`cn-lp-${idx}`}>
+                  <ErpInput id={`cn-lp-${idx}`} type="number" step="0.01" min="0.01" value={ln.unitPrice} onChange={(e) => setDraftLines((p) => p.map((x, i) => (i === idx ? { ...x, unitPrice: e.target.value } : x)))} />
+                </FormField>
+                <div className="flex items-end gap-1.5">
+                  <div className="flex-1">
+                    <FormField label="GST %" htmlFor={`cn-lg-${idx}`}>
+                      {gstRates.length > 0 ? (
+                        <ErpSelect id={`cn-lg-${idx}`} value={ln.gstRate} onChange={(e) => setDraftLines((p) => p.map((x, i) => (i === idx ? { ...x, gstRate: e.target.value } : x)))}>
+                          {gstRates.map((g) => <option key={g} value={g}>{g}%</option>)}
+                        </ErpSelect>
+                      ) : (
+                        <ErpInput id={`cn-lg-${idx}`} type="number" step="0.01" min="0" max="100" value={ln.gstRate} onChange={(e) => setDraftLines((p) => p.map((x, i) => (i === idx ? { ...x, gstRate: e.target.value } : x)))} />
+                      )}
+                    </FormField>
+                  </div>
+                  {draftLines.length > 1 ? (
+                    <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => setDraftLines((p) => p.filter((_, i) => i !== idx))} />
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+
           <div className="erp-card p-2.5 text-xs flex flex-wrap gap-4">
-            <span>Taxable: <strong className="erp-mono">{formatInr(Number(createForm.taxableAmount) || 0)}</strong></span>
-            <span>GST ({createForm.gstRate || 0}%): <strong className="erp-mono erp-fg-danger">{formatInr(previewTax)}</strong></span>
-            <span>Total Credit: <strong className="erp-mono erp-fg-success">{formatInr(previewTotal)}</strong></span>
+            <span>Taxable: <strong className="erp-mono">{formatInr(lineSummary.taxable)}</strong></span>
+            <span>GST: <strong className="erp-mono erp-fg-danger">{formatInr(lineSummary.tax)}</strong></span>
+            <span>Total Credit: <strong className="erp-mono erp-fg-success">{formatInr(lineSummary.total)}</strong></span>
             <span>Inventory: <strong>{createForm.stockReturned ? 'Restock' : 'No Stock Change'}</strong></span>
           </div>
+
           <FormField label="Notes" htmlFor="cn-nt"><ErpTextarea id="cn-nt" rows={2} value={createForm.notes} onChange={(e) => setCreateForm((p) => ({ ...p, notes: e.target.value }))} /></FormField>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setCreateOpen(false)}>Cancel</ErpButton>
-            <ErpButton type="submit" roleVariant="save" disabled={createMut.isPending}>Review & Create</ErpButton>
+            <ErpButton type="submit" roleVariant="save" disabled={createMut.isPending}>Review &amp; Create</ErpButton>
           </div>
         </form>
       </ModalFrame>
@@ -562,12 +690,13 @@ export function CreditNotesPage() {
         <div className="space-y-3 text-xs">
           <p className="m-0">
             Customer: <strong>{createForm.partyName}</strong> • Invoice: <strong>{createForm.originalInvoiceNo || '—'}</strong> •
-            Taxable: <strong>{formatInr(Number(createForm.taxableAmount) || 0)}</strong> • GST: <strong>{formatInr(previewTax)}</strong> •
-            Total Credit: <strong>{formatInr(previewTotal)}</strong>. This posts to GL and GSTR-1 Table 9B reversal.
+            Lines: <strong>{draftLines.length}</strong> • Taxable: <strong>{formatInr(lineSummary.taxable)}</strong> •
+            GST: <strong>{formatInr(lineSummary.tax)}</strong> • Total Credit: <strong>{formatInr(lineSummary.total)}</strong>.
+            This posts to GL and GSTR-1 Table 9B reversal.
           </p>
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setCreateConfirmOpen(false)}>Back</ErpButton>
-            <ErpButton roleVariant="save" disabled={createMut.isPending} onClick={() => createMut.mutate()}>Confirm & Issue</ErpButton>
+            <ErpButton roleVariant="save" disabled={createMut.isPending} onClick={() => createMut.mutate()}>Confirm &amp; Issue</ErpButton>
           </div>
         </div>
       </ModalFrame>
@@ -576,16 +705,26 @@ export function CreditNotesPage() {
         {editTarget ? (
           <div className="space-y-3 text-xs">
             <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); editMut.mutate(); }}>
+              <FormField label="Reason" icon="tag" htmlFor="ec-rsn">
+                {distinctReasons.length > 0 ? (
+                  <ErpSelect id="ec-rsn" value={editTarget.reasonCode} onChange={(e) => setEditTarget((p) => (p ? { ...p, reasonCode: e.target.value } : p))}>
+                    <option value="">Select Reason...</option>
+                    {distinctReasons.map((r) => <option key={r} value={r}>{formatReason(r)}</option>)}
+                  </ErpSelect>
+                ) : (
+                  <ErpInput id="ec-rsn" value={editTarget.reasonCode} onChange={(e) => setEditTarget((p) => (p ? { ...p, reasonCode: e.target.value } : p))} />
+                )}
+              </FormField>
               <FormField label="Remarks / Notes" htmlFor="ec-nt">
                 <ErpTextarea id="ec-nt" rows={3} value={editTarget.notes} onChange={(e) => setEditTarget((p) => (p ? { ...p, notes: e.target.value } : p))} />
               </FormField>
               <div className="flex flex-wrap justify-between gap-2">
                 {canCancel ? (
-                  <ErpButton roleVariant="warning" size="sm" onClick={() => setReverseMode((v) => !v)}>Cancel & Reissue...</ErpButton>
+                  <ErpButton roleVariant="warning" size="sm" onClick={() => setReverseMode((v) => !v)}>Cancel &amp; Reissue...</ErpButton>
                 ) : <div />}
                 <div className="flex gap-2">
                   <ErpButton roleVariant="ghost" onClick={() => setEditTarget(null)}>Cancel</ErpButton>
-                  <ErpButton type="submit" roleVariant="save" disabled={editMut.isPending}>Save Remarks</ErpButton>
+                  <ErpButton type="submit" roleVariant="save" disabled={editMut.isPending}>Save Changes</ErpButton>
                 </div>
               </div>
             </form>
@@ -627,8 +766,8 @@ export function CreditNotesPage() {
       </ModalFrame>
 
       {previewReturnNo ? <OfficialDocPreviewModal open onClose={() => setPreviewReturnNo(null)} type="SALES_RETURN" docNumber={previewReturnNo} /> : null}
-      {emailCtx ? <EmailDispatchModal open onClose={() => setEmailCtx(null)} entityType="SALES_RETURN" entityId={emailCtx.entityId} referenceNo={emailCtx.returnNo} defaultRecipient={emailCtx.recipient} defaultSubject={`Sales Return ${emailCtx.returnNo} (Credit Note ${emailCtx.note.creditNoteNo})`} defaultBody={`Please find attached Sales Return ${emailCtx.returnNo} for ${formatInr(emailCtx.note.totalAmount ?? 0)}.`} renderType="SALES_RETURN" /> : null}
-      {waCtx ? <WhatsappDispatchModal open onClose={() => setWaCtx(null)} documentType="SALES_RETURN" documentNumber={waCtx.returnNo} documentId={waCtx.docId} defaultPhone={waCtx.phone} defaultMessage={`Sales Return ${waCtx.returnNo} (Credit Note ${waCtx.note.creditNoteNo}) for ${formatInr(waCtx.note.totalAmount ?? 0)}.`} rowVersion={waCtx.rowVersion} /> : null}
+      {emailCtx ? <EmailDispatchModal open onClose={() => setEmailCtx(null)} entityType="SALES_RETURN" entityId={emailCtx.entityId} referenceNo={emailCtx.returnNo} defaultRecipient={emailCtx.recipient} defaultSubject={`Sales Return ${emailCtx.returnNo} (Credit Note ${emailCtx.note.creditNoteNo})`} defaultBody={`Please find attached Sales Return ${emailCtx.returnNo} for ${formatInr(emailCtx.note.totalAmount ?? 0)}.`} renderType="SALES_RETURN" partyName={emailCtx.note.partyName ?? ''} totalAmount={Number(emailCtx.note.totalAmount ?? 0)} statusBadge={emailCtx.note.status} onSent={() => void qc.invalidateQueries({ queryKey: ['credit-notes'] })} /> : null}
+      {waCtx ? <WhatsappDispatchModal open onClose={() => setWaCtx(null)} documentType="SALES_RETURN" documentNumber={waCtx.returnNo} documentId={waCtx.docId} defaultPhone={waCtx.phone} defaultMessage={`Sales Return ${waCtx.returnNo} (Credit Note ${waCtx.note.creditNoteNo}) for ${formatInr(waCtx.note.totalAmount ?? 0)}.`} rowVersion={waCtx.rowVersion} partyName={waCtx.note.partyName ?? ''} totalAmount={Number(waCtx.note.totalAmount ?? 0)} onSent={() => void qc.invalidateQueries({ queryKey: ['credit-notes'] })} /> : null}
       {barcodeNote ? <DispatchBarcodeModal open onClose={() => setBarcodeNote(null)} docNumber={barcodeNote.creditNoteNo ?? ''} partyName={barcodeNote.partyName} /> : null}
     </>
   );

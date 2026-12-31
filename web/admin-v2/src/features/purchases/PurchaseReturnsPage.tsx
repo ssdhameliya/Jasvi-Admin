@@ -18,7 +18,7 @@ import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
-import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
+import { apiRequest } from '../../core/api/httpClient';
 import type { PurchaseDto } from '../../core/api/purchaseTypes';
 import type { ReturnDetailsDto, ReturnPageDto, ReturnRefundRowDto, ReturnSummaryDto } from '../../core/api/salesTypes';
 import { useAuth } from '../../core/auth/permissions';
@@ -31,8 +31,7 @@ import {
 } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
 import { triggerCsvDownload } from '../../core/export/exportCsv';
-import { fetchAllFilteredPages, recordDownloadTransfer } from '../../core/export/exportRegister';
-import { useLookupValues } from '../../core/lookups/useLookups';
+import { fetchAllFilteredPages, openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
 import {
@@ -42,17 +41,17 @@ import {
   WhatsappDispatchModal,
 } from '../sales/components/SalesDialogs';
 import { PostingFlowModal } from '../sales/components/PostingFlowModal';
+import { ReturnRefundModal } from '../sales/components/ReturnRefundModal';
 
-interface MasterLookupItem {
-  lookupValue: string;
-  description?: string;
-  active?: boolean;
-}
+type ReasonMode = 'EDIT' | 'REJECT' | 'REVISION' | 'WITHDRAW';
 
-const ALLOWED_PROOF_EXT = /\.(pdf|png|jpe?g)$/i;
-const MAX_PROOF_BYTES = 25 * 1024 * 1024;
-
-export function PurchaseReturnsPage() {
+export function PurchaseReturnsPage({
+  embedded = false,
+  onOpenLinkedNote,
+}: {
+  embedded?: boolean;
+  onOpenLinkedNote?: (returnNo: string) => void;
+} = {}) {
   const [page, setPage] = useState(1);
   const [preset, setPreset] = useState<QuickDatePreset>('ALL');
   const [customFrom, setCustomFrom] = useState('');
@@ -62,11 +61,9 @@ export function PurchaseReturnsPage() {
   const [statusFilter, setStatusFilter] = useState('');
 
   const [inspectedNo, setInspectedNo] = useState<string | null>(null);
-  const [reasonTarget, setReasonTarget] = useState<{ no: string; mode: 'EDIT' | 'REJECT'; value: string; rowVersion?: number } | null>(null);
+  const [reasonTarget, setReasonTarget] = useState<{ no: string; mode: ReasonMode; value: string; rowVersion?: number; loading?: boolean } | null>(null);
+  const [confirmState, setConfirmState] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
   const [refundTarget, setRefundTarget] = useState<ReturnSummaryDto | null>(null);
-  const [refundType, setRefundType] = useState<'FULL' | 'PARTIAL'>('FULL');
-  const [refundForm, setRefundForm] = useState({ date: todayBusinessIso(), amount: '', mode: '', reference: '', bankAccount: '', refundedParty: '', notes: '' });
-  const [refundFile, setRefundFile] = useState<File | null>(null);
   const [pickPurchaseOpen, setPickPurchaseOpen] = useState(false);
   const [createForPurchase, setCreateForPurchase] = useState<{ invoiceNo: string; partyId: number } | null>(null);
   const [previewNo, setPreviewNo] = useState<string | null>(null);
@@ -76,23 +73,19 @@ export function PurchaseReturnsPage() {
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { session, isAdmin, hasPermission } = useAuth();
+  const { isAdmin, hasPermission, allowedSubSection } = useAuth();
   const { state: settings } = useSettings();
   const { openDeepLink, consumeForView } = useDeepLink();
   const canEdit = isAdmin || hasPermission('PURCHASE.EDIT');
-  const canApprove = isAdmin || hasPermission('PURCHASE.APPROVE');
+  const canApprove = isAdmin || hasPermission('PURCHASE.APPROVE') || hasPermission('PURCHASE_RETURNS.APPROVE');
   const canDelete = isAdmin || hasPermission('PURCHASE.DELETE');
   const canExport = isAdmin || hasPermission('PURCHASE.EXPORT');
-
-  const modesQ = useLookupValues('PAYMENT_MODE');
-  const bankLookupsQ = useQuery({
-    queryKey: ['master', 'lookups', 'BANK_ACCOUNT'],
-    enabled: Boolean(refundTarget),
-    queryFn: async ({ signal }) =>
-      (await apiRequest<MasterLookupItem[]>('/api/master/lookups/by-category-code?code=BANK_ACCOUNT', { signal })).data ?? [],
-  });
+  const canEmail = isAdmin || hasPermission('PURCHASE.EMAIL') || allowedSubSection('PURCHASE', 'EMAIL') || hasPermission('COMMUNICATION.CREATE');
+  const canWhatsapp = isAdmin || hasPermission('PURCHASE.WHATSAPP') || allowedSubSection('PURCHASE', 'WHATSAPP') || canEmail;
+  const canCancelPerm = isAdmin || hasPermission('PURCHASE.CANCEL') || canEdit;
 
   useEffect(() => {
+    if (embedded) return;
     const target = consumeForView('purchase-returns');
     if (target?.reference) {
       setPreset('ALL');
@@ -102,14 +95,7 @@ export function PurchaseReturnsPage() {
       setPage(1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const isCashMode = refundForm.mode.trim().toLowerCase().includes('cash');
-  useEffect(() => {
-    if (refundTarget && !refundForm.mode && modesQ.data?.length) {
-      setRefundForm((p) => ({ ...p, mode: modesQ.data?.[0] ?? '' }));
-    }
-  }, [refundTarget, refundForm.mode, modesQ.data]);
+  }, [consumeForView, embedded]);
 
   const presetRange = resolveDatePreset(preset);
   const fromDate = customFrom || presetRange.from;
@@ -136,12 +122,10 @@ export function PurchaseReturnsPage() {
   });
 
   const refundsQ = useQuery({
-    queryKey: ['returns', 'refunds', refundTarget?.no ?? inspectedNo],
-    enabled: Boolean(refundTarget?.no ?? inspectedNo),
-    queryFn: async ({ signal }) => {
-      const no = refundTarget?.no ?? inspectedNo ?? '';
-      return (await apiRequest<ReturnRefundRowDto[]>(`/api/returns/refund-rows?no=${encodeURIComponent(no)}`, { signal })).data ?? [];
-    },
+    queryKey: ['returns', 'refunds', inspectedNo],
+    enabled: Boolean(inspectedNo),
+    queryFn: async ({ signal }) =>
+      (await apiRequest<ReturnRefundRowDto[]>(`/api/returns/refund-rows?no=${encodeURIComponent(inspectedNo ?? '')}`, { signal })).data ?? [],
   });
 
   const purchasePickQ = useQuery({
@@ -167,46 +151,16 @@ export function PurchaseReturnsPage() {
     onError: (err) => pushToast({ tone: 'danger', title: 'Action Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const refundMut = useMutation({
-    mutationFn: async () => {
-      if (!refundTarget) return undefined;
-      const remaining = Math.max(0, Number(refundTarget.total ?? 0) - Number(refundTarget.refund ?? 0));
-      const amt = Number(refundForm.amount);
-      if (!refundForm.date.trim()) throw new Error('Select a refund date.');
-      if (!refundForm.mode.trim()) throw new Error('Select a payment mode.');
-      if (!Number.isFinite(amt) || amt <= 0) throw new Error('Enter refund amount > 0.');
-      if (amt > remaining + 0.001) throw new Error(`Refund exceeds remaining balance (${formatInr(remaining)}).`);
-      if (!isCashMode && !refundForm.bankAccount.trim()) throw new Error('Select a bank account for non-cash refunds.');
-      if (refundFile && (!ALLOWED_PROOF_EXT.test(refundFile.name) || refundFile.size > MAX_PROOF_BYTES)) {
-        throw new Error('Only PDF, PNG, JPG, JPEG files up to 25 MB are allowed.');
-      }
-      const res = await apiRequest<{ id?: number }>(`/api/returns/record-refund?no=${encodeURIComponent(refundTarget.no)}`, {
-        method: 'POST',
-        body: {
-          date: refundForm.date,
-          amount: amt,
-          mode: refundForm.mode.trim(),
-          reference: refundForm.reference.trim(),
-          bankAccount: isCashMode ? '' : refundForm.bankAccount.trim(),
-          refundedParty: refundForm.refundedParty.trim() || refundTarget.party || '',
-          notes: refundForm.notes.trim(),
-          refundType,
-          createdBy: session?.username ?? 'User',
-        },
-      });
-      if (refundFile && res.data?.id && res.data.id > 0 && !res.staged) {
-        await uploadBinary(`/api/support/return-refunds/${res.data.id}/attachment-file`, refundFile, refundFile.name).catch(() => undefined);
-      }
-      return res;
-    },
-    onSuccess: (res) => {
-      pushToast({ tone: res?.staged ? 'warning' : 'success', title: res?.staged ? 'Refund Staged (HTTP 202)' : 'Refund Recorded' });
-      setRefundTarget(null);
-      setRefundFile(null);
-      invalidateAll();
-    },
-    onError: (err) => pushToast({ tone: 'danger', title: 'Refund Failed', body: err instanceof Error ? err.message : 'Error' }),
-  });
+  const openEditReason = async (r: ReturnSummaryDto) => {
+    setReasonTarget({ no: r.no, mode: 'EDIT', value: r.reason ?? '', loading: true });
+    try {
+      const det = await apiRequest<ReturnDetailsDto>(`/api/returns/details?no=${encodeURIComponent(r.no)}`);
+      setReasonTarget({ no: r.no, mode: 'EDIT', value: det.data?.lines?.[0]?.reason ?? r.reason ?? '', rowVersion: det.data?.rowVersion ?? 0, loading: false });
+    } catch (err) {
+      setReasonTarget(null);
+      pushToast({ tone: 'danger', title: 'Could not load return details', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
 
   const openEmailFlow = async (r: ReturnSummaryDto) => {
     const enc = encodeURIComponent(r.no);
@@ -261,49 +215,50 @@ export function PurchaseReturnsPage() {
     const up = (r.status ?? '').toUpperCase();
     const isPending = up.includes('PENDING');
     const isApproved = up === 'APPROVED';
-    const remaining = Math.max(0, Number(r.total ?? 0) - Number(r.refund ?? 0));
+    const isInactive = up.includes('CANCEL') || up.includes('REJECT') || up.includes('DELETE');
+    const refundAmt = Number(r.refund ?? 0);
+    const totalAmt = Number(r.total ?? 0);
+    const remaining = Math.max(0, totalAmt - refundAmt);
+    const hasRefundActivity = refundAmt > 0.009 || (r.refundStatus ?? '').toUpperCase().includes('PARTIAL') || (r.refundStatus ?? '').toUpperCase().includes('REFUNDED');
+    const canQuickApply = isApproved && remaining > 0.009 && canEdit;
+    const canCancel = (isPending || isApproved) && refundAmt <= 0.0001;
     const enc = encodeURIComponent(r.no);
     return [
       { id: 'view', label: 'Inspect Return', icon: 'view', onSelect: () => setInspectedNo(r.no) },
       { id: 'posting', label: 'View Posting Flow (GL/Stock/GST)', icon: 'ledger', onSelect: () => setPostingNo(r.no) },
-      { id: 'pdf', label: 'Official PDF', icon: 'pdf', onSelect: () => setPreviewNo(r.no) },
-      { id: 'excel', label: 'Download Excel', icon: 'excel', onSelect: () => void downloadOfficialDocument('PURCHASE_RETURN', r.no, 'XLSX') },
-      { id: 'email', label: 'Send Email', icon: 'email', onSelect: () => void openEmailFlow(r) },
-      { id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp', onSelect: () => void openWaFlow(r) },
+      { id: 'audit', label: 'Audit Trail', icon: 'audit', onSelect: () => openDeepLink({ moduleKey: 'AUDIT', reference: r.no, source: 'Purchase Returns' }) },
+      ...(canEdit && !isInactive ? [{ id: 'reason', label: 'Edit Reason', icon: 'edit' as const, onSelect: () => void openEditReason(r) }] : []),
+      ...(r.invoice ? [{ id: 'orig', label: 'View Original Purchase', icon: 'purchase' as const, onSelect: () => openDeepLink({ moduleKey: 'PURCHASE', reference: r.invoice, source: 'Purchase Returns' }) }] : []),
+      ...(isApproved && onOpenLinkedNote ? [{ id: 'dn', label: 'View Linked Debit Note', icon: 'wallet' as const, onSelect: () => onOpenLinkedNote(r.no) }] : []),
       ...(isPending && canApprove
         ? [
-            { id: 'app', label: 'Approve', icon: 'approve' as const, dividerBefore: true, onSelect: () => actionMut.mutate({ url: `/api/returns/approve-by-no?no=${enc}`, method: 'POST' }) },
-            { id: 'rej', label: 'Reject', icon: 'reject' as const, onSelect: () => setReasonTarget({ no: r.no, mode: 'REJECT', value: '' }) },
+            { id: 'app', label: 'Approve Return', icon: 'approve' as const, dividerBefore: true, onSelect: () => setConfirmState({ title: 'Approve Purchase Return', message: `Approve ${r.no}? Stock and debit note postings will apply.`, onConfirm: () => actionMut.mutate({ url: `/api/returns/approve-by-no?no=${enc}`, method: 'POST' }) }) },
+            { id: 'rej', label: 'Reject Return', icon: 'reject' as const, onSelect: () => setReasonTarget({ no: r.no, mode: 'REJECT', value: '' }) },
+            { id: 'rev', label: 'Return for Revision', icon: 'return' as const, onSelect: () => setReasonTarget({ no: r.no, mode: 'REVISION', value: '' }) },
           ]
         : []),
-      ...(isApproved && remaining > 0.009
-        ? [{
-            id: 'refund',
-            label: 'Record Refund',
-            icon: 'payment' as const,
-            dividerBefore: true,
-            onSelect: () => {
-              setRefundType('FULL');
-              setRefundForm({ date: todayBusinessIso(), amount: remaining.toFixed(2), mode: modesQ.data?.[0] ?? '', reference: '', bankAccount: '', refundedParty: r.party ?? '', notes: '' });
-              setRefundTarget(r);
-            },
-          }]
+      ...(isPending && canEdit
+        ? [{ id: 'wd', label: 'Withdraw Return', icon: 'cancel' as const, onSelect: () => setReasonTarget({ no: r.no, mode: 'WITHDRAW', value: '' }) }]
         : []),
-      {
-        id: 'cancel',
-        label: 'Cancel Return',
-        icon: 'cancel',
-        dividerBefore: true,
-        disabled: !canEdit || up === 'CANCELLED',
-        onSelect: () => { if (window.confirm(`Cancel Purchase Return ${r.no}?`)) actionMut.mutate({ url: `/api/returns/cancel-by-no?no=${enc}&sales=false`, method: 'POST' }); },
-      },
-      {
-        id: 'del',
-        label: 'Delete Return',
-        icon: 'delete',
-        disabled: !canDelete || isApproved,
-        onSelect: () => { if (window.confirm(`Delete Purchase Return ${r.no}?`)) actionMut.mutate({ url: `/api/returns/delete-by-no?no=${enc}&sales=false`, method: 'DELETE' }); },
-      },
+      ...(isApproved && canEdit && remaining > 0.009
+        ? [{ id: 'refund', label: 'Record Refund', icon: 'payment' as const, dividerBefore: true, onSelect: () => setRefundTarget(r) }]
+        : []),
+      ...(hasRefundActivity
+        ? [{ id: 'hist', label: 'View Payments & Refunds', icon: 'wallet' as const, onSelect: () => setRefundTarget(r) }]
+        : []),
+      ...(canQuickApply
+        ? [{ id: 'qa', label: 'Quick Apply (Offset Bills)', icon: 'transfer' as const, onSelect: () => setConfirmState({ title: 'Quick Apply Debit Note / Return', message: `Apply ${r.no} (${formatInr(remaining)}) to outstanding supplier bills in FIFO order?`, onConfirm: () => actionMut.mutate({ url: `/api/returns/quick-apply-by-no?no=${enc}`, method: 'POST' }) }) }]
+        : []),
+      { id: 'pdf', label: 'Print / PDF', icon: 'pdf', dividerBefore: true, onSelect: () => setPreviewNo(r.no) },
+      { id: 'excel', label: 'View / Download Excel', icon: 'excel', onSelect: () => void downloadOfficialDocument('PURCHASE_RETURN', r.no, 'XLSX').catch((e) => pushToast({ tone: 'danger', title: 'Excel Failed', body: String(e) })) },
+      ...(canEmail ? [{ id: 'email', label: 'Send Email', icon: 'email' as const, onSelect: () => void openEmailFlow(r) }] : []),
+      ...(canWhatsapp ? [{ id: 'wa', label: 'Send WhatsApp', icon: 'whatsapp' as const, onSelect: () => void openWaFlow(r) }] : []),
+      ...(canCancel && canCancelPerm
+        ? [{ id: 'cancel', label: 'Cancel Return', icon: 'cancel' as const, dividerBefore: true, onSelect: () => setConfirmState({ title: 'Cancel Purchase Return', message: `Cancel ${r.no} and reverse its stock movement?`, onConfirm: () => actionMut.mutate({ url: `/api/returns/cancel-by-no?no=${enc}&sales=false`, method: 'POST' }) }) }]
+        : []),
+      ...(canDelete && canCancel
+        ? [{ id: 'del', label: 'Delete Return', icon: 'delete' as const, onSelect: () => setConfirmState({ title: 'Delete Purchase Return', message: `Delete ${r.no}? Audit record will be retained as DELETED and active stock movement reversed.`, onConfirm: () => actionMut.mutate({ url: `/api/returns/delete-by-no?no=${enc}&sales=false`, method: 'DELETE' }) }) }]
+        : []),
     ];
   };
 
@@ -329,7 +284,7 @@ export function PurchaseReturnsPage() {
       { id: 'actions', header: 'Actions', cell: ({ row }) => <ActionMenu items={buildActions(row.original)} />, meta: { align: 'center' } },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [canApprove, canEdit, canDelete, modesQ.data]
+    [canApprove, canEdit, canDelete, canEmail, canWhatsapp, canCancelPerm, onOpenLinkedNote]
   );
 
   const exportAllCsv = async () => {
@@ -356,51 +311,95 @@ export function PurchaseReturnsPage() {
     }
   };
 
+  const exportAllPdf = async () => {
+    try {
+      const all = await fetchAllFilteredPages<ReturnSummaryDto>((idx, size) => {
+        const p = new URLSearchParams({ type: 'PURCHASE RETURN', page: String(idx), size: String(size) });
+        if (q.trim()) p.set('q', q.trim());
+        if (partyFilter) p.set('party', partyFilter);
+        if (statusFilter) p.set('status', statusFilter);
+        if (fromDate) p.set('from', fromDate);
+        if (toDate) p.set('to', toDate);
+        return `/api/returns/page?${p.toString()}`;
+      });
+      openPrintableRegisterPdf({
+        title: 'Purchase Return Register',
+        companyName: settings.companyName,
+        subtitle: `${fromDate || 'All'} to ${toDate || 'Today'}`,
+        headers: ['Return No.', 'Date', 'Purchase No.', 'Supplier', 'Total (₹)', 'Refund (₹)', 'Status', 'Refund Status'],
+        rows: all.map((r) => [r.no, formatBusinessDate(r.date), r.invoice ?? '', r.party ?? '', formatInr(r.total ?? 0), formatInr(r.refund ?? 0), r.status ?? '', r.refundStatus ?? '']),
+        moduleName: 'PURCHASE_RETURN',
+      });
+    } catch (err) {
+      pushToast({ tone: 'danger', title: 'PDF Export Failed', body: err instanceof Error ? err.message : 'Error' });
+    }
+  };
+
   const det = detailQ.data;
-  const bankOptions = (bankLookupsQ.data ?? []).filter((b) => b.active !== false && b.lookupValue?.trim()).map((b) => b.description?.trim() ? `${b.lookupValue.trim()} - ${b.description.trim()}` : b.lookupValue.trim());
+  const filterBar = (
+    <div className="space-y-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+        <ErpInput placeholder="Search return, purchase or supplier..." value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+        <ErpSelect value={partyFilter} onChange={(e) => { setPartyFilter(e.target.value); setPage(1); }}>
+          <option value="">All Suppliers</option>
+          {(query.data?.parties ?? []).map((p) => <option key={p} value={p}>{p}</option>)}
+        </ErpSelect>
+        <ErpDatePicker value={customFrom} onChange={(v) => { setCustomFrom(v); setPage(1); }} />
+        <ErpDatePicker value={customTo} onChange={(v) => { setCustomTo(v); setPage(1); }} />
+        <ErpSelect value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+          <option value="">All Statuses</option>
+          <option value="PENDING APPROVAL">PENDING APPROVAL</option>
+          <option value="APPROVED">APPROVED</option>
+          <option value="REJECTED">REJECTED</option>
+          <option value="CANCELLED">CANCELLED</option>
+        </ErpSelect>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <QuickDatePresetsBar value={preset} onChange={(p) => { setPreset(p); setCustomFrom(''); setCustomTo(''); setPage(1); }} />
+        <div className="flex gap-2">
+          {!embedded ? <ExportMenu disabled={!canExport} onExportExcel={canExport ? () => void exportAllCsv() : undefined} onExportPdf={canExport ? () => void exportAllPdf() : undefined} /> : null}
+          <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setPreset('ALL'); setCustomFrom(''); setCustomTo(''); setQ(''); setPartyFilter(''); setStatusFilter(''); setPage(1); }}>Reset</ErpButton>
+        </div>
+      </div>
+    </div>
+  );
+
+  const tableEl = (
+    <ErpDataTable data={rows} columns={columns} isLoading={query.isLoading} onRowClick={(r) => setInspectedNo(r.no)} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} hideCsvButton onExportCsv={() => void exportAllCsv()} emptyMessage="No purchase returns found." />
+  );
+
+  const reasonTitle =
+    reasonTarget?.mode === 'EDIT'
+      ? `Edit Reason — ${reasonTarget.no}`
+      : reasonTarget?.mode === 'REVISION'
+        ? `Return for Revision — ${reasonTarget.no}`
+        : reasonTarget?.mode === 'WITHDRAW'
+          ? `Withdraw Return — ${reasonTarget.no}`
+          : `Reject Return — ${reasonTarget?.no ?? ''}`;
 
   return (
     <>
-      <RegisterPageTemplate
-        title="Purchase Return Register"
-        subtitle="Manage supplier returns, debit notes and refunds"
-        icon="return"
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setPickPurchaseOpen(true)}>Create Purchase Return</ErpButton>
-            <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
-          </div>
-        }
-        kpis={<KpiCardRow items={kpis} />}
-        filters={
-          <div className="space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-              <ErpInput placeholder="Search return, purchase or supplier..." value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
-              <ErpSelect value={partyFilter} onChange={(e) => { setPartyFilter(e.target.value); setPage(1); }}>
-                <option value="">All Suppliers</option>
-                {(query.data?.parties ?? []).map((p) => <option key={p} value={p}>{p}</option>)}
-              </ErpSelect>
-              <ErpDatePicker value={customFrom} onChange={(v) => { setCustomFrom(v); setPage(1); }} />
-              <ErpDatePicker value={customTo} onChange={(v) => { setCustomTo(v); setPage(1); }} />
-              <ErpSelect value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
-                <option value="">All Statuses</option>
-                <option value="PENDING APPROVAL">PENDING APPROVAL</option>
-                <option value="APPROVED">APPROVED</option>
-                <option value="REJECTED">REJECTED</option>
-                <option value="CANCELLED">CANCELLED</option>
-              </ErpSelect>
+      {embedded ? (
+        <div className="space-y-3">
+          {filterBar}
+          {tableEl}
+        </div>
+      ) : (
+        <RegisterPageTemplate
+          title="Purchase Return Register"
+          subtitle="Manage supplier returns, debit notes and refunds"
+          icon="return"
+          actions={
+            <div className="flex flex-wrap gap-2">
+              {canEdit ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setPickPurchaseOpen(true)}>Create Purchase Return</ErpButton> : null}
+              <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <QuickDatePresetsBar value={preset} onChange={(p) => { setPreset(p); setCustomFrom(''); setCustomTo(''); setPage(1); }} />
-              <div className="flex gap-2">
-                <ExportMenu disabled={!canExport} onExportExcel={canExport ? () => void exportAllCsv() : undefined} />
-                <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setPreset('ALL'); setCustomFrom(''); setCustomTo(''); setQ(''); setPartyFilter(''); setStatusFilter(''); setPage(1); }}>Reset</ErpButton>
-              </div>
-            </div>
-          </div>
-        }
-        table={<ErpDataTable data={rows} columns={columns} isLoading={query.isLoading} onRowClick={(r) => setInspectedNo(r.no)} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} hideCsvButton onExportCsv={() => void exportAllCsv()} emptyMessage="No purchase returns found." />}
-      />
+          }
+          kpis={<KpiCardRow items={kpis} />}
+          filters={filterBar}
+          table={tableEl}
+        />
+      )}
 
       {inspectedNo ? (
         <DocumentInspectionModal
@@ -439,18 +438,23 @@ export function PurchaseReturnsPage() {
                   {(refundsQ.data ?? []).map((rf) => (
                     <div key={rf.id} className="erp-card p-3 flex flex-wrap justify-between gap-2">
                       <div><strong className="erp-mono">{rf.reference || `RF-${rf.id}`}</strong> • {formatBusinessDate(rf.date)} • {rf.mode}</div>
-                      <div className="flex items-center gap-2">
-                        <strong className="erp-mono erp-fg-success">{formatInr(rf.amount ?? 0)}</strong>
-                        {rf.attachment ? (
-                          <ErpButton size="sm" roleVariant="view" icon="attachment" onClick={async () => {
-                            const res = await fetchAuthenticatedBlob(`/api/support/return-refunds/${rf.id}/attachment-file`, rf.attachment || 'proof');
-                            window.open(res.blobUrl, '_blank', 'noopener');
-                          }}>Proof</ErpButton>
-                        ) : null}
-                      </div>
+                      <strong className="erp-mono erp-fg-success">{formatInr(rf.amount ?? 0)}</strong>
                     </div>
                   ))}
                   {!(refundsQ.data?.length) ? <div className="erp-fg-neutral">No refunds recorded yet.</div> : null}
+                  <div className="flex justify-end pt-1">
+                    <ErpButton
+                      size="sm"
+                      roleVariant="save"
+                      icon="payment"
+                      onClick={() => {
+                        const match = (query.data?.rows ?? []).find((x) => x.no === inspectedNo);
+                        if (match) setRefundTarget(match);
+                      }}
+                    >
+                      Open Full Refund Workspace
+                    </ErpButton>
+                  </div>
                 </div>
               ),
             },
@@ -481,16 +485,15 @@ export function PurchaseReturnsPage() {
             const isPending = st.includes('PENDING');
             const isCancelled = st.includes('CANCEL') || st.includes('REJECT');
             const isApproved = st === 'APPROVED' || st.includes('SETTLED') || st.includes('PARTIAL');
-            const canSendEmail = isAdmin || hasPermission('PURCHASE.EMAIL') || hasPermission('COMMUNICATION.CREATE');
-            const canSendWa = isAdmin || hasPermission('PURCHASE.WHATSAPP') || canSendEmail;
             return [
-              { id: 'edit', label: 'Edit Reason', icon: 'edit' as const, roleVariant: 'edit' as const, disabled: !canEdit || isCancelled, onClick: () => setReasonTarget({ no: inspectedNo, mode: 'EDIT', value: det?.lines?.[0]?.reason ?? '', rowVersion: det?.rowVersion }) },
+              { id: 'edit', label: 'Edit Reason', icon: 'edit' as const, roleVariant: 'edit' as const, disabled: !canEdit || isCancelled || !rowMatch, onClick: () => { if (rowMatch) void openEditReason(rowMatch); } },
               { id: 'orig', label: det?.invoice ? `Original Purchase (${det.invoice})` : 'Original Purchase', icon: 'purchase' as const, roleVariant: 'secondary' as const, disabled: !det?.invoice, onClick: () => openDeepLink({ moduleKey: 'PURCHASE', reference: det?.invoice, source: 'Purchase Return Inspector' }) },
-              { id: 'refund', label: 'Record Refund', icon: 'payment' as const, roleVariant: 'save' as const, disabled: !canEdit || !isApproved || !rowMatch, onClick: () => { if (rowMatch) setRefundTarget(rowMatch); } },
+              { id: 'refund', label: 'Refund Workspace', icon: 'payment' as const, roleVariant: 'save' as const, disabled: !isApproved || !rowMatch, onClick: () => { if (rowMatch) setRefundTarget(rowMatch); } },
               { id: 'pdf', label: 'Official PDF', icon: 'pdf' as const, roleVariant: 'export' as const, onClick: () => setPreviewNo(inspectedNo) },
-              { id: 'email', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, disabled: !canSendEmail || !rowMatch, onClick: () => { if (rowMatch) void openEmailFlow(rowMatch); } },
-              { id: 'wa', label: 'WhatsApp', icon: 'whatsapp' as const, roleVariant: 'save' as const, disabled: !canSendWa || !rowMatch, onClick: () => { if (rowMatch) void openWaFlow(rowMatch); } },
+              { id: 'email', label: 'Email', icon: 'email' as const, roleVariant: 'comms' as const, disabled: !canEmail || !rowMatch, onClick: () => { if (rowMatch) void openEmailFlow(rowMatch); } },
+              { id: 'wa', label: 'WhatsApp', icon: 'whatsapp' as const, roleVariant: 'save' as const, disabled: !canWhatsapp || !rowMatch, onClick: () => { if (rowMatch) void openWaFlow(rowMatch); } },
               { id: 'posting', label: 'View Posting Flow', icon: 'ledger' as const, roleVariant: 'primary' as const, onClick: () => setPostingNo(inspectedNo) },
+              { id: 'audit', label: 'Audit Trail', icon: 'audit' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'AUDIT', reference: inspectedNo, source: 'Purchase Return Inspector' }) },
               { id: 'eway', label: 'E-Way Bill Center', icon: 'challan' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'COMPLIANCE', reference: inspectedNo, source: 'Purchase Return Inspector' }) },
               ...(isPending ? [
                 { id: 'app', label: 'Approve Return', icon: 'approve' as const, roleVariant: 'approve' as const, disabled: !canApprove, onClick: () => actionMut.mutate({ url: `/api/returns/approve-by-no?no=${encodeURIComponent(inspectedNo)}`, method: 'POST' }) },
@@ -518,30 +521,56 @@ export function PurchaseReturnsPage() {
         <CreateSalesReturnModal open returnType="PURCHASE RETURN" invoiceNo={createForPurchase.invoiceNo} partyId={createForPurchase.partyId} onCreated={() => invalidateAll()} onClose={() => setCreateForPurchase(null)} />
       ) : null}
 
-      <ModalFrame open={Boolean(refundTarget)} title={`Record Supplier Refund — ${refundTarget?.no ?? ''}`} icon="payment" onClose={() => setRefundTarget(null)}>
-        <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); refundMut.mutate(); }}>
-          <div className="flex gap-2">
-            <ErpButton size="sm" roleVariant={refundType === 'FULL' ? 'primary' : 'ghost'} onClick={() => setRefundType('FULL')}>Full</ErpButton>
-            <ErpButton size="sm" roleVariant={refundType === 'PARTIAL' ? 'primary' : 'ghost'} onClick={() => setRefundType('PARTIAL')}>Partial</ErpButton>
+      <ReturnRefundModal
+        open={Boolean(refundTarget)}
+        returnType="PURCHASE RETURN"
+        returnRow={refundTarget}
+        onClose={() => setRefundTarget(null)}
+        onUpdated={invalidateAll}
+      />
+
+      <ModalFrame open={Boolean(reasonTarget)} title={reasonTitle} icon={reasonTarget?.mode === 'EDIT' ? 'edit' : 'reject'} onClose={() => setReasonTarget(null)}>
+        <form
+          className="space-y-3"
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (!reasonTarget) return;
+            const trimmed = reasonTarget.value.trim();
+            if (!trimmed) {
+              pushToast({ tone: 'warning', title: 'Reason Required', body: 'Please enter a non-blank reason.' });
+              return;
+            }
+            const enc = encodeURIComponent(reasonTarget.no);
+            const val = encodeURIComponent(trimmed);
+            if (reasonTarget.mode === 'EDIT') {
+              actionMut.mutate({ url: `/api/returns/update-by-no?no=${enc}`, method: 'PUT', body: { field: 'reason', value: trimmed, expectedRowVersion: reasonTarget.rowVersion ?? 0 } });
+            } else if (reasonTarget.mode === 'REVISION') {
+              actionMut.mutate({ url: `/api/returns/return-revision-by-no?no=${enc}&reason=${val}`, method: 'POST' });
+            } else if (reasonTarget.mode === 'WITHDRAW') {
+              actionMut.mutate({ url: `/api/returns/withdraw-by-no?no=${enc}&reason=${val}`, method: 'POST' });
+            } else {
+              actionMut.mutate({ url: `/api/returns/reject-by-no?no=${enc}&reason=${val}`, method: 'POST' });
+            }
+          }}
+        >
+          <FormField label="Reason / Remark" required htmlFor="prr-rsn">
+            <ErpTextarea id="prr-rsn" rows={3} disabled={reasonTarget?.loading} value={reasonTarget?.value ?? ''} onChange={(e) => setReasonTarget((p) => (p ? { ...p, value: e.target.value } : null))} />
+          </FormField>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={() => setReasonTarget(null)}>Cancel</ErpButton>
+            <ErpButton type="submit" roleVariant={reasonTarget?.mode === 'EDIT' ? 'save' : 'reject'} disabled={actionMut.isPending || reasonTarget?.loading}>Submit</ErpButton>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FormField label="Date" required htmlFor="prf-dt"><ErpDatePicker id="prf-dt" value={refundForm.date} onChange={(v) => setRefundForm((p) => ({ ...p, date: v }))} /></FormField>
-            <FormField label="Amount (₹)" required htmlFor="prf-amt"><ErpInput id="prf-amt" type="number" step="0.01" value={refundForm.amount} onChange={(e) => setRefundForm((p) => ({ ...p, amount: e.target.value }))} /></FormField>
-            <FormField label="Payment Mode" required htmlFor="prf-md"><ErpSelect id="prf-md" value={refundForm.mode} onChange={(e) => setRefundForm((p) => ({ ...p, mode: e.target.value }))}>{(modesQ.data ?? []).map((md) => <option key={md} value={md}>{md}</option>)}</ErpSelect></FormField>
-            <FormField label="Bank Account" required={!isCashMode} htmlFor="prf-bk"><ErpSelect id="prf-bk" disabled={isCashMode} value={refundForm.bankAccount} onChange={(e) => setRefundForm((p) => ({ ...p, bankAccount: e.target.value }))}><option value="">{isCashMode ? 'N/A (Cash)' : 'Select Bank...'}</option>{bankOptions.map((b) => <option key={b} value={b}>{b}</option>)}</ErpSelect></FormField>
-          </div>
-          <FormField label="Reference / UTR" htmlFor="prf-ref"><ErpInput id="prf-ref" value={refundForm.reference} onChange={(e) => setRefundForm((p) => ({ ...p, reference: e.target.value }))} /></FormField>
-          <FormField label="Notes" htmlFor="prf-nt"><ErpTextarea id="prf-nt" rows={2} value={refundForm.notes} onChange={(e) => setRefundForm((p) => ({ ...p, notes: e.target.value }))} /></FormField>
-          <FormField label="Proof File (PDF/PNG/JPG)" htmlFor="prf-file"><ErpInput id="prf-file" type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(e) => setRefundFile(e.target.files?.[0] ?? null)} /></FormField>
-          <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setRefundTarget(null)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="save" disabled={refundMut.isPending}>Save Refund</ErpButton></div>
         </form>
       </ModalFrame>
 
-      <ModalFrame open={Boolean(reasonTarget)} title={`Reject Return — ${reasonTarget?.no ?? ''}`} icon="reject" onClose={() => setReasonTarget(null)}>
-        <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); if (reasonTarget) actionMut.mutate({ url: `/api/returns/reject-by-no?no=${encodeURIComponent(reasonTarget.no)}&reason=${encodeURIComponent(reasonTarget.value)}`, method: 'POST' }); }}>
-          <FormField label="Reason" required htmlFor="prr-rsn"><ErpInput id="prr-rsn" value={reasonTarget?.value ?? ''} onChange={(e) => setReasonTarget((p) => (p ? { ...p, value: e.target.value } : null))} /></FormField>
-          <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setReasonTarget(null)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="reject">Confirm Reject</ErpButton></div>
-        </form>
+      <ModalFrame open={Boolean(confirmState)} title={confirmState?.title ?? 'Confirm'} icon="warning" onClose={() => setConfirmState(null)}>
+        <div className="space-y-3 text-xs">
+          <p className="m-0">{confirmState?.message}</p>
+          <div className="flex justify-end gap-2">
+            <ErpButton roleVariant="ghost" onClick={() => setConfirmState(null)}>Cancel</ErpButton>
+            <ErpButton roleVariant="approve" onClick={() => { const fn = confirmState?.onConfirm; setConfirmState(null); fn?.(); }}>Confirm</ErpButton>
+          </div>
+        </div>
       </ModalFrame>
 
       {previewNo ? <OfficialDocPreviewModal open type="PURCHASE_RETURN" docNumber={previewNo} onClose={() => setPreviewNo(null)} /> : null}
@@ -556,6 +585,12 @@ export function PurchaseReturnsPage() {
           defaultRecipient={emailCtx.recipient}
           defaultSubject={`Purchase Return ${emailCtx.row.no} — ${settings.companyName}`}
           defaultBody={`Dear ${emailCtx.row.party || 'Supplier'},\n\nPlease find attached Purchase Return ${emailCtx.row.no} for ${formatInr(emailCtx.row.total ?? 0)}.\n\nRegards,\n${settings.companyName}`}
+          partyType="SUPPLIER"
+          partyName={emailCtx.row.party ?? ''}
+          totalAmount={Number(emailCtx.row.total ?? 0)}
+          statusBadge={emailCtx.row.status}
+          documentDate={emailCtx.row.date}
+          onSent={() => void qc.invalidateQueries({ queryKey: ['returns'] })}
           onClose={() => setEmailCtx(null)}
         />
       ) : null}
@@ -568,6 +603,10 @@ export function PurchaseReturnsPage() {
           defaultPhone={waCtx.phone}
           defaultMessage={`Purchase Return ${waCtx.row.no} from ${settings.companyName} for ${formatInr(waCtx.row.total ?? 0)}.`}
           rowVersion={waCtx.rowVersion}
+          partyName={waCtx.row.party ?? ''}
+          totalAmount={Number(waCtx.row.total ?? 0)}
+          documentDate={waCtx.row.date}
+          onSent={() => void qc.invalidateQueries({ queryKey: ['returns'] })}
           onClose={() => setWaCtx(null)}
         />
       ) : null}

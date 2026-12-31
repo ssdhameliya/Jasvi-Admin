@@ -170,9 +170,30 @@ export function AgingAnalysisView() {
           <ErpButton size="sm" roleVariant={reportType === 'DEBTOR' ? 'primary' : 'ghost'} onClick={() => setReportType('DEBTOR')}>Receivables (AR)</ErpButton>
           <ErpButton size="sm" roleVariant={reportType === 'CREDITOR' ? 'primary' : 'ghost'} onClick={() => setReportType('CREDITOR')}>Payables (AP)</ErpButton>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <ErpDatePicker value={asOfDate} onChange={setAsOfDate} />
           <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void agingQ.refetch()}>Recalculate</ErpButton>
+          {reportType === 'DEBTOR' ? (
+            <ErpButton
+              size="sm"
+              roleVariant="comms"
+              icon="email"
+              disabled={remindMut.isPending || rows.filter((r) => (r.bucket31To60 ?? 0) + (r.bucket61To90 ?? 0) + (r.bucket90Plus ?? 0) > 0).length === 0}
+              onClick={async () => {
+                const overdue = rows.filter((r) => (r.bucket31To60 ?? 0) + (r.bucket61To90 ?? 0) + (r.bucket90Plus ?? 0) > 0);
+                let ok = 0;
+                for (const p of overdue) {
+                  try {
+                    await apiRequest(`/api/aging/remind/${p.partyId}?user=${encodeURIComponent(session?.username ?? 'system')}`, { method: 'POST' });
+                    ok += 1;
+                  } catch { /* continue remaining */ }
+                }
+                pushToast({ tone: 'info', title: `Logged ${ok}/${overdue.length} Overdue Reminders`, body: 'Recorded in Audit Trail — use Email/WhatsApp or Reminder Center to dispatch statements.' });
+              }}
+            >
+              Log Overdue ({rows.filter((r) => (r.bucket31To60 ?? 0) + (r.bucket61To90 ?? 0) + (r.bucket90Plus ?? 0) > 0).length})
+            </ErpButton>
+          ) : null}
           <ExportMenu onExportExcel={exportCsv} onExportPdf={exportPdf} />
         </div>
       </div>
