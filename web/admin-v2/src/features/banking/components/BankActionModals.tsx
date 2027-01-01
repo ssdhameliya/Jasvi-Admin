@@ -1317,10 +1317,10 @@ export function GlMappingModal({
   });
 
   const glAccountsQ = useQuery({
-    queryKey: ['financial', 'accounts', 'bank-102x'],
+    queryKey: ['accounting', 'accounts', 'bank-102x'],
     enabled: open,
     queryFn: async ({ signal }) => {
-      const res = await apiRequest<GlAccountRow[]>('/api/financial/accounts', { signal });
+      const res = await apiRequest<GlAccountRow[]>('/api/accounting/accounts', { signal });
       const rows = Array.isArray(res.data) ? res.data : [];
       return rows.filter((a) => String(a.accountCode ?? '').startsWith('102') || String(a.accountSubtype ?? '').toUpperCase() === 'BANK');
     },

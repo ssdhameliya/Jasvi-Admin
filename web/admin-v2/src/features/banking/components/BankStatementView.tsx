@@ -1702,14 +1702,21 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
       {/* Run Rules Confirmation Modal */}
       <ModalFrame open={confirmRunRulesOpen} size="sm" title="Run Active Smart Rules" icon="reconcile" onClose={() => setConfirmRunRulesOpen(false)}>
         <div className="space-y-3 text-xs">
-          <p className="m-0">Evaluate and apply all active Smart Bank Rules on <strong>{activeBatch ? (activeBatch.statementReference || `#${activeBatch.id}`) : 'All Consolidated Statements'}</strong>?</p>
+          {selectedImportId ? (
+            <p className="m-0">Evaluate and apply all active Smart Bank Rules on <strong>{activeBatch ? (activeBatch.statementReference || `#${activeBatch.id}`) : `Batch #${selectedImportId}`}</strong>?</p>
+          ) : (
+            <p className="m-0 erp-fg-warning font-semibold">Select a specific imported statement batch first — the server runs Smart Rules per statement batch.</p>
+          )}
           <div className="flex justify-end gap-2">
             <ErpButton roleVariant="ghost" onClick={() => setConfirmRunRulesOpen(false)}>Cancel</ErpButton>
             <ErpButton
               roleVariant="primary"
               icon="reconcile"
-              disabled={actionMut.isPending}
-              onClick={() => actionMut.mutate({ url: selectedImportId ? `/api/bank-statements/imports/${selectedImportId}/rules/apply?user=${encodeURIComponent(actor)}` : `/api/bank-statements/accounts/rules/apply?user=${encodeURIComponent(actor)}` })}
+              disabled={actionMut.isPending || !selectedImportId}
+              onClick={() => {
+                if (!selectedImportId) return;
+                actionMut.mutate({ url: `/api/bank-statements/imports/${selectedImportId}/rules/apply?user=${encodeURIComponent(actor)}` });
+              }}
             >
               Confirm &amp; Run Rules
             </ErpButton>
