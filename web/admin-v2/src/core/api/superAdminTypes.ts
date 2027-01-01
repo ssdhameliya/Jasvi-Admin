@@ -127,6 +127,7 @@ export interface ClientUserActivityRow {
   session_count?: number;
   is_locked?: boolean | number;
   is_user_active?: boolean | number;
+  client_platform?: string;
 }
 
 export interface WorkstationRow {

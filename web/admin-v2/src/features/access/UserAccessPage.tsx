@@ -81,6 +81,7 @@ interface UserRow {
   companyName?: string;
   companyCode?: string;
   mobileAccessEnabled?: boolean;
+  webAccessEnabled?: boolean;
   rowVersion?: number;
 }
 
@@ -279,6 +280,7 @@ export function UserAccessPage() {
           companyName: u.companyName ?? '',
           companyCode: u.companyCode ?? '',
           mobileAccessEnabled: u.mobileAccessEnabled ?? true,
+          webAccessEnabled: u.webAccessEnabled ?? true,
           rowVersion: u.rowVersion ?? 0,
         },
       });
@@ -428,6 +430,7 @@ export function UserAccessPage() {
       { accessorKey: 'lastLogin', header: 'Last Login', cell: ({ row }) => (row.original.lastLogin ? formatBusinessDateTime(row.original.lastLogin) : '—') },
       { accessorKey: 'mfaStatus', header: 'MFA', cell: ({ row }) => <StatusBadge status={row.original.mfaStatus || (row.original.mfaEnabled ? 'ACTIVE' : 'OFF')} tone={row.original.mfaEnabled ? 'success' : 'neutral'} />, meta: { align: 'center' } },
       { accessorKey: 'mobileAccessEnabled', header: 'Mobile', cell: ({ row }) => <StatusBadge status={row.original.mobileAccessEnabled === false ? 'BLOCKED' : 'ON'} tone={row.original.mobileAccessEnabled === false ? 'danger' : 'teal'} />, meta: { align: 'center' } },
+      { accessorKey: 'webAccessEnabled', header: 'Web Admin', cell: ({ row }) => <StatusBadge status={row.original.webAccessEnabled === false ? 'BLOCKED' : 'ON'} tone={row.original.webAccessEnabled === false ? 'danger' : 'info'} />, meta: { align: 'center' } },
       {
         id: 'status',
         header: 'Status',
@@ -552,8 +555,8 @@ export function UserAccessPage() {
   }, [rawPerms, matrixDraft, matrixBaseline]);
 
   const exportUsers = (fmt: 'XLSX' | 'CSV' | 'PDF') => {
-    const headers = ['Username', 'Full Name', 'Company', 'Email', 'Phone', 'Role', 'Department', 'Access Level', 'Branch', 'Last Login', 'MFA', 'Mobile', 'Status'];
-    const rows = filteredUsers.map((u) => [u.username, u.fullName, u.companyName ?? u.companyCode ?? '', u.email, u.phone, u.role, u.department, u.accessLevel, u.branch, u.lastLogin, u.mfaStatus ?? u.mfaEnabled, u.mobileAccessEnabled === false ? 'BLOCKED' : 'ON', u.locked ? 'LOCKED' : u.active === false ? 'INACTIVE' : 'ACTIVE']);
+    const headers = ['Username', 'Full Name', 'Company', 'Email', 'Phone', 'Role', 'Department', 'Access Level', 'Branch', 'Last Login', 'MFA', 'Mobile', 'Web Admin', 'Status'];
+    const rows = filteredUsers.map((u) => [u.username, u.fullName, u.companyName ?? u.companyCode ?? '', u.email, u.phone, u.role, u.department, u.accessLevel, u.branch, u.lastLogin, u.mfaStatus ?? u.mfaEnabled, u.mobileAccessEnabled === false ? 'BLOCKED' : 'ON', u.webAccessEnabled === false ? 'BLOCKED' : 'ON', u.locked ? 'LOCKED' : u.active === false ? 'INACTIVE' : 'ACTIVE']);
     if (fmt === 'XLSX') {
       triggerXlsxDownload('users-access.xlsx', 'Users', headers, rows);
       recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'USER_ACCESS', fileName: 'users-access.xlsx', status: 'COMPLETED' });
@@ -617,7 +620,7 @@ export function UserAccessPage() {
               <>
                 <ExportMenu onExportExcel={() => exportUsers('XLSX')} onExportCsv={() => exportUsers('CSV')} onExportPdf={() => exportUsers('PDF')} />
                 {canCreateUser ? (
-                  <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => { setUserPassword(''); setUserModal({ active: true, role: 'USER', mobileAccessEnabled: true }); }}>
+                  <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => { setUserPassword(''); setUserModal({ active: true, role: 'USER', mobileAccessEnabled: true, webAccessEnabled: true }); }}>
                     Add User
                   </ErpButton>
                 ) : null}
@@ -655,6 +658,7 @@ export function UserAccessPage() {
                 { id: 'u-lck', label: 'Locked', value: String(allUsers.filter((u) => u.locked).length), icon: 'lock', tone: 'danger' },
                 { id: 'u-mfa', label: 'MFA Enabled', value: String(allUsers.filter((u) => u.mfaEnabled).length), icon: 'security', tone: 'purple' },
                 { id: 'u-mob', label: 'Mobile Enabled', value: String(allUsers.filter((u) => u.mobileAccessEnabled !== false).length), icon: 'phone', tone: 'teal' },
+                { id: 'u-web', label: 'Web Admin Enabled', value: String(allUsers.filter((u) => u.webAccessEnabled !== false).length), icon: 'link', tone: 'info' },
               ]} />
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex-1 min-w-52"><ErpInput placeholder="Search username, name, email, phone, company..." value={userSearch} onChange={(e) => setUserSearch(e.target.value)} /></div>
@@ -896,6 +900,7 @@ export function UserAccessPage() {
             <ErpToggleSwitch checked={Boolean(userModal?.locked)} onChange={(v) => setUserModal((p) => ({ ...p, locked: v }))} label="Locked" tone="danger" />
             <ErpToggleSwitch checked={Boolean(userModal?.mfaEnabled)} onChange={(v) => setUserModal((p) => ({ ...p, mfaEnabled: v }))} label="MFA Enabled" />
             <ErpToggleSwitch checked={userModal?.mobileAccessEnabled !== false} onChange={(v) => setUserModal((p) => ({ ...p, mobileAccessEnabled: v }))} label="Mobile App Access" />
+            <ErpToggleSwitch checked={userModal?.webAccessEnabled !== false} onChange={(v) => setUserModal((p) => ({ ...p, webAccessEnabled: v }))} label="Web Admin Access (Jasvi-Admin)" />
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <ErpButton roleVariant="ghost" onClick={() => setUserModal(null)}>Cancel</ErpButton>

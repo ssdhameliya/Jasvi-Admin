@@ -1136,6 +1136,15 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
               ...(userViewMode === 'DAILY' ? [{ accessorKey: 'work_date', header: 'Work Date', cell: ({ row }: { row: { original: ClientUserActivityRow } }) => formatBusinessDate(row.original.work_date) }] : []),
               { accessorKey: 'username', header: 'Username', cell: ({ row }) => <span className="font-bold erp-fg-primary">{row.original.username}</span> },
               { accessorKey: 'role_code', header: 'Role' },
+              {
+                accessorKey: 'client_platform',
+                header: 'Channel',
+                cell: ({ row }) => {
+                  const ch = (row.original.client_platform ?? 'DESKTOP').toUpperCase();
+                  return <StatusBadge status={ch === 'WEB' ? 'WEB ADMIN' : ch} tone={ch === 'WEB' ? 'info' : ch === 'MOBILE' ? 'teal' : 'neutral'} />;
+                },
+                meta: { align: 'center' },
+              },
               { accessorKey: 'machine_id', header: 'Terminal ID', cell: ({ row }) => <span className="erp-mono">{formatMachineId(row.original.machine_id)}</span> },
               { accessorKey: 'first_login_today', header: 'First Login', cell: ({ row }) => row.original.first_login_today ? formatBusinessDateTime(row.original.first_login_today) : '—' },
               { accessorKey: 'last_logout_today', header: 'Last Active / Logout', cell: ({ row }) => row.original.last_logout_today ? formatBusinessDateTime(row.original.last_logout_today) : (row.original.last_heartbeat ? formatBusinessDateTime(row.original.last_heartbeat) : '—') },
