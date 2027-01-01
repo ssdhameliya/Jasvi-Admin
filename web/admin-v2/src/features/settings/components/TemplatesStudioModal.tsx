@@ -12,6 +12,7 @@ import { useToast } from '../../../components/erp/ToastProvider';
 import {
   EMAIL_FORMAT_MODE_KEY,
   TEMPLATE_CATALOG,
+  buildCompanyEmailBranding,
   buildExecutiveEmailHtml,
   buildSampleTokens,
   emailBodyKey,
@@ -122,23 +123,33 @@ export function TemplatesStudioModal({
     pushToast({ tone: 'info', title: 'Reset to Default', body: 'Click Save Template to persist.' });
   };
 
-  const sampleHtml = () => {
-    const effMode =
+  const sampleHtmlStr = () => {
+    const effMode: 'HTML' | 'STANDARD' =
       formatMode === 'HTML' || formatMode === 'STANDARD'
         ? formatMode
         : readVal(EMAIL_FORMAT_MODE_KEY, 'HTML') === 'STANDARD'
           ? 'STANDARD'
           : 'HTML';
-    const html = buildExecutiveEmailHtml({
-      companyName: settings.companyName,
+    return buildExecutiveEmailHtml({
+      ...buildCompanyEmailBranding((k, f) => readVal(k, f ?? ''), settings.companyName),
       entityType: spec.key.toUpperCase(),
       referenceNo: sampleTokens.DocumentNo ?? 'DOC/001',
       recipient: sampleTokens.AdminEmail ?? 'customer@example.com',
+      partyName: sampleTokens.CustomerName ?? sampleTokens.PartyName ?? 'Valued Client',
+      documentDate: sampleTokens.DocumentDate,
+      dueDate: sampleTokens.DueDate,
+      totalAmount: sampleTokens.TotalAmount,
+      paidAmount: sampleTokens.PaidAmount,
+      balanceAmount: sampleTokens.BalanceAmount,
+      statusBadge: spec.key.includes('payment') ? 'RECEIVED' : 'OFFICIAL',
       subject: substituteTokens(subject, sampleTokens),
       body: substituteTokens(body, sampleTokens),
       formatMode: effMode,
     });
-    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+  };
+
+  const sampleHtml = () => {
+    const url = URL.createObjectURL(new Blob([sampleHtmlStr()], { type: 'text/html;charset=utf-8' }));
     window.open(url, '_blank', 'noopener');
   };
 
@@ -235,16 +246,22 @@ export function TemplatesStudioModal({
                 <ErpTextarea id="ts-body" rows={11} value={body} onChange={(e) => setBody(e.target.value)} />
               </FormField>
             </div>
+          ) : isEmail ? (
+            <iframe
+              title={`Template Preview — ${spec.displayName}`}
+              sandbox=""
+              className="erp-email-preview-frame"
+              srcDoc={sampleHtmlStr()}
+            />
           ) : (
             <div className="erp-card p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="text-base font-extrabold">{settings.companyName}</div>
-                  <div className="erp-fg-neutral">{isEmail ? `Format: ${formatMode}` : 'WhatsApp Preview'} • Signature: {sigMode}</div>
+                  <div className="erp-fg-neutral">WhatsApp Preview • Signature: {sigMode}</div>
                 </div>
                 <StatusBadge status={spec.key.toUpperCase()} tone="indigo" />
               </div>
-              {isEmail ? <div className="text-sm font-bold">{substituteTokens(subject, sampleTokens)}</div> : null}
               <div className="whitespace-pre-wrap leading-relaxed">{substituteTokens(body, sampleTokens)}</div>
             </div>
           )}

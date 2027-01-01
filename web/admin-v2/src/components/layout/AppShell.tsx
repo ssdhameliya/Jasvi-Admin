@@ -2,16 +2,21 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Bell,
   BookOpen,
+  Building2,
+  Calendar,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
   Clock,
   HelpCircle,
+  Link2,
   Mail,
   Menu,
   Moon,
+  Phone,
   Plus,
   Search,
+  ShieldCheck,
   Sun,
   Wrench,
   X,
@@ -499,9 +504,37 @@ export function AppShell({
 
       <GlobalClassyLoadingOverlay />
 
-      <footer className="erp-footer">
-        <span>{settings.companyName} • Baseline v12.0.24 • Admin v2 (12.0.25-dev)</span>
-        <span className="erp-mono">{formatBusinessDateTime(now)}</span>
+      <footer className="erp-footer" aria-label="Application status footer">
+        <span className="erp-footer-item erp-footer-trust">
+          <ShieldCheck size={13} aria-hidden="true" />
+          <span>Secure &nbsp; Local &nbsp; Reliable</span>
+        </span>
+        <span className="erp-footer-item erp-footer-company">
+          <Building2 size={13} aria-hidden="true" />
+          <span>{settings.companyName}</span>
+        </span>
+        {settings.values['company.phone']?.trim() ? (
+          <span className="erp-footer-item erp-footer-detail">
+            <Phone size={13} aria-hidden="true" />
+            <span>{settings.values['company.phone'].trim()}</span>
+          </span>
+        ) : null}
+        {settings.values['company.email']?.trim() ? (
+          <span className="erp-footer-item erp-footer-detail">
+            <Mail size={13} aria-hidden="true" />
+            <span>{settings.values['company.email'].trim()}</span>
+          </span>
+        ) : null}
+        {settings.values['company.website']?.trim() ? (
+          <span className="erp-footer-item erp-footer-detail">
+            <Link2 size={13} aria-hidden="true" />
+            <span>{settings.values['company.website'].trim()}</span>
+          </span>
+        ) : null}
+        <span className="erp-footer-item erp-footer-clock erp-mono">
+          <Calendar size={13} aria-hidden="true" />
+          <span>{formatBusinessDateTime(now)}</span>
+        </span>
       </footer>
     </div>
   );

@@ -21,7 +21,7 @@ import type { PurchaseDto } from '../../../core/api/purchaseTypes';
 import type { ReturnDetailsDto, ReturnRefundRowDto, ReturnSummaryDto, SaleDto } from '../../../core/api/salesTypes';
 import { useAuth } from '../../../core/auth/permissions';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
-import { buildExecutiveEmailHtml, resolveEntitySenderProfiles } from '../../../core/comms/templateEngine';
+import { buildCompanyEmailBranding, buildExecutiveEmailHtml, resolveEntitySenderProfiles } from '../../../core/comms/templateEngine';
 import { useLookupValues } from '../../../core/lookups/useLookups';
 import { useSettings } from '../../../core/settings/settingsStore';
 
@@ -302,10 +302,20 @@ export function ReturnRefundModal({
   const previewEmailHtml = (rf: ReturnRefundRowDto) => {
     const { label, subject, body } = buildRefundAdviceCopy(rf);
     const html = buildExecutiveEmailHtml({
-      companyName: settings.companyName,
+      ...buildCompanyEmailBranding(getSetting, settings.companyName),
       entityType: label.toUpperCase(),
       referenceNo: rf.reference || returnNo,
       recipient: `${effectiveParty} <${isSales ? 'customer' : 'supplier'}>`,
+      partyName: effectiveParty || rf.refundedParty,
+      originalDocumentNo: effectiveInvoice || undefined,
+      paymentMode: rf.mode || undefined,
+      paymentReference: rf.reference || undefined,
+      hasDualBank: true,
+      documentDate: formatBusinessDate(rf.date),
+      totalAmount: formatInr(effectiveTotal),
+      paidAmount: formatInr(rf.amount ?? 0),
+      balanceAmount: formatInr(remaining),
+      statusBadge: remaining <= 0.009 ? 'SETTLED' : 'REFUNDED',
       subject,
       body,
       formatMode: 'HTML',
@@ -351,10 +361,20 @@ export function ReturnRefundModal({
         if (!emailTo.trim()) throw new Error('Enter a valid recipient email address.');
         try {
           const htmlBody = buildExecutiveEmailHtml({
-            companyName: settings.companyName,
+            ...buildCompanyEmailBranding(getSetting, settings.companyName),
             entityType: isSales ? 'CUSTOMER REFUND ADVICE' : 'SUPPLIER REFUND ADVICE',
             referenceNo: row.reference || returnNo,
             recipient: emailTo.trim(),
+            partyName: effectiveParty || row.refundedParty,
+            originalDocumentNo: effectiveInvoice || undefined,
+            paymentMode: row.mode || undefined,
+            paymentReference: row.reference || undefined,
+            hasDualBank: true,
+            documentDate: formatBusinessDate(row.date),
+            totalAmount: formatInr(effectiveTotal),
+            paidAmount: formatInr(row.amount ?? 0),
+            balanceAmount: formatInr(remaining),
+            statusBadge: remaining <= 0.009 ? 'SETTLED' : 'REFUNDED',
             subject: subject.trim(),
             body,
             formatMode: 'HTML',
