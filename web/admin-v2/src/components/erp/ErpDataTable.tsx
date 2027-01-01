@@ -10,6 +10,8 @@ import {
 } from '@tanstack/react-table';
 import { Columns3, Download } from 'lucide-react';
 import { computeDynamicColumnWidths, isActionColumn, type DynamicColumnInput } from '../../core/ui/dynamicTableLayout';
+import { getIconEntry } from '../../core/ui/iconRegistry';
+import { resolveTableHeaderIcon } from '../../core/ui/tableHeaderIcons';
 import { ErpButton } from './ErpControls';
 import { Classy3DEmptyState, Classy3DTableSkeleton } from './Classy3DLoading';
 
@@ -253,9 +255,20 @@ export function ErpDataTable<TData extends { id: string | number }>({
                     meta?.align === 'right' ? 'erp-table-align-right' : meta?.align === 'center' ? 'erp-table-align-center' : '',
                     isAct ? 'erp-table-col-actions' : '',
                   ].filter(Boolean).join(' ');
+                  const innerAlignClass = meta?.align === 'right' ? 'erp-th-inner-right' : meta?.align === 'center' ? 'erp-th-inner-center' : '';
+                  const iconKey = header.isPlaceholder ? null : resolveTableHeaderIcon(header.column.id, headerLabel);
+                  const iconEntry = iconKey ? getIconEntry(iconKey) : null;
+                  const HeaderIcon = iconEntry?.icon;
                   return (
                     <th key={header.id} className={alignClass} title={headerLabel}>
-                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                      {header.isPlaceholder ? null : iconEntry && HeaderIcon ? (
+                        <span className={`erp-th-inner ${innerAlignClass} erp-fg-${iconEntry.tone}`.trim()}>
+                          <HeaderIcon size={13} className="erp-th-icon" aria-hidden="true" />
+                          <span className="erp-th-label">{flexRender(header.column.columnDef.header, header.getContext())}</span>
+                        </span>
+                      ) : (
+                        flexRender(header.column.columnDef.header, header.getContext())
+                      )}
                     </th>
                   );
                 })}

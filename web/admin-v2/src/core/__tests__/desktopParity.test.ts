@@ -6,6 +6,7 @@ import { buildExecutiveEmailHtml } from '../comms/templateEngine';
 import { filterSelectOptions } from '../../components/erp/SearchableSelect';
 import { buildBrandedRegisterPdfHtml } from '../export/exportRegister';
 import { normalizeLicensePlans } from '../auth/authApi';
+import { resolveTableHeaderIcon } from '../ui/tableHeaderIcons';
 
 const readSrc = (rel: string) => readFileSync(resolve(process.cwd(), 'src', rel), 'utf8');
 
@@ -1045,5 +1046,25 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(dash).toContain('Top Customers');
     expect(dash).toContain('Recent Activities');
     expect(dash).toContain('?period=');
+  });
+
+  it('Global ErpDataTable header icons resolve across all ERP columns (skipping __select)', () => {
+    expect(resolveTableHeaderIcon('__select', '')).toBeNull();
+    expect(resolveTableHeaderIcon('invoiceNo', 'Invoice No.')).toBe('sales');
+    expect(resolveTableHeaderIcon('date', 'Date')).toBe('calendar');
+    expect(resolveTableHeaderIcon('customer', 'Customer')).toBe('customer');
+    expect(resolveTableHeaderIcon('supplier', 'Supplier')).toBe('supplier');
+    expect(resolveTableHeaderIcon('gstin', 'GSTIN')).toBe('tax');
+    expect(resolveTableHeaderIcon('amount', 'Amount (₹)')).toBe('amount');
+    expect(resolveTableHeaderIcon('balance', 'Pending')).toBe('wallet');
+    expect(resolveTableHeaderIcon('email', 'Email')).toBe('email');
+    expect(resolveTableHeaderIcon('status', 'Status')).toBe('approve');
+    expect(resolveTableHeaderIcon('actions', 'Actions')).toBe('settings');
+    expect(resolveTableHeaderIcon('customCol', 'Custom Field')).toBe('tag');
+
+    const dt = readSrc('components/erp/ErpDataTable.tsx');
+    expect(dt).toContain('resolveTableHeaderIcon');
+    expect(dt).toContain('erp-th-inner');
+    expect(dt).toContain('erp-th-icon');
   });
 });
