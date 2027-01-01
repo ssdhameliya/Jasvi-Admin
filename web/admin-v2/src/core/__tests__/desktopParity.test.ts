@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveDeepLinkTarget } from '../navigation/deepLinkRouter';
+import { buildExecutiveEmailHtml } from '../comms/templateEngine';
+import { filterSelectOptions } from '../../components/erp/SearchableSelect';
 
 const readSrc = (rel: string) => readFileSync(resolve(process.cwd(), 'src', rel), 'utf8');
 
@@ -859,5 +861,65 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(app).toContain('getScreenGuide(activeView)');
     expect(app).toContain('<ScreenGuidanceModal');
     expect(readSrc('components/layout/AppShell.tsx')).toContain('aria-label="Screen Guide"');
+  });
+
+  it('Executive HTML email card, global searchable ErpSelect, and SharedApplicationFooter match Desktop', () => {
+    const html = buildExecutiveEmailHtml({
+      companyName: 'JASVI INDUSTRIES',
+      tagline: 'INDUSTRIAL VALVES',
+      primaryColor: '#1e3a8a',
+      phone: '+91 9876543210',
+      email: 'sales@jasvi.in',
+      website: 'https://jasvi.in',
+      address: 'Ahmedabad, Gujarat',
+      entityType: 'SALE',
+      referenceNo: 'IN/01-01-2027/0001',
+      recipient: 'buyer@example.com',
+      partyName: 'Apex Engineering',
+      dueDate: '15 Jan 2027',
+      totalAmount: '₹10,000.00',
+      paidAmount: '₹10,000.00',
+      balanceAmount: '₹0.00',
+      statusBadge: 'PAID',
+      bankName: 'HDFC Bank',
+      accountNumber: '502000123456',
+      ifsc: 'HDFC0000123',
+      hasDualBank: true,
+      lineItems: [{ description: 'Ball Valve 2"', hsnSac: '8481', quantity: '2 Nos', gst: '18%', total: '₹10,000.00' }],
+      subject: 'Invoice IN/01',
+      body: 'Thank you for your business.',
+      formatMode: 'HTML',
+      publicStatusUrl: 'https://erp.jasviindustries.in/status/123',
+      signatureDataUrl: 'data:image/png;base64,AA==',
+    });
+    expect(html).toContain('#1e3a8a');
+    expect(html).toContain('#16a34a');
+    expect(html).toContain('Invoice &amp; Payment Summary');
+    expect(html).toContain('Itemized Line Schedule (1)');
+    expect(html).toContain('Bank Settlement &amp; Reconciliation Record');
+    expect(html).toContain('VIEW LIVE PAYMENT &amp; INVOICE STATUS');
+    expect(html).toContain('Ahmedabad, Gujarat');
+    expect(html).toContain('Phone: +91 9876543210');
+
+    expect(readSrc('features/sales/components/SalesDialogs.tsx')).toContain('erp-email-preview-frame');
+    expect(readSrc('features/settings/components/TemplatesStudioModal.tsx')).toContain('erp-email-preview-frame');
+
+    const matches = filterSelectOptions(
+      [
+        { value: '', label: 'All customers' },
+        { value: '1', label: 'CUS/01 — JASVI INDUSTRIES' },
+        { value: '2', label: 'CUS/02 — Apex Valves' },
+      ],
+      'jasvi'
+    );
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.label).toContain('JASVI INDUSTRIES');
+    expect(readSrc('components/erp/ErpControls.tsx')).toContain('<SearchableSelect');
+
+    const shell = readSrc('components/layout/AppShell.tsx');
+    expect(shell).toContain('Secure &nbsp; Local &nbsp; Reliable');
+    expect(shell).toContain("settings.values['company.phone']");
+    expect(shell).toContain("settings.values['company.email']");
+    expect(shell).toContain("settings.values['company.website']");
   });
 });

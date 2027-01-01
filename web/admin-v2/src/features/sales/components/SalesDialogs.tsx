@@ -28,6 +28,7 @@ import { useDeepLink } from '../../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../../core/settings/settingsStore';
 import {
   TEMPLATE_CATALOG,
+  buildCompanyEmailBranding,
   buildExecutiveEmailHtml,
   emailBodyKey,
   emailSubjectKey,
@@ -229,10 +230,11 @@ export function EmailDispatchModal({
 
   const handlePreviewHtml = () => {
     const html = buildExecutiveEmailHtml({
-      companyName: settings.companyName,
+      ...buildCompanyEmailBranding(getSetting, settings.companyName),
       entityType,
       referenceNo,
       recipient,
+      partyName: resolvedPartyLabel,
       subject,
       body,
       formatMode,
@@ -274,10 +276,11 @@ export function EmailDispatchModal({
       appendLog(1, `Step 1/3: Transmitting email to ${loggedRecip}...`, 55);
       const finalBody = formatMode === 'HTML'
         ? buildExecutiveEmailHtml({
-            companyName: settings.companyName,
+            ...buildCompanyEmailBranding(getSetting, settings.companyName),
             entityType,
             referenceNo,
             recipient: loggedRecip,
+            partyName: resolvedPartyLabel,
             subject: subject.trim(),
             body,
             formatMode: 'HTML',
@@ -424,26 +427,28 @@ export function EmailDispatchModal({
               <ErpTextarea id="em-body" rows={9} value={body} onChange={(e) => setBody(e.target.value)} />
             </FormField>
           ) : (
-            <div className="erp-card p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-base font-extrabold">{settings.companyName}</div>
-                  <div className="text-xs erp-fg-neutral">To: {recipient || '—'} {cc ? `• CC: ${cc}` : ''}</div>
-                </div>
-                <StatusBadge status={`${entityType} • ${referenceNo}`} tone="indigo" />
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                <div className="erp-card p-2"><div className="erp-fg-neutral">Document</div><strong className="erp-mono">{referenceNo}</strong></div>
-                <div className="erp-card p-2"><div className="erp-fg-neutral">Recipient</div><strong>{resolvedPartyLabel}</strong></div>
-                <div className="erp-card p-2"><div className="erp-fg-neutral">Total Value</div><strong className="erp-mono">{totalAmount !== undefined ? formatInr(totalAmount) : '—'}</strong></div>
-                <div className="erp-card p-2"><div className="erp-fg-neutral">Status</div><StatusBadge status={statusBadge || 'READY'} tone="info" /></div>
-              </div>
-              <div className="text-sm font-bold">{subject || '—'}</div>
-              <div className="text-xs whitespace-pre-wrap leading-relaxed">{body || '—'}</div>
-              {publicStatusUrl ? (
-                <div><a href={publicStatusUrl} target="_blank" rel="noreferrer" className="erp-btn erp-btn-secondary erp-btn-sm">View Live Payment &amp; Document Status</a></div>
-              ) : null}
-            </div>
+            <iframe
+              title={`Email Executive Preview — ${referenceNo}`}
+              sandbox=""
+              className="erp-email-preview-frame"
+              srcDoc={buildExecutiveEmailHtml({
+                ...buildCompanyEmailBranding(getSetting, settings.companyName),
+                entityType,
+                referenceNo,
+                recipient,
+                partyName: resolvedPartyLabel,
+                subject,
+                body,
+                formatMode,
+                documentDate: documentDate ? formatBusinessDate(documentDate) : undefined,
+                totalAmount: totalAmount !== undefined ? formatInr(totalAmount) : undefined,
+                paidAmount: paidAmount !== undefined ? formatInr(paidAmount) : undefined,
+                balanceAmount: balanceAmount !== undefined ? formatInr(balanceAmount) : undefined,
+                statusBadge,
+                publicStatusUrl,
+                signatureDataUrl: includeSig && sigAsset ? `data:${sigAsset.mimeType};base64,${sigAsset.base64}` : undefined,
+              })}
+            />
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
             <div className="erp-card p-2.5 flex items-center justify-between gap-2">

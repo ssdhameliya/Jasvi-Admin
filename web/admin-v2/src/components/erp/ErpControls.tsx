@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
+import { SearchableSelect } from './SearchableSelect';
 import { getIconEntry, type IconKey, type SemanticTone } from '../../core/ui/iconRegistry';
 import { statusTone } from '../../core/ui/semanticRegistry';
 
@@ -110,16 +111,8 @@ export function ErpInput({ className = '', ...props }: InputHTMLAttributes<HTMLI
   return <input className={`erp-input ${className}`.trim()} {...props} />;
 }
 
-export function ErpSelect({
-  className = '',
-  children,
-  ...props
-}: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select className={`erp-select ${className}`.trim()} {...props}>
-      {children}
-    </select>
-  );
+export function ErpSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
+  return <SearchableSelect {...props} />;
 }
 
 export function ErpTextarea({ className = '', ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {

@@ -16,6 +16,7 @@ import {
   type SignatureAsset,
 } from '../../../core/comms/partyRecipients';
 import {
+  buildCompanyEmailBranding,
   buildExecutiveEmailHtml,
   resolveEmailTemplate,
   resolveEntitySenderProfiles,
@@ -174,10 +175,14 @@ export function PaymentTransmissionModal({
 
   const previewHtml = () => {
     const html = buildExecutiveEmailHtml({
-      companyName: settings.companyName,
+      ...buildCompanyEmailBranding(getSetting, settings.companyName),
       entityType: isSale ? 'PAYMENT RECEIPT' : 'REMITTANCE ADVICE',
       referenceNo: refNo,
       recipient: emailTo,
+      partyName,
+      paymentMode: payment.mode ?? undefined,
+      paymentReference: payment.reference ?? payment.paymentReference ?? undefined,
+      hasDualBank: true,
       subject,
       body: emailBody,
       formatMode,
@@ -237,10 +242,14 @@ export function PaymentTransmissionModal({
         try {
           const finalBody = formatMode === 'HTML'
             ? buildExecutiveEmailHtml({
-                companyName: settings.companyName,
+                ...buildCompanyEmailBranding(getSetting, settings.companyName),
                 entityType: isSale ? 'PAYMENT RECEIPT' : 'REMITTANCE ADVICE',
                 referenceNo: refNo,
                 recipient: emailToVal.list.join(', '),
+                partyName,
+                paymentMode: payment.mode ?? undefined,
+                paymentReference: payment.reference ?? payment.paymentReference ?? undefined,
+                hasDualBank: true,
                 subject: subject.trim(),
                 body: emailBody,
                 formatMode: 'HTML',

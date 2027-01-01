@@ -796,12 +796,137 @@ export function resolveEntitySenderProfiles(
   return out;
 }
 
+export interface EmailLineItemPreview {
+  description: string;
+  hsnSac?: string;
+  quantity?: string;
+  gst?: string;
+  total?: string;
+}
+
+export interface CompanyEmailBranding {
+  companyName: string;
+  tagline?: string;
+  primaryColor?: string;
+  phone?: string;
+  email?: string;
+  website?: string;
+  address?: string;
+  bankHolder?: string;
+  bankName?: string;
+  accountNumber?: string;
+  ifsc?: string;
+  upiId?: string;
+}
+
+export function buildCompanyEmailBranding(
+  getSetting: (key: string, fallback?: string) => string,
+  fallbackCompanyName: string
+): CompanyEmailBranding {
+  const companyName = getSetting('company.name', fallbackCompanyName).trim() || fallbackCompanyName;
+  const rawTagline = getSetting('company.tagline', '').trim();
+  const tagline = !rawTagline || rawTagline.toLowerCase() === 'business management suite'
+    ? 'OFFICIAL PAYMENT & SETTLEMENT RECORD'
+    : rawTagline;
+  const rawColor = getSetting('branding.primaryColor', '#1e3a8a').trim();
+  const primaryColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#1e3a8a';
+  return {
+    companyName,
+    tagline,
+    primaryColor,
+    phone: getSetting('company.phone', '').trim(),
+    email: getSetting('company.email', '').trim(),
+    website: getSetting('company.website', '').trim(),
+    address: getSetting('company.address', '').trim(),
+    bankHolder: getSetting('payment.accountHolder', companyName).trim() || companyName,
+    bankName: getSetting('payment.bankName', getSetting('company.bank.name', '')).trim(),
+    accountNumber: getSetting('payment.accountNumber', getSetting('company.bank.account', '')).trim(),
+    ifsc: getSetting('payment.ifsc', getSetting('company.bank.ifsc', '')).trim(),
+    upiId: getSetting('payment.upiId', getSetting('company.upiId', '')).trim(),
+  };
+}
+
+function safeHex(raw: string | undefined, fallback: string): string {
+  const clean = (raw ?? '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(clean) ? clean : fallback;
+}
+
+function safeHttpUrl(raw?: string): boolean {
+  if (!raw) return false;
+  const t = raw.trim().toLowerCase();
+  return t.startsWith('http://') || t.startsWith('https://');
+}
+
+function parseMoney(raw?: string): number {
+  if (!raw) return 0;
+  const num = Number(String(raw).replace(/[^0-9.-]/g, ''));
+  return Number.isFinite(num) ? num : 0;
+}
+
+function firstNonEmpty(...candidates: (string | undefined)[]): string {
+  for (const c of candidates) {
+    if (c && c.trim()) return c.trim();
+  }
+  return '';
+}
+
+function kvRowHtml(label: string, value: string, monospace = false, badgeFg?: string, badgeBg?: string, withBorder = true): string {
+  const border = withBorder ? 'border-bottom:1px solid #f1f5f9;' : '';
+  let cell = `<strong>${esc(value)}</strong>`;
+  if (badgeFg || badgeBg) {
+    const fg = safeHex(badgeFg, '#1e293b');
+    const bg = safeHex(badgeBg, '#f1f5f9');
+    cell = `<span style="display:inline-block;background-color:${bg};color:${fg};border:1px solid #cbd5e1;padding:2px 8px;border-radius:4px;font-size:12px;font-weight:700;${monospace ? 'font-family:ui-monospace,Consolas,monospace;' : ''}">${esc(value)}</span>`;
+  } else if (monospace) {
+    cell = `<span style="font-family:ui-monospace,Consolas,monospace;font-weight:700;background-color:#f1f5f9;border:1px solid #cbd5e1;padding:2px 8px;border-radius:4px;font-size:12px;color:#334155;">${esc(value)}</span>`;
+  }
+  return `<tr><td style="padding:8px 14px;width:38%;font-size:12px;font-weight:600;color:#64748b;${border}">${esc(label)}</td><td style="padding:8px 14px;font-size:13px;color:#0f172a;word-break:break-word;${border}">${cell}</td></tr>`;
+}
+
+function kvSectionHtml(title: string, accentHex: string, rows: { label: string; value: string; mono?: boolean; fg?: string; bg?: string }[]): string {
+  if (rows.length === 0) return '';
+  const body = rows.map((r, i) => kvRowHtml(r.label, r.value, Boolean(r.mono), r.fg, r.bg, i + 1 < rows.length)).join('');
+  return `<div style="margin:16px 0;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;background-color:#ffffff;"><div style="background-color:#f1f5f9;padding:9px 14px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;color:${safeHex(accentHex, '#1e3a8a')};text-transform:uppercase;letter-spacing:0.5px;">${esc(title)}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">${body}</table></div>`;
+}
+
+function kpiGridHtml(title: string, tiles: { label: string; value: string; note: string; color: string }[]): string {
+  if (tiles.length === 0) return '';
+  const pct = Math.floor(100 / tiles.length);
+  const cells = tiles.map((t) => `<td width="${pct}%" style="width:${pct}%;vertical-align:top;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:11px 13px;"><div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.4px;">${esc(t.label)}</div><div style="font-size:16px;font-weight:700;color:${safeHex(t.color, '#0f172a')};margin-top:4px;word-break:break-word;">${esc(t.value)}</div><div style="font-size:11px;color:#475569;margin-top:3px;">${esc(t.note)}</div></td>`).join('');
+  return `<div style="margin:16px 0;"><div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:8px;">${esc(title)}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="6" border="0" style="width:100%;border-collapse:separate;border-spacing:6px;margin:-6px;"><tr>${cells}</tr></table></div>`;
+}
+
+/**
+ * 1:1 Web port of Jasvi-Desktop TokenTemplateEngine.wrapInRichCardHtml +
+ * MessageTemplateService.formatExecutiveHtmlEmail (Outlook/Gmail/mobile-safe table HTML).
+ */
 export function buildExecutiveEmailHtml(opts: {
   companyName: string;
   tagline?: string;
+  primaryColor?: string;
+  phone?: string;
+  email?: string;
+  website?: string;
+  address?: string;
   entityType: string;
   referenceNo: string;
   recipient: string;
+  partyName?: string;
+  partyGstin?: string;
+  dueDate?: string;
+  originalDocumentNo?: string;
+  subtotalAmount?: string;
+  taxAmount?: string;
+  taxBreakup?: string;
+  paymentMode?: string;
+  paymentReference?: string;
+  hasDualBank?: boolean;
+  bankHolder?: string;
+  bankName?: string;
+  accountNumber?: string;
+  ifsc?: string;
+  upiId?: string;
+  lineItems?: EmailLineItemPreview[];
   subject: string;
   body: string;
   formatMode: 'HTML' | 'STANDARD';
@@ -814,23 +939,172 @@ export function buildExecutiveEmailHtml(opts: {
   signatureDataUrl?: string;
 }): string {
   if (opts.formatMode === 'STANDARD') {
-    return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(opts.subject)}</title></head><body style="font-family:system-ui,sans-serif;padding:24px;white-space:pre-wrap;">${esc(opts.body)}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(opts.subject)}</title></head><body style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;padding:24px;white-space:pre-wrap;color:#1e293b;">${esc(opts.body)}</body></html>`;
   }
-  const paragraphs = esc(opts.body).replace(/\n/g, '<br/>');
-  const kpiCells: string[] = [];
-  if (opts.documentDate) kpiCells.push(`<div><div style="font-size:10px;opacity:.65;text-transform:uppercase;">Date</div><strong>${esc(opts.documentDate)}</strong></div>`);
-  if (opts.totalAmount) kpiCells.push(`<div><div style="font-size:10px;opacity:.65;text-transform:uppercase;">Total Value</div><strong>${esc(opts.totalAmount)}</strong></div>`);
-  if (opts.paidAmount) kpiCells.push(`<div><div style="font-size:10px;opacity:.65;text-transform:uppercase;">Paid</div><strong>${esc(opts.paidAmount)}</strong></div>`);
-  if (opts.balanceAmount) kpiCells.push(`<div><div style="font-size:10px;opacity:.65;text-transform:uppercase;">Balance</div><strong>${esc(opts.balanceAmount)}</strong></div>`);
-  if (opts.statusBadge) kpiCells.push(`<div><div style="font-size:10px;opacity:.65;text-transform:uppercase;">Status</div><strong>${esc(opts.statusBadge)}</strong></div>`);
-  const kpiBlock = kpiCells.length > 0
-    ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;padding:14px 24px;border-bottom:1px solid ButtonBorder;font-size:12px;">${kpiCells.join('')}</div>`
-    : '';
-  const ctaBlock = opts.publicStatusUrl
-    ? `<div style="margin-top:18px;"><a href="${esc(opts.publicStatusUrl)}" style="display:inline-block;padding:10px 18px;border-radius:8px;border:1px solid ButtonBorder;text-decoration:none;font-weight:700;font-size:12px;color:CanvasText;">View Live Payment &amp; Document Status</a></div>`
-    : '';
-  const sigBlock = opts.signatureDataUrl
-    ? `<div style="margin-top:18px;padding-top:12px;border-top:1px dashed ButtonBorder;"><img src="${esc(opts.signatureDataUrl)}" alt="Authorized Signature" style="max-height:54px;max-width:180px;object-fit:contain;" /></div>`
-    : '';
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(opts.subject)}</title><style>body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:24px;background:Canvas;color:CanvasText;}.card{max-width:680px;margin:0 auto;border:1px solid ButtonBorder;border-radius:12px;overflow:hidden;}.hero{padding:18px 24px;border-bottom:2px solid ButtonBorder;display:flex;justify-content:space-between;align-items:center;gap:12px;}.badge{font-size:11px;font-weight:700;padding:4px 10px;border:1px solid ButtonBorder;border-radius:999px;white-space:nowrap;}.content{padding:24px;line-height:1.6;font-size:14px;}.footer{padding:14px 24px;border-top:1px solid ButtonBorder;font-size:11px;opacity:.75;}</style></head><body><div class="card"><div class="hero"><div><div style="font-size:17px;font-weight:800;">${esc(opts.companyName)}</div>${opts.tagline ? `<div style="font-size:11px;opacity:.7;">${esc(opts.tagline)}</div>` : ''}<div style="font-size:12px;opacity:.75;">To: ${esc(opts.recipient)}</div></div><span class="badge">${esc(opts.entityType)} • ${esc(opts.referenceNo)}</span></div>${kpiBlock}<div class="content"><div style="font-weight:700;margin-bottom:12px;font-size:15px;">${esc(opts.subject)}</div><div>${paragraphs}</div>${ctaBlock}${sigBlock}</div><div class="footer">Dispatched by ${esc(opts.companyName)} Enterprise ERP</div></div></body></html>`;
+
+  const primary = safeHex(opts.primaryColor, '#1e3a8a');
+  const company = firstNonEmpty(opts.companyName, 'JASVI ERP');
+  const tagline = firstNonEmpty(opts.tagline, 'OFFICIAL PAYMENT & SETTLEMENT RECORD').toUpperCase();
+  const docLabel = firstNonEmpty(opts.entityType, 'COMMERCIAL DOCUMENT').replace(/_/g, ' ').toUpperCase();
+  const docNo = firstNonEmpty(opts.referenceNo, '-');
+  const resolvedParty = firstNonEmpty(opts.partyName, opts.recipient, 'Valued Client');
+  const resolvedDate = firstNonEmpty(opts.documentDate, '-');
+  const badgeText = firstNonEmpty(opts.statusBadge, 'OFFICIAL').toUpperCase();
+
+  let badgeBg = primary;
+  if ((badgeText.includes('PAID') && !badgeText.includes('PARTIAL') && !badgeText.includes('UNPAID')) || badgeText.includes('SETTLED') || badgeText.includes('APPROVED') || badgeText.includes('ACCEPTED') || badgeText.includes('RECEIVED')) {
+    badgeBg = '#16a34a';
+  } else if (badgeText.includes('PARTIAL') || badgeText.includes('PENDING') || badgeText.includes('SENT')) {
+    badgeBg = '#d97706';
+  } else if (badgeText.includes('OVERDUE') || badgeText.includes('CANCEL') || badgeText.includes('REJECT')) {
+    badgeBg = '#dc2626';
+  }
+
+  const isQuotation = docLabel.includes('QUOT');
+  const isPurchase = docLabel.includes('PURCHASE') || docLabel.includes('REMITTANCE');
+  const isReturn = docLabel.includes('RETURN') || docLabel.includes('CREDIT NOTE') || docLabel.includes('DEBIT NOTE') || docLabel.includes('REFUND');
+  const isSettlement = docLabel.includes('RECEIPT') || docLabel.includes('REMITTANCE') || docLabel.includes('REFUND');
+  const isSalesInvoice = !isQuotation && !isPurchase && !isReturn && (docLabel.includes('INVOICE') || docLabel.includes('SALE'));
+
+  const totalNum = parseMoney(opts.totalAmount ?? opts.paidAmount);
+  const balanceNum = parseMoney(opts.balanceAmount);
+  const paidNum = parseMoney(opts.paidAmount);
+  const zeroBal = balanceNum <= 0.009;
+  const balColor = zeroBal ? '#16a34a' : '#dc2626';
+  const totalStr = firstNonEmpty(opts.totalAmount, opts.paidAmount, '-');
+  const paidStr = firstNonEmpty(opts.paidAmount, zeroBal ? totalStr : '₹0.00');
+  const balanceStr = firstNonEmpty(opts.balanceAmount, '₹0.00');
+
+  // 1. 4-Column Metadata Strip
+  const partyLabel = isPurchase ? 'SUPPLIER' : isQuotation ? 'QUOTED FOR' : isSettlement ? 'PARTY' : 'BILLED TO';
+  const metaCols: { label: string; value: string }[] = [
+    { label: 'DOCUMENT', value: docNo },
+    { label: 'DATE', value: resolvedDate },
+    { label: partyLabel, value: resolvedParty },
+  ];
+  if (opts.dueDate?.trim()) {
+    metaCols.push({ label: isQuotation ? 'VALID UNTIL' : 'DUE DATE', value: opts.dueDate.trim() });
+  } else if (opts.originalDocumentNo?.trim()) {
+    metaCols.push({ label: 'ORIGINAL DOC', value: opts.originalDocumentNo.trim() });
+  } else if (opts.partyGstin?.trim()) {
+    metaCols.push({ label: 'GSTIN', value: opts.partyGstin.trim() });
+  }
+  const metaPct = Math.max(20, Math.floor(100 / metaCols.length));
+  const metaBarHtml = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f8fafc;border-bottom:1px solid #e2e8f0;"><tr>${metaCols.map((c, i) => `<td width="${metaPct}%" style="width:${metaPct}%;padding:12px 16px;vertical-align:top;${i > 0 ? 'border-left:1px solid #e2e8f0;' : ''}"><div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">${esc(c.label)}</div><div style="font-size:13px;font-weight:700;color:#0f172a;margin-top:3px;word-break:break-word;">${esc(c.value)}</div></td>`).join('')}</tr></table>`;
+
+  const sections: string[] = [];
+
+  // 2. Formatted Body
+  const bodyHtml = esc(opts.body).replace(/\n/g, '<br/>');
+  if (bodyHtml.trim()) {
+    sections.push(`<div style="margin:0 0 14px 0;font-size:14px;line-height:1.6;color:#334155;">${bodyHtml}</div>`);
+  }
+
+  // 3. Document-Aware 3-Tile KPI Grid
+  if (opts.totalAmount || opts.paidAmount || opts.balanceAmount) {
+    if (isQuotation) {
+      sections.push(kpiGridHtml('Quotation Summary & Estimate', [
+        { label: 'Taxable Estimate', value: firstNonEmpty(opts.subtotalAmount, totalStr), note: 'Pre-tax value', color: primary },
+        { label: 'Estimated Tax (GST)', value: firstNonEmpty(opts.taxAmount, 'As Applicable'), note: firstNonEmpty(opts.taxBreakup, 'Standard GST'), color: '#0369a1' },
+        { label: 'Grand Quote Total', value: totalStr, note: 'Commercial Offer', color: '#16a34a' },
+      ]));
+    } else if (isPurchase) {
+      sections.push(kpiGridHtml('Purchase Bill & Disbursement Summary', [
+        { label: 'Total Bill Amount', value: totalStr, note: 'Verified Bill', color: primary },
+        { label: 'Amount Disbursed', value: paidStr, note: zeroBal && totalNum > 0 ? 'SETTLED' : paidNum > 0 ? 'Part Settled' : 'Unpaid', color: '#16a34a' },
+        { label: 'Balance Payable', value: balanceStr, note: zeroBal ? 'Settled' : 'Payable', color: balColor },
+      ]));
+    } else if (isReturn) {
+      sections.push(kpiGridHtml('Return & Credit Adjustment Summary', [
+        { label: 'Return / Credit Value', value: totalStr, note: firstNonEmpty(opts.originalDocumentNo, 'Credit Note'), color: primary },
+        { label: 'Adjusted / Refunded', value: paidStr, note: zeroBal && totalNum > 0 ? 'SETTLED' : 'Processed', color: '#16a34a' },
+        { label: 'Pending Settlement', value: balanceStr, note: zeroBal ? 'Closed' : 'Open Balance', color: balColor },
+      ]));
+    } else {
+      sections.push(kpiGridHtml(docLabel.includes('RECEIPT') ? 'Remittance & Settlement Breakdown' : 'Invoice & Payment Summary', [
+        { label: 'Total Invoice Amount', value: totalStr, note: 'Billed Total', color: primary },
+        { label: 'Amount Received', value: paidStr, note: zeroBal && totalNum > 0 ? 'SETTLED' : paidNum > 0 ? 'Partial Receipt' : 'Pending', color: '#16a34a' },
+        { label: 'Balance Due', value: balanceStr, note: zeroBal ? 'Paid in Full' : 'Balance Payable', color: balColor },
+      ]));
+    }
+  }
+
+  // 4. Itemized Line Schedule Table (up to 8 rows) OR Tax & Settlement Particulars
+  const items = opts.lineItems ?? [];
+  if (items.length > 0) {
+    const shown = items.slice(0, 8);
+    const tbody = shown.map((it, r) => `<tr style="${r % 2 === 1 ? 'background-color:#f8fafc;' : ''}"><td style="padding:8px 10px;font-size:12px;color:#1e293b;border-bottom:1px solid #f1f5f9;">${esc(it.description || '-')}</td><td style="padding:8px 10px;font-size:12px;color:#1e293b;border-bottom:1px solid #f1f5f9;">${esc(it.hsnSac || '-')}</td><td style="padding:8px 10px;font-size:12px;font-weight:600;color:#0f172a;text-align:right;border-bottom:1px solid #f1f5f9;">${esc(it.quantity || '-')}</td><td style="padding:8px 10px;font-size:12px;font-weight:600;color:#0f172a;text-align:right;border-bottom:1px solid #f1f5f9;">${esc(it.gst || '-')}</td><td style="padding:8px 10px;font-size:12px;font-weight:600;color:#0f172a;text-align:right;border-bottom:1px solid #f1f5f9;">${esc(it.total || '-')}</td></tr>`).join('');
+    const footerParts: string[] = [];
+    if (opts.subtotalAmount) footerParts.push(`Taxable Subtotal: ${opts.subtotalAmount}`);
+    if (opts.taxAmount) footerParts.push(`Total GST: ${opts.taxAmount}${opts.taxBreakup ? ` (${opts.taxBreakup})` : ''}`);
+    if (items.length > 8) footerParts.push(`Showing first 8 of ${items.length} items — full schedule attached in PDF.`);
+    const footerNote = footerParts.length > 0 ? `<div style="background-color:#f8fafc;padding:8px 12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">${esc(footerParts.join('  |  '))}</div>` : '';
+    sections.push(`<div style="margin:16px 0;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;background-color:#ffffff;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f1f5f9;border-bottom:1px solid #e2e8f0;"><tr><td style="padding:9px 14px;font-size:11px;font-weight:700;color:${primary};text-transform:uppercase;letter-spacing:0.5px;">Itemized Line Schedule (${items.length})</td><td style="padding:9px 14px;text-align:right;font-size:11px;font-weight:600;color:#475569;">${isQuotation ? 'Quoted Items' : 'GST Included'}</td></tr></table><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;"><thead><tr style="background-color:#f8fafc;"><th style="padding:8px 10px;font-size:11px;font-weight:700;color:#475569;text-align:left;border-bottom:1px solid #cbd5e1;width:38%;">Item / Description</th><th style="padding:8px 10px;font-size:11px;font-weight:700;color:#475569;text-align:left;border-bottom:1px solid #cbd5e1;width:14%;">HSN/SAC</th><th style="padding:8px 10px;font-size:11px;font-weight:700;color:#475569;text-align:right;border-bottom:1px solid #cbd5e1;width:14%;">Qty</th><th style="padding:8px 10px;font-size:11px;font-weight:700;color:#475569;text-align:right;border-bottom:1px solid #cbd5e1;width:16%;">GST</th><th style="padding:8px 10px;font-size:11px;font-weight:700;color:#475569;text-align:right;border-bottom:1px solid #cbd5e1;width:18%;">Amount</th></tr></thead><tbody>${tbody}</tbody></table>${footerNote}</div>`);
+  } else {
+    const particulars: { label: string; value: string; mono?: boolean }[] = [];
+    if (opts.partyGstin?.trim()) particulars.push({ label: 'Party GSTIN', value: opts.partyGstin.trim(), mono: true });
+    if (opts.subtotalAmount?.trim()) particulars.push({ label: 'Taxable Value', value: opts.subtotalAmount.trim() });
+    if (opts.taxAmount?.trim()) particulars.push({ label: 'Tax / GST Total', value: `${opts.taxAmount.trim()}${opts.taxBreakup ? ` (${opts.taxBreakup.trim()})` : ''}` });
+    if (opts.paymentMode?.trim()) particulars.push({ label: 'Settlement Mode', value: opts.paymentMode.trim() });
+    if (opts.paymentReference?.trim()) particulars.push({ label: 'Bank Reference / UTR', value: opts.paymentReference.trim(), mono: true });
+    if (opts.originalDocumentNo?.trim()) particulars.push({ label: 'Original Reference Doc', value: opts.originalDocumentNo.trim(), mono: true });
+    if (particulars.length > 0) sections.push(kvSectionHtml('Tax & Settlement Particulars', primary, particulars));
+  }
+
+  // 5. Dual-Bank Split Panel (Settlements) OR Company Payment Instructions (Unpaid Sales / Quotes)
+  const hasBankInfo = Boolean(opts.bankName?.trim() || opts.accountNumber?.trim() || opts.ifsc?.trim() || opts.upiId?.trim());
+  if ((opts.hasDualBank || isSettlement) && hasBankInfo) {
+    const leftRows = [
+      { label: 'Bank', value: firstNonEmpty(opts.bankName, 'Company Bank Account') },
+      { label: 'A/C No', value: firstNonEmpty(opts.accountNumber, '-'), mono: true },
+      { label: 'IFSC', value: firstNonEmpty(opts.ifsc, '-'), mono: true },
+    ];
+    const rightRows = [
+      { label: 'Payer', value: resolvedParty },
+      { label: 'Reference / UTR', value: firstNonEmpty(opts.paymentReference, docNo), mono: true },
+      { label: 'Channel', value: firstNonEmpty(opts.paymentMode, 'Bank Statement Reconciliation') },
+    ];
+    sections.push(`<div style="margin:16px 0;"><div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:8px;">Bank Settlement &amp; Reconciliation Record</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:8px 0;margin:0 -8px;"><tr><td width="50%" style="width:50%;vertical-align:top;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;background-color:#ffffff;"><div style="background-color:#f1f5f9;padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;color:${primary};text-transform:uppercase;">Beneficiary Bank (${esc(company)})</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${leftRows.map((r, i) => kvRowHtml(r.label, r.value, Boolean(r.mono), undefined, undefined, i + 1 < leftRows.length)).join('')}</table></td><td width="50%" style="width:50%;vertical-align:top;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;background-color:#ffffff;"><div style="background-color:#f0fdf4;padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;color:#16a34a;text-transform:uppercase;">Remitter / Match Details</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rightRows.map((r, i) => kvRowHtml(r.label, r.value, Boolean(r.mono), undefined, undefined, i + 1 < rightRows.length)).join('')}</table></td></tr></table></div>`);
+  } else if (((isSalesInvoice && !zeroBal) || isQuotation) && hasBankInfo) {
+    const bankRows: { label: string; value: string; mono?: boolean; fg?: string; bg?: string }[] = [
+      { label: 'Beneficiary Name', value: firstNonEmpty(opts.bankHolder, company) },
+    ];
+    if (opts.bankName?.trim()) bankRows.push({ label: 'Bank Name', value: opts.bankName.trim() });
+    if (opts.accountNumber?.trim()) bankRows.push({ label: 'Account Number', value: opts.accountNumber.trim(), mono: true });
+    if (opts.ifsc?.trim()) bankRows.push({ label: 'IFSC Code', value: opts.ifsc.trim(), mono: true });
+    if (opts.upiId?.trim()) bankRows.push({ label: 'UPI Payment ID', value: opts.upiId.trim(), mono: true, fg: '#0369a1', bg: '#e0f2fe' });
+    bankRows.push({ label: 'Payment Reference', value: docNo, mono: true });
+    sections.push(kvSectionHtml(isQuotation ? 'Bank & Remittance Details (For Order Confirmation)' : 'Payment & Remittance Instructions', primary, bankRows));
+  }
+
+  // 6. Live Status Portal CTA
+  if (safeHttpUrl(opts.publicStatusUrl)) {
+    const url = esc((opts.publicStatusUrl ?? '').trim());
+    sections.push(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 8px 0;"><tr><td align="center"><a href="${url}" target="_blank" style="display:inline-block;background-color:${primary};color:#ffffff;font-weight:700;font-size:13px;text-decoration:none;padding:12px 24px;border-radius:8px;letter-spacing:0.3px;">VIEW LIVE PAYMENT &amp; INVOICE STATUS</a><div style="font-size:11px;color:#64748b;margin-top:6px;">Click anytime to view real-time settlement and payment reconciliation in our portal</div></td></tr></table>`);
+  }
+
+  // 7. Signature & Office Address Block
+  if (opts.signatureDataUrl || opts.address?.trim()) {
+    const sigImg = opts.signatureDataUrl
+      ? `<div style="margin-bottom:8px;"><img src="${esc(opts.signatureDataUrl)}" alt="Authorized Signature" style="max-height:72px;max-width:220px;object-fit:contain;display:block;" /></div>`
+      : '';
+    const addrLine = opts.address?.trim()
+      ? `<div style="font-size:11px;color:#64748b;line-height:1.45;">${esc(opts.address.trim())}</div>`
+      : '';
+    sections.push(`<div style="margin-top:18px;padding-top:14px;border-top:1px dashed #cbd5e1;">${sigImg}${addrLine}</div>`);
+  }
+
+  // 8. Branded Contact Footer
+  const footerParts: string[] = [];
+  if (!opts.signatureDataUrl && opts.address?.trim()) footerParts.push(opts.address.trim());
+  if (opts.phone?.trim()) footerParts.push(`Phone: ${opts.phone.trim()}`);
+  if (opts.email?.trim()) footerParts.push(`Email: ${opts.email.trim()}`);
+  if (opts.website?.trim()) {
+    const w = opts.website.trim();
+    footerParts.push(w.startsWith('http://') || w.startsWith('https://') ? w : `https://${w}`);
+  }
+  const footerMeta = footerParts.join(' • ');
+  const preheader = `${docLabel} ${docNo} — ${resolvedParty} • Total ${totalStr}${!zeroBal && opts.balanceAmount ? ` • Balance ${balanceStr}` : ''}`;
+
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>${esc(opts.subject)}</title></head><body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;"><div style="display:none;font-size:1px;color:#f1f5f9;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">${esc(preheader)}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background-color:#f1f5f9;"><tr><td align="center" style="padding:20px 12px;"><table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:640px;background-color:#ffffff;border-radius:12px;border:1px solid #e2e8f0;overflow:hidden;"><tr><td bgcolor="${primary}" style="background-color:${primary};padding:20px 24px;color:#ffffff;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="vertical-align:middle;text-align:left;"><div style="font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#e2e8f0;margin-bottom:4px;">${esc(docLabel)}</div><h2 style="margin:0;font-size:20px;line-height:1.25;font-weight:700;color:#ffffff;">${esc(company)}</h2><div style="font-size:12px;color:#e2e8f0;margin-top:4px;letter-spacing:0.2px;">${esc(tagline)}</div></td><td style="vertical-align:middle;text-align:right;padding-left:12px;white-space:nowrap;"><span style="display:inline-block;background-color:${badgeBg};border:1px solid #cbd5e1;color:#ffffff;padding:5px 12px;border-radius:9999px;font-size:11px;font-weight:700;letter-spacing:0.4px;text-transform:uppercase;">${esc(badgeText)}</span></td></tr></table></td></tr><tr><td style="padding:0;">${metaBarHtml}</td></tr><tr><td style="padding:22px 24px;font-size:14px;line-height:1.6;color:#334155;">${sections.join('')}</td></tr><tr><td bgcolor="#f8fafc" style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 24px;text-align:center;"><div style="font-size:12px;font-weight:600;color:#475569;">Generated automatically by ${esc(company)} ERP</div>${footerMeta ? `<div style="font-size:11px;color:#64748b;margin-top:4px;">${esc(footerMeta)}</div>` : ''}</td></tr></table></td></tr></table></body></html>`;
 }
