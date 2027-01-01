@@ -218,7 +218,7 @@ export function ReconSupplierRecordsDialog({
           </div>
           <div className="flex flex-wrap gap-2">
             <ErpButton size="sm" roleVariant="secondary" icon="export" disabled={filtered.length === 0} onClick={exportCsv}>Export CSV</ErpButton>
-            <ExportMenu disabled={filtered.length === 0} onExportExcel={exportExcel} onExportPdf={exportPdf} />
+            <ExportMenu disabled={filtered.length === 0} onExportExcel={exportExcel} onExportCsv={exportCsv} onExportPdf={exportPdf} />
           </div>
         </div>
         <ErpDataTable

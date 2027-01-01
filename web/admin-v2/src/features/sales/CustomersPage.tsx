@@ -23,8 +23,8 @@ import type { MasterItemDto } from '../../core/api/inventoryTypes';
 import type { MasterPartyDto } from '../../core/api/salesTypes';
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDate, formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../core/export/exportCsv';
-import { recordDownloadTransfer } from '../../core/export/exportRegister';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { RecordAuditDrawer } from '../shared/PartyAuditDrawer';
 import { PartyDialogModal, normalizeAndValidatePhone } from '../shared/PartyDialogModal';
@@ -434,19 +434,28 @@ export function CustomersPage() {
     [canEdit, canDelete, can360, canCreateSale]
   );
 
-  const exportCustomersXlsx = async () => {
+  const exportCustomers = (fmt: 'XLSX' | 'CSV' | 'PDF') => {
     if (!canExport) {
       pushToast({ tone: 'warning', title: 'Permission Required', body: 'You need CUSTOMERS.EXPORT to export.' });
       return;
     }
-    const fileName = 'Customer_Master.xlsx';
-    triggerXlsxDownload(
-      fileName,
-      'Customers',
-      ['party_code', 'name', 'contact_person', 'phone', 'email', 'gstin', 'address', 'opening_balance', 'is_active'],
-      allCustomers.map((r) => [r.partyCode, r.name, r.contactPerson, r.phone, r.email, r.gstin, r.address, Number(r.openingBalance ?? 0), Boolean(r.active !== false)])
-    );
-    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'EXCEL', moduleName: 'CUSTOMER', fileName, status: 'COMPLETED' });
+    const headers = ['party_code', 'name', 'contact_person', 'phone', 'email', 'gstin', 'address', 'opening_balance', 'is_active'];
+    const mapped = allCustomers.map((r) => [r.partyCode, r.name, r.contactPerson, r.phone, r.email, r.gstin, r.address, Number(r.openingBalance ?? 0), Boolean(r.active !== false)]);
+    if (fmt === 'XLSX') {
+      triggerXlsxDownload('Customer_Master.xlsx', 'Customers', headers, mapped);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'CUSTOMER', fileName: 'Customer_Master.xlsx', status: 'COMPLETED' });
+    } else if (fmt === 'CSV') {
+      triggerCsvDownload('Customer_Master.csv', headers, mapped);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'CUSTOMER', fileName: 'Customer_Master.csv', status: 'COMPLETED' });
+    } else {
+      openPrintableRegisterPdf({
+        title: 'Customers Master Directory',
+        subtitle: `${allCustomers.length} customer(s)`,
+        headers: ['Code', 'Customer Name', 'Contact', 'Phone', 'Email', 'GSTIN', 'Opening Balance', 'Status'],
+        rows: allCustomers.map((r) => [r.partyCode ?? '', r.name ?? '', r.contactPerson ?? '', r.phone ?? '', r.email ?? '', r.gstin ?? '', formatInr(r.openingBalance ?? 0), r.active !== false ? 'Active' : 'Inactive']),
+        moduleName: 'CUSTOMER',
+      });
+    }
   };
 
   const s = summary360.data;
@@ -507,7 +516,7 @@ export function CustomersPage() {
                   Import Excel
                 </ErpButton>
               ) : null}
-              {canExport ? <ExportMenu onExportExcel={() => void exportCustomersXlsx()} /> : null}
+              {canExport ? <ExportMenu onExportExcel={() => exportCustomers('XLSX')} onExportCsv={() => exportCustomers('CSV')} onExportPdf={() => exportCustomers('PDF')} /> : null}
             </div>
           </div>
         }
@@ -529,7 +538,7 @@ export function CustomersPage() {
               setPartyModal({ mode: 'VIEW', party: { ...row, id: row.realId } });
             }}
             hideCsvButton
-            onExportCsv={() => void exportCustomersXlsx()}
+            onExportCsv={() => exportCustomers('CSV')}
             emptyMessage="No customers found — add a customer or update the current search."
           />
         }

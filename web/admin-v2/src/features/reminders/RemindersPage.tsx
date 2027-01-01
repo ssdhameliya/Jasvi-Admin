@@ -19,7 +19,8 @@ import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import { addDaysToIso, formatBusinessDate, todayBusinessIso } from '../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useAuth } from '../../core/auth/permissions';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 
@@ -222,7 +223,25 @@ export function RemindersPage() {
                 New Reminder
               </ErpButton>
             ) : null}
-            <ExportMenu onExportExcel={() => triggerXlsxDownload('reminders.xlsx', 'Reminders', ['Title', 'Due Date', 'Priority', 'Status', 'Ref', 'Notes'], filtered.map((r) => [r.title, r.dueDate ?? '', r.priority ?? '', r.status ?? '', r.referenceNo ?? '', r.notes ?? '']))} />
+            <ExportMenu
+              onExportExcel={() => {
+                const headers = ['Title', 'Due Date', 'Priority', 'Status', 'Ref', 'Notes'];
+                const out = filtered.map((r) => [r.title, r.dueDate ?? '', r.priority ?? '', r.status ?? '', r.referenceNo ?? '', r.notes ?? '']);
+                triggerXlsxDownload('reminders.xlsx', 'Reminders', headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'REMINDER', fileName: 'reminders.xlsx', status: 'COMPLETED' });
+              }}
+              onExportCsv={() => {
+                const headers = ['Title', 'Due Date', 'Priority', 'Status', 'Ref', 'Notes'];
+                const out = filtered.map((r) => [r.title, r.dueDate ?? '', r.priority ?? '', r.status ?? '', r.referenceNo ?? '', r.notes ?? '']);
+                triggerCsvDownload('reminders.csv', headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'REMINDER', fileName: 'reminders.csv', status: 'COMPLETED' });
+              }}
+              onExportPdf={() => {
+                const headers = ['Title', 'Due Date', 'Priority', 'Status', 'Ref', 'Notes'];
+                const out = filtered.map((r) => [r.title, r.dueDate ?? '', r.priority ?? '', r.status ?? '', r.referenceNo ?? '', r.notes ?? '']);
+                openPrintableRegisterPdf({ title: 'Reminders & Tasks', subtitle: `${out.length} reminder(s)`, headers, rows: out, moduleName: 'REMINDER' });
+              }}
+            />
             <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void remindersQ.refetch()}>Refresh</ErpButton>
           </div>
         }

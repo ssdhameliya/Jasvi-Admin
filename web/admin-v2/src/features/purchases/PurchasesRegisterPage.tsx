@@ -41,7 +41,7 @@ import {
   type QuickDatePreset,
 } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
-import { triggerXlsxDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
 import { fetchAllFilteredPages, openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
@@ -594,7 +594,7 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
     [inspectedFull?.warehouse]
   );
 
-  const exportAllFiltered = async (format: 'CSV' | 'PDF') => {
+  const exportAllFiltered = async (format: 'XLSX' | 'CSV' | 'PDF') => {
     setExporting(true);
     try {
       const all = await fetchAllFilteredPages<PurchaseDto>(
@@ -616,10 +616,14 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
         settlementByInvoice.get(r.invoiceNo)?.returnStatus ?? 'NONE',
         r.emailSent ? 'SENT' : 'PENDING',
       ]);
-      if (format === 'CSV') {
+      if (format === 'XLSX') {
         triggerXlsxDownload('purchase-register.xlsx', 'Purchase Register', headers, mapped);
         recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'PURCHASE', fileName: 'purchase-register.xlsx', status: 'COMPLETED' });
         pushToast({ tone: 'success', title: 'Export All Complete', body: `${all.length} purchase bill(s) exported to Excel.` });
+      } else if (format === 'CSV') {
+        triggerCsvDownload('purchase-register.csv', headers, mapped);
+        recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'PURCHASE', fileName: 'purchase-register.csv', status: 'COMPLETED' });
+        pushToast({ tone: 'success', title: 'Export All Complete', body: `${all.length} purchase bill(s) exported to CSV.` });
       } else {
         openPrintableRegisterPdf({
           title: 'Purchase Register',
@@ -694,7 +698,8 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
                 {canExport ? (
                   <ExportMenu
                     exporting={exporting}
-                    onExportExcel={() => void exportAllFiltered('CSV')}
+                    onExportExcel={() => void exportAllFiltered('XLSX')}
+                    onExportCsv={() => void exportAllFiltered('CSV')}
                     onExportPdf={() => void exportAllFiltered('PDF')}
                   />
                 ) : (

@@ -23,7 +23,8 @@ import { apiRequest } from '../../core/api/httpClient';
 import type { MakerCheckerRequestRow, MakerCheckerSummaryDto } from '../../core/api/governanceTypes';
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 
 type InboxTab = 'PENDING' | 'MINE' | 'HISTORY';
 
@@ -244,12 +245,19 @@ export function MakerCheckerPage() {
     [selectedIds]
   );
 
-  const exportCsv = () =>
-    triggerCsvDownload(
-      'maker-checker-requests.csv',
-      ['ID', 'Module', 'Reference', 'Action', 'Maker', 'Amount', 'Status', 'Submitted'],
-      rows.map((r) => [r.id, r.module ?? r.moduleKey ?? '', r.documentRef ?? '', r.actionType ?? '', r.makerUsername ?? '', r.amount ?? 0, r.status ?? '', r.createdAt ?? ''])
-    );
+  const exportQueue = (fmt: 'XLSX' | 'CSV' | 'PDF') => {
+    const headers = ['ID', 'Module', 'Reference', 'Action', 'Maker', 'Amount', 'Status', 'Submitted'];
+    const out = rows.map((r) => [r.id, r.module ?? r.moduleKey ?? '', r.documentRef ?? '', r.actionType ?? '', r.makerUsername ?? '', Number(r.amount ?? 0), r.status ?? '', r.createdAt ?? '']);
+    if (fmt === 'XLSX') {
+      triggerXlsxDownload('maker-checker-requests.xlsx', 'Maker Checker', headers, out);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'MAKER_CHECKER', fileName: 'maker-checker-requests.xlsx', status: 'COMPLETED' });
+    } else if (fmt === 'CSV') {
+      triggerCsvDownload('maker-checker-requests.csv', headers, out);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'MAKER_CHECKER', fileName: 'maker-checker-requests.csv', status: 'COMPLETED' });
+    } else {
+      openPrintableRegisterPdf({ title: 'Maker / Checker Requests', subtitle: `${out.length} request(s)`, headers, rows: out, moduleName: 'MAKER_CHECKER' });
+    }
+  };
 
   const s = summaryQuery.data;
 
@@ -262,7 +270,7 @@ export function MakerCheckerPage() {
         actions={
           <div className="flex flex-wrap gap-2">
             <ErpButton roleVariant="secondary" size="sm" icon="settings" onClick={() => setPolicyOpen(true)}>Policy Matrix</ErpButton>
-            <ExportMenu onExportExcel={exportCsv} />
+            <ExportMenu onExportExcel={() => exportQueue('XLSX')} onExportCsv={() => exportQueue('CSV')} onExportPdf={() => exportQueue('PDF')} />
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void qc.invalidateQueries({ queryKey: ['maker-checker'] })}>Refresh</ErpButton>
           </div>
         }

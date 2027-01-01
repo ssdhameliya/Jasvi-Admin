@@ -27,8 +27,8 @@ import type {
 import type { MasterPartyDto } from '../../core/api/salesTypes';
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDate, formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../core/export/exportCsv';
-import { recordDownloadTransfer } from '../../core/export/exportRegister';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { RecordAuditDrawer } from '../shared/PartyAuditDrawer';
 import { PartyDialogModal, normalizeAndValidatePhone } from '../shared/PartyDialogModal';
@@ -434,19 +434,28 @@ export function SuppliersPage() {
     [canEdit, canDelete, can360, canCreatePurchase]
   );
 
-  const exportXlsx = () => {
+  const exportSuppliers = (fmt: 'XLSX' | 'CSV' | 'PDF') => {
     if (!canExport) {
       pushToast({ tone: 'warning', title: 'Permission Required', body: 'You need SUPPLIERS.EXPORT to export.' });
       return;
     }
-    const fileName = 'Supplier_Master.xlsx';
-    triggerXlsxDownload(
-      fileName,
-      'Suppliers',
-      ['party_code', 'name', 'contact_person', 'phone', 'email', 'gstin', 'address', 'opening_balance', 'is_active'],
-      all.map((r) => [r.partyCode, r.name, r.contactPerson, r.phone, r.email, r.gstin, r.address, Number(r.openingBalance ?? 0), Boolean(r.active !== false)])
-    );
-    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'EXCEL', moduleName: 'SUPPLIER', fileName, status: 'COMPLETED' });
+    const headers = ['party_code', 'name', 'contact_person', 'phone', 'email', 'gstin', 'address', 'opening_balance', 'is_active'];
+    const mapped = all.map((r) => [r.partyCode, r.name, r.contactPerson, r.phone, r.email, r.gstin, r.address, Number(r.openingBalance ?? 0), Boolean(r.active !== false)]);
+    if (fmt === 'XLSX') {
+      triggerXlsxDownload('Supplier_Master.xlsx', 'Suppliers', headers, mapped);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'SUPPLIER', fileName: 'Supplier_Master.xlsx', status: 'COMPLETED' });
+    } else if (fmt === 'CSV') {
+      triggerCsvDownload('Supplier_Master.csv', headers, mapped);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'SUPPLIER', fileName: 'Supplier_Master.csv', status: 'COMPLETED' });
+    } else {
+      openPrintableRegisterPdf({
+        title: 'Suppliers Master Directory',
+        subtitle: `${all.length} supplier(s)`,
+        headers: ['Code', 'Supplier Name', 'Contact', 'Phone', 'Email', 'GSTIN', 'Opening Balance', 'Status'],
+        rows: all.map((r) => [r.partyCode ?? '', r.name ?? '', r.contactPerson ?? '', r.phone ?? '', r.email ?? '', r.gstin ?? '', formatInr(r.openingBalance ?? 0), r.active !== false ? 'Active' : 'Inactive']),
+        moduleName: 'SUPPLIER',
+      });
+    }
   };
 
   const s = summaryQ.data;
@@ -506,7 +515,7 @@ export function SuppliersPage() {
                   Import Excel
                 </ErpButton>
               ) : null}
-              {canExport ? <ExportMenu onExportExcel={exportXlsx} /> : null}
+              {canExport ? <ExportMenu onExportExcel={() => exportSuppliers('XLSX')} onExportCsv={() => exportSuppliers('CSV')} onExportPdf={() => exportSuppliers('PDF')} /> : null}
             </div>
           </div>
         }
@@ -528,7 +537,7 @@ export function SuppliersPage() {
               setPartyModal({ mode: 'VIEW', party: toMasterParty(r) });
             }}
             hideCsvButton
-            onExportCsv={exportXlsx}
+            onExportCsv={() => exportSuppliers('CSV')}
             emptyMessage="No suppliers found — add a supplier or update the current search."
           />
         }

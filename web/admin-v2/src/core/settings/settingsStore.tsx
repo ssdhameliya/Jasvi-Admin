@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { apiRequest } from '../api/httpClient';
 import { saveCachedBrandSnapshotFromSettings } from '../auth/authBranding';
+import { configurePdfBranding } from '../export/exportRegister';
 import { configureBusinessClock, type ClockConfig } from '../clock/businessClock';
 
 export const CORE_MODULE_FLAGS = [
@@ -103,12 +104,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         ...(time24h !== undefined ? { time24h } : {}),
       });
       saveCachedBrandSnapshotFromSettings(values);
-      setState((prev) => ({
-        values: { ...prev.values, ...values },
-        hydrated: true,
-        companyName: meta?.companyName ?? values['company.name'] ?? prev.companyName,
-        environment: meta?.environment ?? prev.environment,
-      }));
+      setState((prev) => {
+        const merged = { ...prev.values, ...values };
+        configurePdfBranding(merged);
+        return {
+          values: merged,
+          hydrated: true,
+          companyName: meta?.companyName ?? values['company.name'] ?? prev.companyName,
+          environment: meta?.environment ?? prev.environment,
+        };
+      });
     },
     []
   );

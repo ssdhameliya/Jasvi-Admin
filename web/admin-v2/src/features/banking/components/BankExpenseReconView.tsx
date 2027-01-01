@@ -30,7 +30,7 @@ import type {
 } from '../../../core/api/bankingTypes';
 import { useAuth } from '../../../core/auth/permissions';
 import { formatBusinessDate, formatBusinessDateTime, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../../core/export/exportCsv';
 import { fetchAllFilteredPages, openPrintableRegisterPdf } from '../../../core/export/exportRegister';
 import { useLookupValues, useReferenceFormats } from '../../../core/lookups/useLookups';
 import { useDeepLink } from '../../../core/navigation/deepLinkRouter';
@@ -354,7 +354,7 @@ export function BankExpenseView({
     });
   };
 
-  const exportExcel = async () => {
+  const exportFormat = async (fmt: 'XLSX' | 'CSV') => {
     setExporting(true);
     try {
       const all = await fetchAllFinanceRows();
@@ -363,25 +363,27 @@ export function BankExpenseView({
         return;
       }
       const isBank = mode === 'BANK';
-      triggerXlsxDownload(
-        isBank ? 'Bank_Entries.xlsx' : 'Expense_Entries.xlsx',
-        isBank ? 'Bank Entries' : 'Expense Entries',
-        ['Date', 'Type / Category', 'Description', 'Account', 'Payment Mode', 'Amount', 'Reference', 'Match / Link'],
-        all.map((r) => [
-          formatBusinessDate(r.voucherDate),
-          isBank ? (String(r.voucherType ?? '').toUpperCase().includes('DEPOSIT') ? 'Deposit' : 'Withdrawal') : (r.category ?? ''),
-          r.notes ?? '',
-          r.accountName ?? '',
-          r.paymentMode ?? '',
-          Number(r.amount ?? 0),
-          r.referenceNo ?? '',
-          [
-            r.statementReference || formatStatementFallbackRef(r.statementTransactionId, refFormatsQ.data),
-            r.linkedDocumentNo,
-          ].filter(Boolean).join(' • '),
-        ])
-      );
-      pushToast({ tone: 'success', title: `Exported ${all.length} record(s)` });
+      const headers = ['Date', 'Type / Category', 'Description', 'Account', 'Payment Mode', 'Amount', 'Reference', 'Match / Link'];
+      const mapped = all.map((r) => [
+        formatBusinessDate(r.voucherDate),
+        isBank ? (String(r.voucherType ?? '').toUpperCase().includes('DEPOSIT') ? 'Deposit' : 'Withdrawal') : (r.category ?? ''),
+        r.notes ?? '',
+        r.accountName ?? '',
+        r.paymentMode ?? '',
+        Number(r.amount ?? 0),
+        r.referenceNo ?? '',
+        [
+          r.statementReference || formatStatementFallbackRef(r.statementTransactionId, refFormatsQ.data),
+          r.linkedDocumentNo,
+        ].filter(Boolean).join(' • '),
+      ]);
+      const base = isBank ? 'Bank_Entries' : 'Expense_Entries';
+      if (fmt === 'XLSX') {
+        triggerXlsxDownload(`${base}.xlsx`, isBank ? 'Bank Entries' : 'Expense Entries', headers, mapped);
+      } else {
+        triggerCsvDownload(`${base}.csv`, headers, mapped);
+      }
+      pushToast({ tone: 'success', title: `Exported ${all.length} record(s) (${fmt})` });
     } catch (err) {
       pushToast({ tone: 'danger', title: 'Export Failed', body: err instanceof Error ? err.message : 'Error' });
     } finally {
@@ -601,7 +603,7 @@ export function BankExpenseView({
           <ErpButton size="sm" roleVariant="secondary" icon="refresh" disabled={listQ.isFetching} onClick={() => { void listQ.refetch(); void metricsQ.refetch(); }}>
             Refresh
           </ErpButton>
-          <ExportMenu exporting={exporting} onExportExcel={() => void exportExcel()} onExportPdf={() => void exportPdf()} />
+          <ExportMenu exporting={exporting} onExportExcel={() => void exportFormat('XLSX')} onExportCsv={() => void exportFormat('CSV')} onExportPdf={() => void exportPdf()} />
           <ErpButton size="sm" roleVariant="create" icon="create" disabled={!canCreate} onClick={openNewEntry}>
             {isBankMode ? 'Add Entry' : 'Add Expense'}
           </ErpButton>
@@ -661,7 +663,7 @@ export function BankExpenseView({
         totalRows={listQ.data?.totalRows ?? rows.length}
         onPageChange={setPage}
         hideCsvButton
-        onExportCsv={() => void exportExcel()}
+        onExportCsv={() => void exportFormat('CSV')}
         unitLabel="entries"
         emptyMessage={isBankMode ? 'No bank entries found. Adjust the filters or add a new entry.' : 'No expenses found. Adjust the filters or add a new entry.'}
       />
@@ -1078,7 +1080,7 @@ export function PurchaseReconView() {
   const m = metricsQ.data;
   const bankLocked = Boolean(editRow?.id && Number(editRow.linkedAmount ?? 0) > 0.009);
 
-  const exportExcel = async () => {
+  const exportReconFormat = async (fmt: 'XLSX' | 'CSV') => {
     setExporting(true);
     try {
       const all = await fetchAllFilteredPages<PurchaseReconDto>((pIdx, size) => {
@@ -1087,30 +1089,31 @@ export function PurchaseReconView() {
         if (status) p.set('status', status);
         return `/api/purchase-recon/records/page?${p.toString()}`;
       });
-      triggerXlsxDownload(
-        'Purchase_Recon_Register.xlsx',
-        'Purchase Recon',
-        ['System Ref', 'Invoice Date', 'Supplier', 'GSTIN', 'Supplier Invoice', 'Taxable', 'CGST', 'SGST', 'IGST', 'Other Adj', 'Invoice Value', 'Linked Amount', 'Balance', 'Status', 'Bank Refs', 'Source'],
-        all.map((r) => [
-          r.reference ?? '',
-          formatBusinessDate(r.invoiceDate),
-          r.supplierName ?? '',
-          r.supplierGstin ?? '',
-          r.supplierInvoiceNo ?? '',
-          Number(r.taxableValue ?? 0),
-          Number(r.cgst ?? 0),
-          Number(r.sgst ?? 0),
-          Number(r.igst ?? 0),
-          Number(r.otherAdjustment ?? 0),
-          Number(r.invoiceValue ?? 0),
-          Number(r.linkedAmount ?? 0),
-          Number(r.balance ?? 0),
-          r.status ?? '',
-          (r.bankLinks ?? []).map((b) => b.bankReference).filter(Boolean).join('; '),
-          r.source ?? '',
-        ])
-      );
-      pushToast({ tone: 'success', title: `Exported ${all.length} record(s)` });
+      const headers = ['System Ref', 'Invoice Date', 'Supplier', 'GSTIN', 'Supplier Invoice', 'Taxable', 'CGST', 'SGST', 'IGST', 'Other Adj', 'Invoice Value', 'Linked Amount', 'Balance', 'Status', 'Bank Refs', 'Source'];
+      const mapped = all.map((r) => [
+        r.reference ?? '',
+        formatBusinessDate(r.invoiceDate),
+        r.supplierName ?? '',
+        r.supplierGstin ?? '',
+        r.supplierInvoiceNo ?? '',
+        Number(r.taxableValue ?? 0),
+        Number(r.cgst ?? 0),
+        Number(r.sgst ?? 0),
+        Number(r.igst ?? 0),
+        Number(r.otherAdjustment ?? 0),
+        Number(r.invoiceValue ?? 0),
+        Number(r.linkedAmount ?? 0),
+        Number(r.balance ?? 0),
+        r.status ?? '',
+        (r.bankLinks ?? []).map((b) => b.bankReference).filter(Boolean).join('; '),
+        r.source ?? '',
+      ]);
+      if (fmt === 'XLSX') {
+        triggerXlsxDownload('Purchase_Recon_Register.xlsx', 'Purchase Recon', headers, mapped);
+      } else {
+        triggerCsvDownload('Purchase_Recon_Register.csv', headers, mapped);
+      }
+      pushToast({ tone: 'success', title: `Exported ${all.length} record(s) (${fmt})` });
     } catch (err) {
       pushToast({ tone: 'danger', title: 'Export Failed', body: err instanceof Error ? err.message : 'Error' });
     } finally {
@@ -1237,7 +1240,7 @@ export function PurchaseReconView() {
         <div className="flex flex-wrap gap-2">
           <ErpButton size="sm" roleVariant="ghost" icon="bank" onClick={() => openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: '', source: 'Purchase Recon' })}>Bank Statement</ErpButton>
           <ErpButton size="sm" roleVariant="secondary" icon="refresh" disabled={listQ.isFetching} onClick={() => { void listQ.refetch(); void metricsQ.refetch(); }}>Refresh</ErpButton>
-          <ExportMenu exporting={exporting} disabled={!canExport} onExportExcel={() => void exportExcel()} onExportPdf={() => void exportPdf()} />
+          <ExportMenu exporting={exporting} disabled={!canExport} onExportExcel={() => void exportReconFormat('XLSX')} onExportCsv={() => void exportReconFormat('CSV')} onExportPdf={() => void exportPdf()} />
           <ErpButton size="sm" roleVariant="create" icon="create" disabled={!canCreate} onClick={() => { setPendingAttFiles([]); setEditRow({ invoiceDate: todayBusinessIso(), taxableValue: 0, cgst: 0, sgst: 0, igst: 0, otherAdjustment: 0, invoiceValue: 0 }); }}>
             New Purchase Recon
           </ErpButton>
@@ -1285,7 +1288,7 @@ export function PurchaseReconView() {
         totalRows={listQ.data?.totalRows ?? rows.length}
         onPageChange={setPage}
         hideCsvButton
-        onExportCsv={() => void exportExcel()}
+        onExportCsv={() => void exportReconFormat('CSV')}
       />
 
       {/* Detail View w/ Supplier GSTIN, Import Sheet/Row, Bank Links & Attachments */}
@@ -1676,6 +1679,14 @@ export function ReconSupplierView() {
     );
   };
 
+  const exportCsv = () => {
+    triggerCsvDownload(
+      'Recon_Suppliers.csv',
+      ['Reference', 'Legal Name', 'GSTIN', 'PAN', 'Contact Person', 'Phone', 'Email', 'Status', 'Source', 'Recon Records', 'Notes'],
+      rows.map((r) => [r.reference ?? '', r.legalName, r.gstin ?? '', r.pan ?? '', r.contactPerson ?? '', r.phone ?? '', r.email ?? '', r.status ?? '', r.source ?? '', Number(r.reconCount ?? 0), r.notes ?? ''])
+    );
+  };
+
   const exportPdf = () => {
     openPrintableRegisterPdf({
       title: 'Recon Suppliers Registry',
@@ -1693,7 +1704,7 @@ export function ReconSupplierView() {
         <h2 className="m-0 text-sm font-bold">Recon Supplier Register</h2>
         <div className="flex flex-wrap gap-2">
           <ErpButton size="sm" roleVariant="secondary" icon="refresh" disabled={supQ.isFetching} onClick={() => void supQ.refetch()}>Refresh</ErpButton>
-          <ExportMenu onExportExcel={exportExcel} onExportPdf={exportPdf} />
+          <ExportMenu onExportExcel={exportExcel} onExportCsv={exportCsv} onExportPdf={exportPdf} />
           <ErpButton size="sm" roleVariant="create" icon="create" disabled={!canCreate} onClick={() => { setGstinMsg(null); setEditSup({ legalName: '', status: 'ACTIVE' }); }}>
             New Recon Supplier
           </ErpButton>

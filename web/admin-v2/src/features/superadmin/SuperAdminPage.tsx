@@ -19,7 +19,8 @@ import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { apiRequest, downloadAuthenticatedFile, fetchAuthenticatedBlob } from '../../core/api/httpClient';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import {
   formatMachineId,
   formatWorkDuration,
@@ -714,11 +715,35 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
                 <ExportMenu
                   onExportExcel={() => {
                     if (tab === 'CLIENTS') {
+                      triggerXlsxDownload('client-registry.xlsx', 'Clients', ['Company', 'Code', 'Machine ID', 'Tier', 'Status', 'Valid Until', 'Users', 'Annual Fee'], filteredClients.map((c) => [c.company_name, c.company_code, c.machine_id, c.tier, c.status, c.valid_until, c.max_users, Number(c.annual_fee ?? 0)]));
+                      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'SUPERADMIN', fileName: 'client-registry.xlsx', status: 'COMPLETED' });
+                    } else if (tab === 'LEADS') {
+                      triggerXlsxDownload('licensing-leads.xlsx', 'Leads', ['Company', 'Machine ID', 'Contact', 'Phone', 'Email', 'Tier', 'UTR', 'Status'], filteredLeads.map((l) => [l.company_name, l.machine_id, l.contact_person, l.phone, l.email, l.requested_tier, l.utr_reference, l.status]));
+                      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'SUPERADMIN', fileName: 'licensing-leads.xlsx', status: 'COMPLETED' });
+                    } else {
+                      triggerXlsxDownload('subscription-plans.xlsx', 'Plans', ['Tier Code', 'Plan Name', 'Max Users', 'Annual Fee', 'Validity Days', 'Active'], plans.map((p) => [p.tier_code, p.plan_name, p.max_users, Number(p.annual_fee ?? 0), p.validity_days, p.is_active ? 'YES' : 'NO']));
+                      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'SUPERADMIN', fileName: 'subscription-plans.xlsx', status: 'COMPLETED' });
+                    }
+                  }}
+                  onExportCsv={() => {
+                    if (tab === 'CLIENTS') {
                       triggerCsvDownload('client-registry.csv', ['Company', 'Code', 'Machine ID', 'Tier', 'Status', 'Valid Until', 'Users', 'Annual Fee'], filteredClients.map((c) => [c.company_name, c.company_code, c.machine_id, c.tier, c.status, c.valid_until, c.max_users, c.annual_fee]));
+                      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'SUPERADMIN', fileName: 'client-registry.csv', status: 'COMPLETED' });
                     } else if (tab === 'LEADS') {
                       triggerCsvDownload('licensing-leads.csv', ['Company', 'Machine ID', 'Contact', 'Phone', 'Email', 'Tier', 'UTR', 'Status'], filteredLeads.map((l) => [l.company_name, l.machine_id, l.contact_person, l.phone, l.email, l.requested_tier, l.utr_reference, l.status]));
+                      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'SUPERADMIN', fileName: 'licensing-leads.csv', status: 'COMPLETED' });
                     } else {
                       triggerCsvDownload('subscription-plans.csv', ['Tier Code', 'Plan Name', 'Max Users', 'Annual Fee', 'Validity Days', 'Active'], plans.map((p) => [p.tier_code, p.plan_name, p.max_users, p.annual_fee, p.validity_days, p.is_active ? 'YES' : 'NO']));
+                      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'SUPERADMIN', fileName: 'subscription-plans.csv', status: 'COMPLETED' });
+                    }
+                  }}
+                  onExportPdf={() => {
+                    if (tab === 'CLIENTS') {
+                      openPrintableRegisterPdf({ title: 'Client Registry', subtitle: `${filteredClients.length} client(s)`, headers: ['Company', 'Code', 'Machine ID', 'Tier', 'Status', 'Valid Until', 'Users', 'Annual Fee'], rows: filteredClients.map((c) => [c.company_name, c.company_code, c.machine_id, c.tier, c.status, c.valid_until, c.max_users, c.annual_fee]), moduleName: 'SUPERADMIN' });
+                    } else if (tab === 'LEADS') {
+                      openPrintableRegisterPdf({ title: 'Licensing Leads', subtitle: `${filteredLeads.length} lead(s)`, headers: ['Company', 'Machine ID', 'Contact', 'Phone', 'Email', 'Tier', 'UTR', 'Status'], rows: filteredLeads.map((l) => [l.company_name, l.machine_id, l.contact_person, l.phone, l.email, l.requested_tier, l.utr_reference, l.status]), moduleName: 'SUPERADMIN' });
+                    } else {
+                      openPrintableRegisterPdf({ title: 'Subscription Plans', subtitle: `${plans.length} plan(s)`, headers: ['Tier Code', 'Plan Name', 'Max Users', 'Annual Fee', 'Validity Days', 'Active'], rows: plans.map((p) => [p.tier_code, p.plan_name, p.max_users, p.annual_fee, p.validity_days, p.is_active ? 'YES' : 'NO']), moduleName: 'SUPERADMIN' });
                     }
                   }}
                 />

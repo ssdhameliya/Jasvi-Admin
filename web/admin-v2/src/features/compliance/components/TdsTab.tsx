@@ -16,7 +16,8 @@ import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useAuth } from '../../../core/auth/permissions';
 import { apiRequest } from '../../../core/api/httpClient';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../../core/export/exportRegister';
 
 interface TdsSectionDto {
   sectionCode: string;
@@ -320,26 +321,23 @@ export function TdsTab() {
           ) : null}
           {canExport ? (
             <ExportMenu
-              onExportExcel={() =>
-                triggerXlsxDownload(
-                  `tds-register-${fy}-${quarter}.xlsx`,
-                  'TDS Register',
-                  ['Date', 'Quarter', 'Party', 'PAN', 'Section', 'Doc Ref', 'Base', 'Rate %', 'TDS', 'Deposited', 'Challan Ref'],
-                  entries.map((e) => [
-                    e.entryDate,
-                    e.quarter,
-                    e.partyName,
-                    e.panNumber,
-                    e.sectionCode,
-                    e.documentRef,
-                    Number(e.taxableBase ?? 0),
-                    Number(e.taxRate ?? 0),
-                    Number(e.taxDeducted ?? 0),
-                    e.deposited ? 'YES' : 'NO',
-                    e.challanReference ?? '',
-                  ])
-                )
-              }
+              onExportExcel={() => {
+                const headers = ['Date', 'Quarter', 'Party', 'PAN', 'Section', 'Doc Ref', 'Base', 'Rate %', 'TDS', 'Deposited', 'Challan Ref'];
+                const out = entries.map((e) => [e.entryDate, e.quarter, e.partyName, e.panNumber, e.sectionCode, e.documentRef, Number(e.taxableBase ?? 0), Number(e.taxRate ?? 0), Number(e.taxDeducted ?? 0), e.deposited ? 'YES' : 'NO', e.challanReference ?? '']);
+                triggerXlsxDownload(`tds-register-${fy}-${quarter}.xlsx`, 'TDS Register', headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'TDS', fileName: `tds-register-${fy}-${quarter}.xlsx`, status: 'COMPLETED' });
+              }}
+              onExportCsv={() => {
+                const headers = ['Date', 'Quarter', 'Party', 'PAN', 'Section', 'Doc Ref', 'Base', 'Rate %', 'TDS', 'Deposited', 'Challan Ref'];
+                const out = entries.map((e) => [e.entryDate, e.quarter, e.partyName, e.panNumber, e.sectionCode, e.documentRef, Number(e.taxableBase ?? 0), Number(e.taxRate ?? 0), Number(e.taxDeducted ?? 0), e.deposited ? 'YES' : 'NO', e.challanReference ?? '']);
+                triggerCsvDownload(`tds-register-${fy}-${quarter}.csv`, headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'TDS', fileName: `tds-register-${fy}-${quarter}.csv`, status: 'COMPLETED' });
+              }}
+              onExportPdf={() => {
+                const headers = ['Date', 'Quarter', 'Party', 'PAN', 'Section', 'Doc Ref', 'Base', 'Rate %', 'TDS', 'Deposited'];
+                const out = entries.map((e) => [e.entryDate, e.quarter, e.partyName, e.panNumber, e.sectionCode, e.documentRef, Number(e.taxableBase ?? 0), Number(e.taxRate ?? 0), Number(e.taxDeducted ?? 0), e.deposited ? 'YES' : 'NO']);
+                openPrintableRegisterPdf({ title: `TDS Register (${fy} ${quarter})`, subtitle: `${out.length} entry(s)`, headers, rows: out, moduleName: 'TDS' });
+              }}
             />
           ) : null}
         </div>

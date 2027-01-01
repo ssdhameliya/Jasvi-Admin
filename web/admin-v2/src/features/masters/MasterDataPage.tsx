@@ -446,7 +446,7 @@ export function MasterDataPage() {
               <ErpButton roleVariant="create" size="sm" icon="create" disabled={!activeCategoryName || !canCreate} onClick={() => void openCreateModal()}>
                 Add Lookup
               </ErpButton>
-              <ExportMenu disabled={!activeCategoryName || !canExport} onExportExcel={exportExcel} onExportPdf={exportPdf} />
+              <ExportMenu disabled={!activeCategoryName || !canExport} onExportExcel={exportExcel} onExportCsv={exportCsv} onExportPdf={exportPdf} />
             </div>
 
             <KpiCardRow

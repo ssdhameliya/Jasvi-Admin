@@ -13,7 +13,8 @@ import { apiRequest } from '../../core/api/httpClient';
 import type { BarcodeScanLogDto, DesktopBarcodeItemDto } from '../../core/api/inventoryTypes';
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { DispatchBarcodeModal } from '../sales/components/SalesDialogs';
 
 function generateEan13(): string {
@@ -154,7 +155,25 @@ export function BarcodeStudioPage() {
             <ErpButton size="sm" roleVariant="secondary" icon="barcode" disabled={!canPrint} onClick={() => setOrderPickerOpen(true)}>Order Dispatch Label</ErpButton>
             <ErpButton size="sm" roleVariant="primary" icon="print" disabled={!canPrint || !filtered.length} onClick={() => { if (filtered[0]) setPreviewDoc({ code: filtered[0].barcode || filtered[0].itemCode, name: filtered[0].itemName }); }}>Print Thermal Labels</ErpButton>
             <ErpButton size="sm" roleVariant="secondary" icon="print" disabled={!canPrint} onClick={() => window.print()}>Print A4 Sheet</ErpButton>
-            <ExportMenu onExportExcel={() => triggerCsvDownload('barcode-studio.csv', ['Item Code', 'Item Name', 'Barcode', 'Category', 'Selling Price'], filtered.map((i) => [i.itemCode, i.itemName, i.barcode ?? '', i.category ?? '', i.sellingPrice ?? 0]))} />
+            <ExportMenu
+              onExportExcel={() => {
+                const headers = ['Item Code', 'Item Name', 'Barcode', 'Category', 'Selling Price'];
+                const out = filtered.map((i) => [i.itemCode, i.itemName, i.barcode ?? '', i.category ?? '', Number(i.sellingPrice ?? 0)]);
+                triggerXlsxDownload('barcode-studio.xlsx', 'Barcodes', headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'BARCODE', fileName: 'barcode-studio.xlsx', status: 'COMPLETED' });
+              }}
+              onExportCsv={() => {
+                const headers = ['Item Code', 'Item Name', 'Barcode', 'Category', 'Selling Price'];
+                const out = filtered.map((i) => [i.itemCode, i.itemName, i.barcode ?? '', i.category ?? '', i.sellingPrice ?? 0]);
+                triggerCsvDownload('barcode-studio.csv', headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'BARCODE', fileName: 'barcode-studio.csv', status: 'COMPLETED' });
+              }}
+              onExportPdf={() => {
+                const headers = ['Item Code', 'Item Name', 'Barcode', 'Category', 'Selling Price (₹)'];
+                const out = filtered.map((i) => [i.itemCode, i.itemName, i.barcode ?? '', i.category ?? '', Number(i.sellingPrice ?? 0).toFixed(2)]);
+                openPrintableRegisterPdf({ title: 'Barcode Studio Catalog', subtitle: `${out.length} item(s)`, headers, rows: out, moduleName: 'BARCODE' });
+              }}
+            />
           </form>
         }
         kpis={<KpiCardRow items={kpis} />}

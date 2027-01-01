@@ -299,7 +299,7 @@ export function ReportViewerModal({
             {result?.generatedAt ? `Generated ${result.generatedAt}${result.generatedBy ? ` by ${result.generatedBy}` : ''}` : 'Run filters dynamically to inspect live data'}
           </div>
           <div className="flex flex-wrap gap-2">
-            <ExportMenu onExportExcel={handleExportXlsx} onExportPdf={handleExportPdf} disabled={tableRows.length === 0} />
+            <ExportMenu onExportExcel={handleExportXlsx} onExportCsv={handleExportCsv} onExportPdf={handleExportPdf} disabled={tableRows.length === 0} />
             <ErpButton size="sm" roleVariant="secondary" icon="export" disabled={tableRows.length === 0} onClick={handleExportCsv}>
               CSV
             </ErpButton>

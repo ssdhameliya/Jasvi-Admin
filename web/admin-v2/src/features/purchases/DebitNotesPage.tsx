@@ -21,7 +21,8 @@ import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import type { DebitNoteDto, PurchaseDto } from '../../core/api/purchaseTypes';
 import type { MasterPartyDto } from '../../core/api/salesTypes';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
@@ -434,7 +435,25 @@ export function DebitNotesPage() {
                 New Return / Debit Note
               </ErpButton>
             ) : null}
-            <ExportMenu onExportExcel={() => triggerCsvDownload('debit-notes.csv', ['Debit Note #', 'Date', 'Supplier', 'Bill Ref', 'Total'], filtered.map((d) => [d.debitNoteNo, d.noteDate ?? '', d.supplierName ?? '', d.originalBillNo ?? '', d.totalAmount ?? 0]))} />
+            <ExportMenu
+              onExportExcel={() => {
+                const headers = ['Debit Note #', 'Date', 'Supplier', 'Bill Ref', 'Total'];
+                const out = filtered.map((d) => [d.debitNoteNo, d.noteDate ?? '', d.supplierName ?? '', d.originalBillNo ?? '', Number(d.totalAmount ?? 0)]);
+                triggerXlsxDownload('debit-notes.xlsx', 'Debit Notes', headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'DEBIT_NOTE', fileName: 'debit-notes.xlsx', status: 'COMPLETED' });
+              }}
+              onExportCsv={() => {
+                const headers = ['Debit Note #', 'Date', 'Supplier', 'Bill Ref', 'Total'];
+                const out = filtered.map((d) => [d.debitNoteNo, d.noteDate ?? '', d.supplierName ?? '', d.originalBillNo ?? '', d.totalAmount ?? 0]);
+                triggerCsvDownload('debit-notes.csv', headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'DEBIT_NOTE', fileName: 'debit-notes.csv', status: 'COMPLETED' });
+              }}
+              onExportPdf={() => {
+                const headers = ['Debit Note #', 'Date', 'Supplier', 'Bill Ref', 'Total (₹)'];
+                const out = filtered.map((d) => [d.debitNoteNo, formatBusinessDate(d.noteDate), d.supplierName ?? '', d.originalBillNo ?? '', formatInr(d.totalAmount ?? 0)]);
+                openPrintableRegisterPdf({ title: 'Debit Notes Register', subtitle: `${out.length} debit note(s)`, headers, rows: out, moduleName: 'DEBIT_NOTE' });
+              }}
+            />
             <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }
