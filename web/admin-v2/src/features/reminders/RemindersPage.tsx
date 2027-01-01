@@ -19,7 +19,8 @@ import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import { addDaysToIso, formatBusinessDate, todayBusinessIso } from '../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerXlsxDownload } from '../../core/export/exportCsv';
+import { useAuth } from '../../core/auth/permissions';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 
 interface ReminderDto {
@@ -45,6 +46,10 @@ export function RemindersPage() {
   const [snoozeDate, setSnoozeDate] = useState('');
   const { pushToast } = useToast();
   const qc = useQueryClient();
+  const { isAdmin, hasPermission } = useAuth();
+  const canCreate = isAdmin || hasPermission('REMINDERS.CREATE');
+  const canEdit = isAdmin || hasPermission('REMINDERS.EDIT');
+  const canDelete = isAdmin || hasPermission('REMINDERS.DELETE');
   const { pending, consumeForView, openDeepLink } = useDeepLink();
   useEffect(() => {
     const dl = consumeForView('reminders');
@@ -183,19 +188,21 @@ export function RemindersPage() {
         return (
           <ActionMenu items={[
             { id: 'view', label: 'View Details', icon: 'view', onSelect: () => setInspectItem(row.original) },
-            { id: 'edit', label: 'Edit Reminder', icon: 'edit', onSelect: () => setEditItem(row.original) },
+            ...(canEdit ? [{ id: 'edit', label: 'Edit Reminder', icon: 'edit' as const, onSelect: () => setEditItem(row.original) }] : []),
             ...(row.original.referenceNo ? [{ id: 'open', label: 'Open Reference', icon: 'link' as const, onSelect: () => { openDeepLink({ reference: row.original.referenceNo, source: 'Reminder Center' }); } }] : []),
-            { id: 'snooze', label: 'Snooze', icon: 'clock', disabled: isDone, dividerBefore: true, onSelect: () => { setSnoozeDate(plusDaysIso(today, 1)); setSnoozeItem(row.original); } },
-            { id: 'done', label: 'Mark Complete', icon: 'approve', disabled: isDone, onSelect: () => statusMut.mutate({ id: row.original.id, status: 'COMPLETED' }) },
-            { id: 'reopen', label: 'Reopen', icon: 'refresh', disabled: !isDone, onSelect: () => statusMut.mutate({ id: row.original.id, status: 'OPEN' }) },
-            { id: 'del', label: 'Delete', icon: 'delete', dividerBefore: true, onSelect: () => confirmDelete(row.original) },
+            ...(canEdit ? [
+              { id: 'snooze', label: 'Snooze', icon: 'clock' as const, disabled: isDone, dividerBefore: true, onSelect: () => { setSnoozeDate(plusDaysIso(today, 1)); setSnoozeItem(row.original); } },
+              { id: 'done', label: 'Mark Complete', icon: 'approve' as const, disabled: isDone, onSelect: () => statusMut.mutate({ id: row.original.id, status: 'COMPLETED' }) },
+              { id: 'reopen', label: 'Reopen', icon: 'refresh' as const, disabled: !isDone, onSelect: () => statusMut.mutate({ id: row.original.id, status: 'OPEN' }) },
+            ] : []),
+            ...(canDelete ? [{ id: 'del', label: 'Delete', icon: 'delete' as const, dividerBefore: true, onSelect: () => confirmDelete(row.original) }] : []),
           ]} />
         );
       },
       meta: { align: 'center' },
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [today]);
+  ], [today, canEdit, canDelete]);
 
   const openCount = all.filter((r) => (r.status ?? 'OPEN').toUpperCase() !== 'COMPLETED').length;
   const overdueCount = all.filter((r) => (r.status ?? 'OPEN').toUpperCase() !== 'COMPLETED' && r.dueDate && r.dueDate < today).length;
@@ -210,10 +217,12 @@ export function RemindersPage() {
         icon="notification"
         actions={
           <div className="flex gap-2">
-            <ErpButton size="sm" roleVariant="create" icon="create" onClick={() => setEditItem({ title: '', dueDate: today, priority: 'NORMAL', status: 'OPEN' })}>
-              New Reminder
-            </ErpButton>
-            <ExportMenu onExportExcel={() => triggerCsvDownload('reminders.csv', ['Title', 'Due Date', 'Priority', 'Status', 'Ref', 'Notes'], filtered.map((r) => [r.title, r.dueDate ?? '', r.priority ?? '', r.status ?? '', r.referenceNo ?? '', r.notes ?? '']))} />
+            {canCreate ? (
+              <ErpButton size="sm" roleVariant="create" icon="create" onClick={() => setEditItem({ title: '', dueDate: today, priority: 'NORMAL', status: 'OPEN' })}>
+                New Reminder
+              </ErpButton>
+            ) : null}
+            <ExportMenu onExportExcel={() => triggerXlsxDownload('reminders.xlsx', 'Reminders', ['Title', 'Due Date', 'Priority', 'Status', 'Ref', 'Notes'], filtered.map((r) => [r.title, r.dueDate ?? '', r.priority ?? '', r.status ?? '', r.referenceNo ?? '', r.notes ?? '']))} />
             <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void remindersQ.refetch()}>Refresh</ErpButton>
           </div>
         }

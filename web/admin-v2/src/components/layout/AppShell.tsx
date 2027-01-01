@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Bell,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
@@ -54,6 +55,7 @@ export function AppShell({
   activeNavId,
   onSelectNav,
   onOpenShortcuts,
+  onOpenHelp,
   onOpenSearch,
   onOpenNotifications,
   onOpenReminders,
@@ -72,6 +74,7 @@ export function AppShell({
   activeNavId: string;
   onSelectNav: (id: string) => void;
   onOpenShortcuts?: () => void;
+  onOpenHelp?: () => void;
   onOpenSearch?: () => void;
   onOpenNotifications?: () => void;
   onOpenReminders?: () => void;
@@ -262,17 +265,16 @@ export function AppShell({
           if (collapsed && hoverPeek) scheduleHoverHide();
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.85rem 0.9rem', borderBottom: '1px solid var(--bg-sidebar-hover)' }}>
+        <div className="erp-sidebar-brand">
           <div>
-            <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-sidebar-active)' }}>JASVI ERP</div>
-            <div style={{ fontSize: '0.68rem', color: 'var(--text-sidebar)' }}>Admin v2 Portal</div>
+            <div className="erp-sidebar-brand-title">JASVI ERP</div>
+            <div className="erp-sidebar-brand-sub">Admin v2 Portal</div>
           </div>
           <button
             type="button"
             aria-label={sidebarVisible ? 'Auto-hide sidebar' : 'Pin sidebar open'}
             title={sidebarVisible ? 'Auto-hide sidebar (Ctrl+B)' : 'Pin sidebar open (Ctrl+B)'}
-            className="erp-btn erp-btn-ghost erp-btn-sm"
-            style={{ color: 'var(--text-sidebar)' }}
+            className="erp-btn erp-btn-ghost erp-btn-sm erp-sidebar-pin-btn"
             onClick={toggleSidebar}
           >
             <Menu size={16} />
@@ -298,8 +300,8 @@ export function AppShell({
                     }
                   }}
                 >
-                  <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
+                  <Icon size={16} aria-hidden="true" className="erp-sidebar-item-icon" />
+                  <span className="erp-sidebar-item-label">{item.label}</span>
                   {item.badge !== undefined && item.badge > 0 ? (
                     <span className="erp-badge erp-tone-warning">{item.badge}</span>
                   ) : null}
@@ -338,8 +340,8 @@ export function AppShell({
                             }
                           }}
                         >
-                          <Icon size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-                          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
+                          <Icon size={15} aria-hidden="true" className="erp-sidebar-item-icon" />
+                          <span className="erp-sidebar-item-label">{item.label}</span>
                           {item.badge !== undefined && item.badge > 0 ? (
                             <span className="erp-badge erp-tone-warning">{item.badge}</span>
                           ) : null}
@@ -355,7 +357,7 @@ export function AppShell({
       </aside>
 
       <header className="erp-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+        <div className="erp-topbar-left">
           <div
             ref={toggleBtnRef}
             onMouseEnter={() => {
@@ -375,16 +377,16 @@ export function AppShell({
               <Menu size={16} />
             </ErpButton>
           </div>
-          <span style={{ fontWeight: 700, fontSize: '0.9rem', whiteSpace: 'nowrap' }}>{settings.companyName}</span>
+          <span className="erp-topbar-company">{settings.companyName}</span>
           <span className={`erp-env-pill ${settings.environment === 'PROD' ? 'erp-env-prod' : 'erp-env-uat'}`}>
             {settings.environment}
           </span>
-          <span className="erp-mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+          <span className="erp-mono erp-topbar-clock">
             <Clock size={12} aria-hidden="true" />
             {formatBusinessDateTime(now)}
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+        <div className="erp-topbar-right">
           {onOpenSearch ? (
             <ErpButton roleVariant="secondary" size="sm" onClick={onOpenSearch}>
               <Search size={13} /> Search (Ctrl+K)
@@ -424,6 +426,11 @@ export function AppShell({
               {makerCheckerCount > 0 ? <span className="erp-badge erp-tone-danger">{makerCheckerCount}</span> : null}
             </ErpButton>
           ) : null}
+          {onOpenHelp ? (
+            <ErpButton roleVariant="ghost" size="sm" aria-label="Screen Guide" title="How This Screen Works" onClick={onOpenHelp}>
+              <BookOpen size={15} />
+            </ErpButton>
+          ) : null}
           {onOpenShortcuts ? (
             <ErpButton roleVariant="ghost" size="sm" aria-label="Shortcuts help" title="Keyboard Shortcuts (F1)" onClick={onOpenShortcuts}>
               <HelpCircle size={15} />
@@ -449,7 +456,7 @@ export function AppShell({
             <div key={tab.id} className="erp-workspace-tab" data-active={tab.id === activeId} role="tab" aria-selected={tab.id === activeId}>
               <button
                 type="button"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', padding: 0 }}
+                className="erp-workspace-tab-btn"
                 onClick={() => activateTab(tab.id)}
               >
                 <Icon size={13} aria-hidden="true" />

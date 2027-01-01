@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../components/erp/ErpControls';
 import { useToast } from '../../components/erp/ToastProvider';
+import { useAppDialog } from '../../components/erp/dialogs/AppDialogProvider';
 import { DocumentEntryTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
 import type { QuoteBootstrapDto, QuoteDto, QuoteLineDto } from '../../core/api/salesTypes';
@@ -41,6 +42,7 @@ export function QuotationEditorPage({
   onDone: () => void;
 }) {
   const { pushToast } = useToast();
+  const { confirm } = useAppDialog();
   const qc = useQueryClient();
   const { session } = useAuth();
   const actor = session?.displayName || session?.username || 'System';
@@ -236,6 +238,19 @@ export function QuotationEditorPage({
       ? `Enquiry ${initialEnquiry.enquiryNo ?? initialEnquiry.enquiryId} | ${initialEnquiry.customerName ?? ''}`
       : 'Create a customer quotation using Master Data values';
 
+  const handleCancel = async () => {
+    const hasEdits = Boolean(customerId || remarks.trim() || pendingAttachment || removeAttachmentFlag || lines.some((l) => l.code || l.description));
+    if (hasEdits) {
+      const ok = await confirm({
+        title: 'Discard Unsaved Quotation?',
+        message: 'Leaving now will discard your unsaved quotation edits.',
+        confirmLabel: 'Discard & Exit',
+      });
+      if (!ok) return;
+    }
+    onDone();
+  };
+
   return (
     <DocumentEntryTemplate
       title={title}
@@ -243,7 +258,7 @@ export function QuotationEditorPage({
       icon="quotation"
       actions={
         <div className="flex gap-2">
-          <ErpButton roleVariant="secondary" size="sm" icon="cancel" disabled={saveMut.isPending} onClick={onDone}>Cancel</ErpButton>
+          <ErpButton roleVariant="secondary" size="sm" icon="cancel" disabled={saveMut.isPending} onClick={() => { void handleCancel(); }}>Cancel</ErpButton>
           <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveMut.isPending || (Boolean(quotationId) && bootQ.isLoading)} onClick={() => saveMut.mutate()}>
             {saveMut.isPending ? 'Saving...' : 'Save'}
           </ErpButton>
@@ -328,7 +343,23 @@ export function QuotationEditorPage({
           <div className="pt-2 border-t space-y-2 text-xs">
             <strong>Notes & Attachment</strong>
             <ErpInput type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt" disabled={saveMut.isPending} onChange={(e) => { setPendingAttachment(e.target.files?.[0] ?? null); setRemoveAttachmentFlag(false); }} />
-            {pendingAttachment ? <StatusBadge status={`Pending: ${pendingAttachment.name}`} tone="info" /> : null}
+            {pendingAttachment ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <StatusBadge status={`Pending: ${pendingAttachment.name}`} tone="info" />
+                <ErpButton
+                  size="sm"
+                  roleVariant="secondary"
+                  icon="view"
+                  onClick={() => {
+                    const url = URL.createObjectURL(pendingAttachment);
+                    window.open(url, '_blank', 'noopener');
+                  }}
+                >
+                  Preview Pending
+                </ErpButton>
+                <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => setPendingAttachment(null)}>Clear</ErpButton>
+              </div>
+            ) : null}
             {savedQuoteId ? (
               <div className="flex gap-1.5">
                 <ErpButton

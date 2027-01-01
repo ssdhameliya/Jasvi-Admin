@@ -62,13 +62,16 @@ export function PaymentTransmissionModal({
   const isSale = documentType === 'SALE';
   const tplKey = isSale ? 'payment' : 'purchase_remittance';
   const refNo = payment.paymentReference || documentNo;
-  const { state: settings, getSetting } = useSettings();
+  const { state: settings, getSetting, isFlagEnabled } = useSettings();
   const { session } = useAuth();
   const { pushToast } = useToast();
+  const activityRoutingEnabled = isFlagEnabled('email.activityRouting.enabled', true);
+  const emailFlagEnabled = isFlagEnabled('bank.paymentConfirmationEmail.enabled', true);
+  const waFlagEnabled = isFlagEnabled('whatsapp.paymentConfirmation.enabled', true);
 
-  const [sendEmail, setSendEmail] = useState(initialEmailEnabled);
-  const [sendWa, setSendWa] = useState(initialWhatsappEnabled);
-  const [tab, setTab] = useState<TxTab>(initialEmailEnabled ? 'EMAIL' : 'WHATSAPP');
+  const [sendEmail, setSendEmail] = useState(initialEmailEnabled && emailFlagEnabled);
+  const [sendWa, setSendWa] = useState(initialWhatsappEnabled && waFlagEnabled);
+  const [tab, setTab] = useState<TxTab>((initialEmailEnabled && emailFlagEnabled) ? 'EMAIL' : 'WHATSAPP');
   const [emailTo, setEmailTo] = useState(partyEmail);
   const [emailCc, setEmailCc] = useState('');
   const [emailBcc, setEmailBcc] = useState('');
@@ -94,16 +97,18 @@ export function PaymentTransmissionModal({
   });
 
   const senderProfiles = useMemo(
-    () => resolveEntitySenderProfiles(getSetting, settings.companyName),
-    [getSetting, settings.companyName]
+    () => (activityRoutingEnabled ? resolveEntitySenderProfiles(getSetting, settings.companyName) : []),
+    [activityRoutingEnabled, getSetting, settings.companyName]
   );
 
   useEffect(() => {
     if (!open) return;
     let active = true;
-    setSendEmail(initialEmailEnabled);
-    setSendWa(initialWhatsappEnabled);
-    setTab(initialEmailEnabled ? 'EMAIL' : 'WHATSAPP');
+    const effEmail = initialEmailEnabled && emailFlagEnabled && Boolean(partyEmail.trim());
+    const effWa = initialWhatsappEnabled && waFlagEnabled && Boolean(partyPhone.trim());
+    setSendEmail(effEmail || (!effWa && initialEmailEnabled && emailFlagEnabled));
+    setSendWa(effWa || (!effEmail && initialWhatsappEnabled && waFlagEnabled));
+    setTab(effEmail || (!effWa && emailFlagEnabled) ? 'EMAIL' : 'WHATSAPP');
     setEmailTo(partyEmail);
     setWaTo(partyPhone);
     const tokens = {
@@ -369,7 +374,7 @@ export function PaymentTransmissionModal({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             <div className="erp-card p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <ErpToggleSwitch checked={sendEmail} onChange={setSendEmail} label="Email Channel" tone="primary" />
+                <ErpToggleSwitch checked={sendEmail} onChange={(v) => { setSendEmail(v); if (!v && tab === 'EMAIL') setTab(sendWa ? 'WHATSAPP' : 'ATTACHMENT'); }} label="Email Channel" tone="primary" />
                 <StatusBadge status="SMTP READY" tone="info" />
               </div>
               <RecipientChipInput id="ptx-em" variant="EMAIL" value={emailTo} onChange={setEmailTo} disabled={!sendEmail} error={sendEmail && !emailToVal.valid ? emailToVal.error : undefined} />
@@ -386,7 +391,7 @@ export function PaymentTransmissionModal({
 
             <div className="erp-card p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <ErpToggleSwitch checked={sendWa} onChange={setSendWa} label="WhatsApp Channel" tone="success" />
+                <ErpToggleSwitch checked={sendWa} onChange={(v) => { setSendWa(v); if (!v && tab === 'WHATSAPP') setTab(sendEmail ? 'EMAIL' : 'ATTACHMENT'); }} label="WhatsApp Channel" tone="success" />
                 <StatusBadge status="GATEWAY ACTIVE" tone="success" />
               </div>
               <RecipientChipInput id="ptx-wa" variant="WHATSAPP" value={waTo} onChange={setWaTo} disabled={!sendWa} error={sendWa && !waToVal.valid ? waToVal.error : undefined} />

@@ -19,32 +19,35 @@ export function KpiCardRow({ items }: { items: readonly KpiCardItem[] }) {
       {items.map((item) => {
         const Icon = getIconEntry(item.icon).icon;
         const pTone = item.pillTone ?? item.tone;
+        const cardClasses = [
+          'erp-kpi-card',
+          `erp-kpi-accent-${item.tone}`,
+          item.onClick ? 'erp-kpi-card-clickable' : '',
+          item.active ? 'erp-kpi-card-active' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
         return (
           <article
             key={item.id}
-            className="erp-kpi-card"
+            className={cardClasses}
             role={item.onClick ? 'button' : undefined}
             tabIndex={item.onClick ? 0 : undefined}
             onClick={item.onClick}
             onKeyDown={item.onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); item.onClick?.(); } } : undefined}
-            style={{
-              borderLeftColor: `var(--tone-${item.tone})`,
-              cursor: item.onClick ? 'pointer' : undefined,
-              outline: item.active ? `2px solid var(--tone-${item.tone})` : undefined,
-            }}
           >
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
-                <div className={`erp-fg-${item.tone}`} style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+            <div className="erp-kpi-body">
+              <div className="erp-kpi-head">
+                <div className={`erp-fg-${item.tone} erp-kpi-label`}>
                   {item.label}
                 </div>
                 {item.pill ? <span className={`erp-badge erp-tone-${pTone}`}>{item.pill}</span> : null}
               </div>
-              <div className={`erp-fg-${item.tone} erp-mono`} style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: '0.2rem' }}>
+              <div className={`erp-fg-${item.tone} erp-mono erp-kpi-value`}>
                 {item.value}
               </div>
               {item.sublabel ? (
-                <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>{item.sublabel}</div>
+                <div className="erp-kpi-sublabel">{item.sublabel}</div>
               ) : null}
             </div>
             <div className={`erp-kpi-icon erp-tone-${item.tone}`}>

@@ -413,11 +413,11 @@ export function QuotationsPage() {
         ] : []}
         dockActions={inspected ? [
           { id: 'edit', label: 'Edit Quotation', icon: 'edit', roleVariant: 'edit', disabled: !canEdit || Boolean(inspected.converted), title: inspected.converted ? 'Converted quotations cannot be edited' : undefined, onClick: () => { setInspected(null); setEditorState({ open: true, id: inspected.id }); } },
-          { id: 'dup', label: 'Duplicate', icon: 'duplicate', roleVariant: 'secondary', disabled: !canDuplicate, onClick: () => { setInspected(null); setEditorState({ open: true, id: inspected.id }); } },
+          { id: 'dup', label: 'Duplicate', icon: 'duplicate', roleVariant: 'secondary', disabled: !canDuplicate, onClick: () => setConfirmState({ title: 'Duplicate Quotation', message: `Duplicate ${inspected.no}?`, onConfirm: () => { mut.mutate({ url: `/api/quotations/${inspected.id}/duplicate?user=${encodeURIComponent(actor)}`, method: 'POST' }); setInspected(null); } }) },
           { id: 'pdf', label: 'Preview PDF', icon: 'pdf', roleVariant: 'export', disabled: !canExport, onClick: () => setPreviewNo(inspected.no) },
           { id: 'em', label: 'Email', icon: 'email', roleVariant: 'comms', disabled: !canEmail, onClick: () => setEmailRow(inspected) },
           { id: 'wa', label: 'WhatsApp', icon: 'whatsapp', roleVariant: 'save', disabled: !canWhatsapp, onClick: () => setWaRow(inspected) },
-          { id: 'fu', label: 'Follow Up', icon: 'clock', roleVariant: 'secondary', disabled: !canEdit, onClick: () => setFollowTarget({ row: inspected, date: inspected.followUp || todayBusinessIso(), notes: inspected.remarks || '' }) },
+          { id: 'fu', label: 'Follow Up', icon: 'clock', roleVariant: 'secondary', disabled: !canEdit || Boolean(inspected.converted), title: inspected.converted ? 'Converted quotations cannot add follow-ups' : undefined, onClick: () => setFollowTarget({ row: inspected, date: inspected.followUp || todayBusinessIso(), notes: inspected.remarks || '' }) },
           inspected.converted
             ? { id: 'vs', label: `View Sale (${inspected.converted})`, icon: 'link', roleVariant: 'primary', onClick: () => openDeepLink({ moduleKey: 'SALE', reference: inspected.converted, source: 'Quotation Inspector' }) }
             : { id: 'conv', label: 'Convert to Sale', icon: 'transfer', roleVariant: 'primary', disabled: !canConvert, onClick: () => setConvertTarget({ row: inspected, warehouseId: '' }) },

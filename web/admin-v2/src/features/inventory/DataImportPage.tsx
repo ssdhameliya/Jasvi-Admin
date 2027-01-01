@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   ErpButton,
@@ -17,8 +18,10 @@ import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { useToast } from '../../components/erp/ToastProvider';
 import { MasterCrudTemplate } from '../../components/templates/PageTemplates';
-import { fetchAuthenticatedBlob } from '../../core/api/httpClient';
+import { apiRequest, fetchAuthenticatedBlob } from '../../core/api/httpClient';
+import { useAuth } from '../../core/auth/permissions';
 import { recordDownloadTransfer } from '../../core/export/exportRegister';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
 import {
   executeImportBatch,
@@ -75,7 +78,24 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
 export function DataImportPage() {
   const { pushToast } = useToast();
+  const qc = useQueryClient();
+  const { consumeForView } = useDeepLink();
   const { state: settingsState } = useSettings();
+  const { isAdmin, hasPermission } = useAuth();
+  const canExecuteImport = isAdmin || hasPermission('IMPORT.EXECUTE') || hasPermission('IMPORT.CREATE');
+  const canExportTemplate = isAdmin || hasPermission('IMPORT.EXPORT') || hasPermission('IMPORT.VIEW');
+  const canImportModule = useCallback((key: string): boolean => {
+    if (isAdmin) return true;
+    const k = key.toLowerCase();
+    if (k.includes('item')) return hasPermission('IMPORT.ITEMS');
+    if (k.includes('customer')) return hasPermission('IMPORT.CUSTOMERS');
+    if (k.includes('supplier')) return hasPermission('IMPORT.SUPPLIERS');
+    if (k.includes('sale')) return hasPermission('IMPORT.SALES');
+    if (k.includes('purchase') && !k.includes('recon')) return hasPermission('IMPORT.PURCHASES');
+    if (k.includes('bank') || k.includes('recon')) return hasPermission('IMPORT.BANK');
+    if (k.includes('master')) return hasPermission('IMPORT.MASTERS');
+    return hasPermission('IMPORT.EXECUTE') || hasPermission('IMPORT.VIEW');
+  }, [isAdmin, hasPermission]);
 
   // Wizard state
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -120,6 +140,19 @@ export function DataImportPage() {
   const isBankStatement = selectedKey === 'bank_statement';
 
   useEffect(() => {
+    const dl = consumeForView('import');
+    if (!dl?.reference) return;
+    const ref = dl.reference.trim().toLowerCase();
+    const matched = IMPORT_MODULES.find(
+      (m) => m.key.toLowerCase() === ref || m.key.toLowerCase().includes(ref) || m.label.toLowerCase().includes(ref)
+    );
+    if (matched) {
+      setSelectedKey(matched.key);
+      setStep(2);
+    }
+  }, [consumeForView]);
+
+  useEffect(() => {
     if (!isBankStatement) return;
     let cancelled = false;
     void fetchBankAccountOptions().then((opts) => {
@@ -136,6 +169,10 @@ export function DataImportPage() {
   }, [isBankStatement, selectedBankCode]);
 
   const downloadTemplate = async (key: string, label: string) => {
+    if (!canExportTemplate) {
+      pushToast({ tone: 'warning', title: 'Permission Required', body: 'IMPORT.EXPORT permission is required to download templates.' });
+      return;
+    }
     try {
       const res = await fetchAuthenticatedBlob(
         `/api/master/import/template/${encodeURIComponent(key)}`,
@@ -309,12 +346,58 @@ export function DataImportPage() {
 
   const handleRunImport = async () => {
     if (!activeModule || !sheetData || !workbookData) return;
+    if (!canExecuteImport || !canImportModule(activeModule.key)) {
+      pushToast({ tone: 'danger', title: 'Permission Denied', body: `You do not have permission to import ${activeModule.label}.` });
+      return;
+    }
     const runnableRows = validation
       ? sheetData.rows.filter((_, idx) => validation.rows[idx]?.status !== 'FAILED')
       : sheetData.rows;
     if (runnableRows.length === 0) {
       pushToast({ tone: 'warning', title: 'Nothing to Import', body: 'Resolve validation errors before importing.' });
       return;
+    }
+
+    // Maker/Checker Data Loader batch policy check (matching Desktop ImportController.java:1807-1838)
+    if (!dryRun) {
+      try {
+        const subMod = activeModule.key.toUpperCase();
+        const check = await apiRequest<{ requiresApproval?: boolean }>(
+          `/api/maker-checker/loader/requires-approval?subModule=${encodeURIComponent(subMod)}&totalAmount=0`
+        );
+        if (check.data?.requiresApproval) {
+          await apiRequest('/api/maker-checker/loader/stage', {
+            method: 'POST',
+            body: {
+              subModule: subMod,
+              fileName: workbookData.fileName,
+              fileSha256: workbookData.sha256,
+              totalAmount: 0,
+              rowCount: runnableRows.length,
+              summaryText: `${activeModule.label} batch import (${runnableRows.length} rows) from ${workbookData.fileName}`,
+              payloadJson: JSON.stringify({ moduleKey: activeModule.key, mode: importMode, mapping, importNote, rows: runnableRows }),
+              supersedesRequestId: null,
+            },
+          });
+          setExecResult({
+            total: runnableRows.length,
+            imported: 0,
+            updated: 0,
+            staged: runnableRows.length,
+            skipped: 0,
+            failed: 0,
+            dryRun: false,
+            details: [{ sourceRows: `1-${runnableRows.length}`, reference: workbookData.fileName, status: 'STAGED', action: 'MAKER_CHECKER_BATCH', message: 'Staged for Checker approval in Maker/Checker Queue.' }],
+            errors: [],
+          });
+          setReviewTab('results');
+          setStatusFilter('STAGED');
+          pushToast({ tone: 'warning', title: 'Batch Staged for Approval', body: `${runnableRows.length} rows sent to Maker/Checker Queue (${subMod}).` });
+          return;
+        }
+      } catch {
+        // Proceed to row-level execution; server HTTP 202 guards remain active
+      }
     }
 
     const bankOption = bankOptions.find((b) => b.code === selectedBankCode) ?? null;
@@ -340,6 +423,9 @@ export function DataImportPage() {
       setExecResult(result);
       setReviewTab('results');
       setPage(1);
+      if (result.imported > 0 || result.updated > 0) {
+        void qc.invalidateQueries();
+      }
       if (result.failed > 0) setStatusFilter('FAILED');
       else if (result.staged > 0) setStatusFilter('STAGED');
       else setStatusFilter('ALL');

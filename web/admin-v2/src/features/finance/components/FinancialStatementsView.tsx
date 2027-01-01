@@ -9,8 +9,9 @@ import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { apiRequest } from '../../../core/api/httpClient';
 import type { ColumnarStatementDto, DrillDownResponseDto, ThreeTierStatementDto } from '../../../core/api/financeTypes';
 import { formatBusinessDate, formatInr, resolveDatePreset, todayBusinessIso } from '../../../core/clock/businessClock';
-import { triggerCsvDownload, triggerMultiSheetXlsxDownload } from '../../../core/export/exportCsv';
+import { triggerMultiSheetXlsxDownload, triggerXlsxDownload } from '../../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../../core/export/exportRegister';
+import { useAuth } from '../../../core/auth/permissions';
 import { useSettings } from '../../../core/settings/settingsStore';
 
 type FsTab = 'PNL' | 'BS' | 'CASHFLOW' | 'RATIOS' | 'COLUMNAR';
@@ -42,6 +43,8 @@ export function FinancialStatementsView() {
   const [colGran, setColGran] = useState<'QUARTERLY' | 'MONTHLY' | 'YOY'>('QUARTERLY');
   const [drillCategory, setDrillCategory] = useState<string | null>(null);
   const { state: settings } = useSettings();
+  const { isAdmin, hasPermission } = useAuth();
+  const canExport = isAdmin || hasPermission('FINANCIAL_STATEMENTS.EXPORT');
 
   const threeTierQ = useQuery({
     queryKey: ['fin', 'three-tier', fromDate, toDate, engine, comparePrior],
@@ -195,7 +198,7 @@ export function FinancialStatementsView() {
 
   const isGlDrill = drillCategory ? GL_DRILL_CATEGORIES.has(drillCategory) : false;
 
-  const exportPnl = () => triggerCsvDownload('financial-statements-pnl.csv', ['Classification', 'Code', 'Group', 'Amount'], pnlRows.map((r) => [r.name, r.code, r.group, r.amount]));
+  const exportPnl = () => triggerXlsxDownload('financial-statements-pnl.xlsx', 'Profit & Loss', ['Classification', 'Code', 'Group', 'Amount'], pnlRows.map((r) => [r.name, r.code, r.group, Number(r.amount ?? 0)]));
   const exportWorkbookXlsx = () =>
     triggerMultiSheetXlsxDownload('financial-statements-pack.xlsx', [
       { sheetName: 'Profit & Loss', headers: ['Classification', 'Code', 'Group', 'Amount'], rows: pnlRows.map((r) => [r.name, r.code, r.group, r.amount]) },
@@ -234,8 +237,12 @@ export function FinancialStatementsView() {
           </ErpButton>
         </div>
         <div className="flex flex-wrap gap-2">
-          <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportWorkbookXlsx}>4-Sheet Excel</ErpButton>
-          <ExportMenu onExportExcel={exportPnl} onExportPdf={exportPdf} />
+          {canExport ? (
+            <>
+              <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportWorkbookXlsx}>4-Sheet Excel</ErpButton>
+              <ExportMenu onExportExcel={exportPnl} onExportPdf={exportPdf} />
+            </>
+          ) : null}
         </div>
       </div>
 
@@ -351,8 +358,9 @@ export function FinancialStatementsView() {
             </div>
             <ExportMenu
               onExportExcel={() =>
-                triggerCsvDownload(
-                  `columnar-${colStmt.toLowerCase()}-${colGran.toLowerCase()}.csv`,
+                triggerXlsxDownload(
+                  `columnar-${colStmt.toLowerCase()}-${colGran.toLowerCase()}.xlsx`,
+                  'Columnar Statement',
                   ['Code', 'Account', 'Type', ...colLabels, 'Total', 'Change %'],
                   (columnarQ.data?.rows ?? []).map((r) => [r.accountCode, r.accountName, r.accountType, ...(r.periodValues ?? []), r.totalAmount, r.variancePct])
                 )
@@ -381,8 +389,9 @@ export function FinancialStatementsView() {
               roleVariant="export"
               icon="excel"
               onClick={() =>
-                triggerCsvDownload(
-                  `drilldown-${(drillCategory ?? 'rows').toLowerCase()}.csv`,
+                triggerXlsxDownload(
+                  `drilldown-${(drillCategory ?? 'rows').toLowerCase()}.xlsx`,
+                  'Drill Down',
                   ['Date', 'Voucher', 'Party / Account', 'Description', isGlDrill ? 'Debit' : 'Taxable', isGlDrill ? 'Credit' : 'Tax', isGlDrill ? 'Balance' : 'Total'],
                   (drillQ.data?.rows ?? []).map((r) => [r.date, r.referenceNo, r.partyOrAccount, r.categoryOrDescription, r.taxableAmount, r.taxAmount, r.totalAmount])
                 )

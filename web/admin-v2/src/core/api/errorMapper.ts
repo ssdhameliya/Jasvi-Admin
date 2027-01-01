@@ -10,6 +10,9 @@ export interface ServerEnvelope {
   details?: unknown;
   requestId?: number | string;
   module?: string;
+  incidentTicketId?: string | null;
+  lockStatusToken?: string | null;
+  statusToken?: string | null;
 }
 
 export type MappedErrorAction =
@@ -26,6 +29,8 @@ export interface MappedApiOutcome {
   action: MappedErrorAction;
   requestId?: number | string;
   module?: string;
+  incidentTicketId?: string | null;
+  lockStatusToken?: string | null;
   retryable: boolean;
 }
 
@@ -86,12 +91,18 @@ export function mapApiOutcome(envelope: Partial<ServerEnvelope>, fallbackStatus 
   const status = typeof envelope.status === 'number' ? envelope.status : fallbackStatus;
   const code = (envelope.code ?? '').trim().toUpperCase() || (status === 401 ? 'TOKEN_INVALID' : 'SERVER_ERROR');
 
+  const lockFields = {
+    incidentTicketId: envelope.incidentTicketId ?? null,
+    lockStatusToken: envelope.lockStatusToken ?? envelope.statusToken ?? null,
+  };
+
   if (status === 401) {
     return {
       status,
       code,
       userMessage: envelope.message || 'Your session expired. Re-authenticate to keep working without losing changes.',
       action: 'REAUTH_MODAL',
+      ...lockFields,
       retryable: true,
     };
   }
@@ -115,6 +126,7 @@ export function mapApiOutcome(envelope: Partial<ServerEnvelope>, fallbackStatus 
       code,
       userMessage: envelope.message || rule.message,
       action: rule.action,
+      ...lockFields,
       retryable: rule.retryable,
     };
   }
@@ -128,6 +140,7 @@ export function mapApiOutcome(envelope: Partial<ServerEnvelope>, fallbackStatus 
     code,
     userMessage: envelope.message || fallbackMsg,
     action: status === 403 ? 'PERMISSION_BANNER' : status === 409 ? 'CONFLICT_RELOAD' : 'TOAST_ERROR',
+    ...lockFields,
     retryable: status >= 500 || status === 409,
   };
 }

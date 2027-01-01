@@ -37,7 +37,7 @@ import type {
   TrialBalanceItemDto,
 } from '../../../core/api/financeTypes';
 import { formatBusinessDate, formatInr, resolveDatePreset, todayBusinessIso, type QuickDatePreset } from '../../../core/clock/businessClock';
-import { triggerCsvDownload, triggerMultiSheetXlsxDownload } from '../../../core/export/exportCsv';
+import { triggerMultiSheetXlsxDownload, triggerXlsxDownload } from '../../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../../core/export/exportRegister';
 import { useSettings } from '../../../core/settings/settingsStore';
 
@@ -125,7 +125,11 @@ export function GeneralLedgerView() {
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { state: settings } = useSettings();
-  const { session } = useAuth();
+  const { session, isAdmin, hasPermission } = useAuth();
+  const canLockPeriod = isAdmin || hasPermission('GENERAL_LEDGER.LOCK_PERIOD');
+  const canCloseYear = isAdmin || hasPermission('GENERAL_LEDGER.CLOSE_YEAR');
+  const canCreateJournal = isAdmin || hasPermission('GENERAL_LEDGER.CREATE_JOURNAL');
+  const canGlExport = isAdmin || hasPermission('GENERAL_LEDGER.EXPORT');
   const { pending, consumeForView, openDeepLink } = useDeepLink();
 
   const invalidateAllGl = () => {
@@ -667,10 +671,10 @@ export function GeneralLedgerView() {
   const healthAdvisory = Number(healthQ.data?.unmatchedBankCount ?? 0) + Number(healthQ.data?.draftJournalCount ?? 0) + Number(healthQ.data?.pendingApprovalsCount ?? 0);
 
   const exportTbCsv = () =>
-    triggerCsvDownload('trial-balance.csv', ['Code', 'Account', 'Type', 'Opening', 'Debit', 'Credit', 'Closing'], tbRows.map((r) => [r.accountCode, r.accountName, r.accountType, r.openingBalance, r.debitAmount, r.creditAmount, r.closingBalance]));
+    triggerXlsxDownload('trial-balance.xlsx', 'Trial Balance', ['Code', 'Account', 'Type', 'Opening', 'Debit', 'Credit', 'Closing'], tbRows.map((r) => [r.accountCode, r.accountName, r.accountType, Number(r.openingBalance ?? 0), Number(r.debitAmount ?? 0), Number(r.creditAmount ?? 0), Number(r.closingBalance ?? 0)]));
 
   const exportJournalCsv = () =>
-    triggerCsvDownload('journal-vouchers.csv', ['Voucher No', 'Date', 'Type', 'Reference', 'Narration', 'Debit', 'Credit', 'Status'], displayedJournals.map((j) => [j.entryNumber, j.entryDate, j.entryType, j.referenceNo, j.narration, j.totalDebit, j.totalCredit, j.status]));
+    triggerXlsxDownload('journal-vouchers.xlsx', 'Journal Vouchers', ['Voucher No', 'Date', 'Type', 'Reference', 'Narration', 'Debit', 'Credit', 'Status'], displayedJournals.map((j) => [j.entryNumber, j.entryDate, j.entryType, j.referenceNo, j.narration, Number(j.totalDebit ?? 0), Number(j.totalCredit ?? 0), j.status]));
 
   const exportTbPdf = () =>
     openPrintableRegisterPdf({
@@ -730,12 +734,16 @@ export function GeneralLedgerView() {
           </ErpButton>
         </div>
         <div className="flex flex-wrap gap-2">
-          <ErpButton size="sm" roleVariant="secondary" icon="lock" onClick={() => { setLockDate(periodLockQ.data?.lockedUntil ?? ''); setLockOpen(true); }}>Period Lock</ErpButton>
-          <ErpButton size="sm" roleVariant="secondary" icon="calendar" onClick={() => { setFyFrom(fromDate); setFyTo(toDate); setCloseYearOpen(true); }}>Close Fiscal Year</ErpButton>
-          <ErpButton size="sm" roleVariant="create" icon="create" onClick={() => setNewJournalOpen(true)}>New Journal Voucher</ErpButton>
-          <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportGlWorkbook}>5-Sheet Excel</ErpButton>
-          <ErpButton size="sm" roleVariant="export" icon="export" onClick={() => void exportTallyXml()}>Tally XML</ErpButton>
-          <ExportMenu onExportExcel={subTab === 'JOURNALS' ? exportJournalCsv : exportTbCsv} onExportPdf={exportTbPdf} />
+          <ErpButton size="sm" roleVariant="secondary" icon="lock" disabled={!canLockPeriod} onClick={() => { setLockDate(periodLockQ.data?.lockedUntil ?? ''); setLockOpen(true); }}>Period Lock</ErpButton>
+          <ErpButton size="sm" roleVariant="secondary" icon="calendar" disabled={!canCloseYear} onClick={() => { setFyFrom(fromDate); setFyTo(toDate); setCloseYearOpen(true); }}>Close Fiscal Year</ErpButton>
+          <ErpButton size="sm" roleVariant="create" icon="create" disabled={!canCreateJournal} onClick={() => setNewJournalOpen(true)}>New Journal Voucher</ErpButton>
+          {canGlExport ? (
+            <>
+              <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportGlWorkbook}>5-Sheet Excel</ErpButton>
+              <ErpButton size="sm" roleVariant="export" icon="export" onClick={() => void exportTallyXml()}>Tally XML</ErpButton>
+              <ExportMenu onExportExcel={subTab === 'JOURNALS' ? exportJournalCsv : exportTbCsv} onExportPdf={exportTbPdf} />
+            </>
+          ) : null}
           <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={invalidateAllGl}>Refresh</ErpButton>
         </div>
       </div>
@@ -993,7 +1001,7 @@ export function GeneralLedgerView() {
           ]} />
           <div className="flex justify-end">
             <ExportMenu
-              onExportExcel={() => triggerCsvDownload(`ledger-${ledgerCode ?? 'acct'}.csv`, ['Date', 'Voucher', 'Type', 'Ref', 'Narration', 'Debit', 'Credit', 'Balance'], (ledgerQ.data?.entries ?? []).map((e) => [e.entryDate, e.entryNumber, e.entryType, e.referenceNo, e.narration, e.debitAmount, e.creditAmount, e.runningBalance]))}
+              onExportExcel={() => triggerXlsxDownload(`ledger-${ledgerCode ?? 'acct'}.xlsx`, 'Account Ledger', ['Date', 'Voucher', 'Type', 'Ref', 'Narration', 'Debit', 'Credit', 'Balance'], (ledgerQ.data?.entries ?? []).map((e) => [e.entryDate, e.entryNumber, e.entryType, e.referenceNo, e.narration, Number(e.debitAmount ?? 0), Number(e.creditAmount ?? 0), Number(e.runningBalance ?? 0)]))}
             />
           </div>
           <ErpDataTable

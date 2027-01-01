@@ -87,11 +87,20 @@ export function ItemMasterPage() {
 
   useEffect(() => {
     const target = consumeForView('items');
-    if (target?.reference) {
-      setSearch(target.reference);
-      setPage(1);
+    if (!target?.reference) return;
+    const ref = target.reference.trim();
+    if (ref.toUpperCase() === 'NEW') {
+      void openCreateItem();
+      return;
     }
-  }, [consumeForView]);
+    setSearch(ref);
+    setPage(1);
+    const matched = (query.data ?? []).find((it) => it.itemCode.toLowerCase() === ref.toLowerCase());
+    if (matched && target.action === 'EDIT') {
+      setEditItem({ ...matched });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [consumeForView, query.data]);
 
   const historyQ = useQuery({
     queryKey: ['operations', 'stock', 'history', historyItem?.itemCode],

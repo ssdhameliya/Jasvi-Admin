@@ -34,6 +34,8 @@ export type DeepLinkView =
   | 'gst-compliance'
   | 'eway-bill'
   | 'tally-batches'
+  | 'clients-directory'
+  | 'client-templates'
   | 'collab'
   | 'maker-checker'
   | 'governance'
@@ -42,7 +44,11 @@ export type DeepLinkView =
   | 'backup-restore'
   | 'diagnostics'
   | 'downloads'
+  | 'reports'
+  | 'document-studio'
+  | 'excel-studio'
   | 'reminders'
+  | 'communications'
   | 'superadmin'
   | 'remote-access'
   | 'server-telemetry'
@@ -179,6 +185,12 @@ export function resolveDeepLinkTarget(input: {
   } else if (rawMod.includes('EWAY')) {
     view = 'eway-bill';
     canonical = 'EWAY';
+  } else if (rawMod.includes('CLIENTS_DIRECTORY') || rawMod.includes('CLIENT_DIRECTORY') || fxml.includes('clientsdirectory')) {
+    view = 'clients-directory';
+    canonical = 'CLIENTS_DIRECTORY';
+  } else if (rawMod.includes('CLIENT_TEMPLATE') || fxml.includes('clienttemplate')) {
+    view = 'client-templates';
+    canonical = 'CLIENT_TEMPLATES';
   } else if (rawMod.includes('TALLY')) {
     view = 'tally-batches';
     canonical = 'TALLY';
@@ -203,6 +215,15 @@ export function resolveDeepLinkTarget(input: {
   } else if (rawMod.includes('TELEMETRY')) {
     view = 'server-telemetry';
     canonical = 'TELEMETRY';
+  } else if (rawMod.includes('EXCEL_STUDIO') || fxml.includes('exceldesigner')) {
+    view = 'excel-studio';
+    canonical = 'EXCEL_STUDIO';
+  } else if (rawMod.includes('DOCUMENT_STUDIO') || fxml.includes('documentstudio')) {
+    view = 'document-studio';
+    canonical = 'DOCUMENT_STUDIO';
+  } else if (rawMod.includes('REPORT') || fxml.includes('reports') || fxml.includes('reportviewer')) {
+    view = 'reports';
+    canonical = 'REPORTS';
   } else if (rawMod.includes('DOWNLOAD') || fxml.includes('downloads')) {
     view = 'downloads';
     canonical = 'DOWNLOAD';
@@ -213,8 +234,11 @@ export function resolveDeepLinkTarget(input: {
     view = 'access';
     canonical = 'USER';
   } else if (rawMod.includes('COMMUNICAT') || fxml.includes('communicationcenter')) {
-    view = 'collab';
+    view = 'communications';
     canonical = 'COMMUNICATION';
+  } else if (rawMod.includes('REPORT') || fxml.includes('reports.fxml') || fxml.includes('reportviewer')) {
+    view = 'reports';
+    canonical = 'REPORT';
   } else if (rawMod.includes('MASTER') || fxml.includes('masterdata')) {
     view = 'masters';
     canonical = 'MASTER';
@@ -266,8 +290,8 @@ export function parseHashRoute(): { view: DeepLinkView | null; ref: string; id: 
     'items', 'inventory', 'barcode', 'import', 'finance', 'general-ledger', 'financial-statements',
     'aging-analysis', 'settlements', 'banking', 'bank-entry', 'expense-entry', 'bank-statement',
     'bank-brs', 'purchase-recon', 'recon-supplier', 'compliance', 'gst-compliance', 'eway-bill',
-    'tally-batches', 'collab', 'maker-checker', 'governance', 'audit-trail', 'automation',
-    'backup-restore', 'diagnostics', 'downloads', 'reminders', 'superadmin', 'remote-access', 'server-telemetry', 'settings', 'masters', 'access',
+    'tally-batches', 'clients-directory', 'client-templates', 'collab', 'maker-checker', 'governance', 'audit-trail', 'automation',
+    'backup-restore', 'diagnostics', 'downloads', 'reports', 'document-studio', 'excel-studio', 'reminders', 'communications', 'superadmin', 'remote-access', 'server-telemetry', 'settings', 'masters', 'access',
     'profile', 'ui-kit',
   ]);
   const v = viewPart && validViews.has(viewPart) ? (viewPart as DeepLinkView) : null;

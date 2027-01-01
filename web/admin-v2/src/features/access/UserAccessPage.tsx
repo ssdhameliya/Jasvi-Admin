@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
@@ -17,9 +17,50 @@ import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { MasterCrudTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
-import { PERMISSION_MODULES, ROLE_TEMPLATES } from '../../core/auth/permissions';
+import { PERMISSION_MODULES, ROLE_TEMPLATES, useAuth } from '../../core/auth/permissions';
 import { formatBusinessDateTime } from '../../core/clock/businessClock';
 import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
+
+const SALES_TPL_MODULES = new Set(['DASHBOARD', 'SALES', 'SALES_CREATE', 'SALES_RETURNS', 'QUOTATION', 'CUSTOMERS', 'COMMUNICATION', 'REMINDERS', 'REPORTS', 'INVENTORY', 'CREDIT_NOTE']);
+const PURCHASE_TPL_MODULES = new Set(['DASHBOARD', 'PURCHASE', 'PURCHASE_CREATE', 'PURCHASE_RETURNS', 'DEBIT_NOTE', 'SUPPLIERS', 'INVENTORY', 'ITEM_MASTER', 'BARCODE', 'PURCHASE_RECON', 'RECON_SUPPLIER', 'REPORTS']);
+const ACCOUNTS_TPL_MODULES = new Set(['DASHBOARD', 'GENERAL_LEDGER', 'FINANCIAL_STATEMENTS', 'AGING_ANALYSIS', 'BANK_ENTRY', 'EXPENSE_ENTRY', 'BANK_STATEMENT', 'BANK_EXPENSE', 'GST_COMPLIANCE', 'EWAY_BILL', 'PURCHASE_RECON', 'RECON_SUPPLIER', 'TALLY', 'CLIENTS_DIRECTORY', 'CLIENT_TEMPLATES', 'SALES', 'PURCHASE', 'CREDIT_NOTE', 'DEBIT_NOTE', 'CUSTOMERS', 'SUPPLIERS', 'REPORTS']);
+const ADMIN_TPL_MODULES = new Set(['USERS', 'ROLE_MANAGEMENT', 'REGISTRATION_APPROVALS', 'PERMISSION_MATRIX', 'SETTINGS', 'BACKUP', 'APPLICATION_UPDATES', 'SAFE_ROLLBACK', 'AUTOMATION', 'AUDIT', 'SYSTEM']);
+
+/** Exact 1:1 mirror of PermissionCatalog.templateAllows() in Jasvi-Desktop v12.0.24 */
+function templateAllows(templateKey: string, modRaw: string, actRaw: string): boolean {
+  const m = modRaw.trim().toUpperCase();
+  const a = actRaw.trim().toUpperCase();
+  switch (templateKey.trim().toUpperCase()) {
+    case 'READ_ONLY':
+      return !ADMIN_TPL_MODULES.has(m) && a === 'VIEW';
+    case 'SALES_STANDARD':
+      if (!SALES_TPL_MODULES.has(m)) return false;
+      if (m === 'DASHBOARD' || m === 'REPORTS' || m === 'INVENTORY') return a === 'VIEW' || a === 'EXPORT';
+      if (m === 'REMINDERS') return ['VIEW', 'CREATE', 'EDIT', 'COMPLETE', 'SNOOZE'].includes(a);
+      if (m === 'COMMUNICATION') return ['VIEW', 'CREATE', 'EDIT', 'RESEND'].includes(a);
+      return ['VIEW', 'CREATE', 'EDIT', 'EXPORT'].includes(a);
+    case 'PURCHASE_STANDARD':
+      if (!PURCHASE_TPL_MODULES.has(m)) return false;
+      if (m === 'DASHBOARD' || m === 'REPORTS' || m === 'PURCHASE_RECON' || m === 'RECON_SUPPLIER') return a === 'VIEW' || a === 'EXPORT';
+      return ['VIEW', 'CREATE', 'EDIT', 'EXPORT', 'PRINT', 'RECORD_PAYMENT', 'SAVE_DRAFT', 'COST_VIEW', 'PRINT_BARCODE', 'REFUND_SETTLE', 'CANCEL', 'DUPLICATE'].includes(a);
+    case 'ACCOUNTS_STANDARD':
+      if (!ACCOUNTS_TPL_MODULES.has(m)) return false;
+      if (m === 'SALES' || m === 'PURCHASE' || m === 'CUSTOMERS' || m === 'SUPPLIERS') return a === 'VIEW' || a === 'EXPORT' || a === 'PRINT';
+      return a !== 'DELETE';
+    case 'MANAGER_STANDARD':
+      if (ADMIN_TPL_MODULES.has(m)) return false;
+      if (m === 'DOCUMENT_STUDIO') return ['VIEW', 'CREATE', 'EDIT', 'EXPORT_PDF', 'MANAGE_TEMPLATES'].includes(a);
+      if (m === 'BANK_EXPENSE') return ['VIEW', 'CREATE', 'EDIT', 'EXPORT', 'RECONCILE', 'APPROVE'].includes(a);
+      if (m === 'GST_COMPLIANCE') return ['VIEW', 'EXPORT', 'RECONCILE', 'POST_GL'].includes(a);
+      if (m === 'GENERAL_LEDGER') return ['VIEW', 'CREATE_JOURNAL', 'POST_JOURNAL', 'REVERSE_JOURNAL', 'CREATE_ACCOUNT', 'EDIT_ACCOUNT', 'EXPORT'].includes(a);
+      return a !== 'DELETE' || ['SALES', 'PURCHASE', 'QUOTATION', 'CUSTOMERS', 'SUPPLIERS', 'INVENTORY', 'MASTERS'].includes(m);
+    case 'BUSINESS_FULL':
+      return !ADMIN_TPL_MODULES.has(m);
+    default:
+      return false;
+  }
+}
 
 interface UserRow {
   id: number | string;
@@ -140,6 +181,33 @@ export function UserAccessPage() {
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
+  const { session, isAdmin, isSuperAdmin, hasPermission } = useAuth();
+  const canCreateUser = isAdmin || hasPermission('USERS.CREATE');
+  const canEditUser = isAdmin || hasPermission('USERS.EDIT');
+  const canDeleteUser = isAdmin || hasPermission('USERS.DELETE');
+  const canResetPwd = isAdmin || hasPermission('USERS.RESET_PASSWORD');
+  const canManageRoles = isAdmin || hasPermission('USERS.MANAGE_ROLES');
+  const canManagePerms = isAdmin || hasPermission('USERS.MANAGE_PERMISSIONS');
+  const canApproveReg = isAdmin || hasPermission('USERS.APPROVE_REGISTRATION');
+  const { consumeForView } = useDeepLink();
+
+  useEffect(() => {
+    const dl = consumeForView('access');
+    if (!dl?.reference) return;
+    const ref = dl.reference.trim();
+    const upper = ref.toUpperCase();
+    if (upper === 'REGISTRATIONS' || upper === 'APPROVALS') {
+      setTab('REGISTRATIONS');
+    } else if (upper === 'MATRIX' || upper === 'PERMISSIONS') {
+      setTab('MATRIX');
+    } else if (upper === 'ROLES') {
+      setTab('ROLES');
+    } else {
+      setUserSearch(ref);
+      setSelectedCompanyCode(ref);
+      setTab('USERS');
+    }
+  }, [consumeForView]);
 
   const usersQuery = useQuery({
     queryKey: ['admin', 'users'],
@@ -277,6 +345,9 @@ export function UserAccessPage() {
     mutationFn: async () => {
       if (!regDecision) return;
       const { row, mode } = regDecision;
+      if (mode === 'approve' && ['ADMIN', 'SUPER_ADMIN'].includes(regRole.trim().toUpperCase())) {
+        throw new Error('Administrator roles cannot be granted via self-registration approval.');
+      }
       return apiRequest(`/api/admin/registrations/${encodeURIComponent(String(row.id))}/${mode}`, {
         method: 'POST',
         body: { role: regRole, reason: regReason, rowVersion: row.rowVersion ?? 0 },
@@ -291,6 +362,23 @@ export function UserAccessPage() {
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Decision Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
+
+  const applyTemplateIntoDraft = (templateKey: string) => {
+    if (!templateKey) return;
+    const perms = permissionsQuery.data?.permissions ?? [];
+    if (perms.length === 0) {
+      pushToast({ tone: 'warning', title: 'No Permissions Loaded', body: 'Select a target role before applying a template.' });
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    perms.forEach((p, i) => {
+      const k = permKeyOf(p, i);
+      const [modFallback, actFallback] = k.split('.');
+      next[k] = templateAllows(templateKey, p.module ?? modFallback ?? '', p.action ?? actFallback ?? '');
+    });
+    setMatrixDraft(next);
+    pushToast({ tone: 'info', title: 'Template Applied', body: `Applied ${templateKey} preset into draft. Click Save Matrix to persist.` });
+  };
 
   const loadRoleIntoDraft = async (roleName: string, label: string) => {
     if (!roleName) return;
@@ -309,7 +397,10 @@ export function UserAccessPage() {
     }
   };
 
-  const allUsers = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
+  const allUsers = useMemo(
+    () => (usersQuery.data ?? []).filter((u) => isSuperAdmin || (u.role ?? '').toUpperCase() !== 'SUPER_ADMIN'),
+    [usersQuery.data, isSuperAdmin]
+  );
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     return allUsers.filter((u) => {
@@ -347,25 +438,38 @@ export function UserAccessPage() {
         header: 'Actions',
         cell: ({ row }) => {
           const u = row.original;
+          const isSelf = Boolean(session?.username && u.username && u.username.toLowerCase() === session.username.toLowerCase());
+          const targetRole = (u.role ?? '').toUpperCase();
+          const protectedAdmin = !isSuperAdmin && (targetRole === 'ADMIN' || targetRole === 'SUPER_ADMIN');
           const items: ActionMenuItem[] = [
-            { id: 'edit', label: 'Edit User', icon: 'edit', onSelect: () => { setUserPassword(''); setUserModal(u); } },
+            { id: 'edit', label: 'Edit User', icon: 'edit', disabled: !canEditUser || protectedAdmin, onSelect: () => { setUserPassword(''); setUserModal(u); } },
+            {
+              id: 'active',
+              label: u.active === false ? 'Activate User' : 'Deactivate User',
+              icon: u.active === false ? 'approve' : 'cancel',
+              disabled: !canEditUser || isSelf || protectedAdmin,
+              onSelect: () => userActionMut.mutate({ path: `/api/admin/users/${u.id}`, method: 'POST', body: { ...u, active: u.active === false, rowVersion: u.rowVersion ?? 0 } }),
+            },
             {
               id: 'lock',
               label: u.locked ? 'Unlock Account' : 'Lock Account',
               icon: 'lock',
+              disabled: !canEditUser || isSelf || protectedAdmin,
               onSelect: () => userActionMut.mutate({ path: `/api/admin/users/${u.id}/lock`, method: 'POST', body: { locked: !u.locked } }),
             },
-            { id: 'pwd', label: 'Reset Password', icon: 'key', onSelect: () => { setNewPwd(''); setResetPwdUser(u); } },
+            { id: 'pwd', label: 'Reset Password', icon: 'key', disabled: !canResetPwd || protectedAdmin, onSelect: () => { setNewPwd(''); setResetPwdUser(u); } },
             {
               id: 'mfa',
               label: 'Reset MFA',
               icon: 'security',
+              disabled: !canEditUser || protectedAdmin,
               onSelect: () => userActionMut.mutate({ path: `/api/admin/users/${u.id}/mfa/reset`, method: 'POST' }),
             },
             {
               id: 'delete',
               label: 'Delete User',
               icon: 'delete',
+              disabled: !canDeleteUser || isSelf || protectedAdmin,
               dividerBefore: true,
               onSelect: () => setDeleteUserTarget(u),
             },
@@ -376,7 +480,7 @@ export function UserAccessPage() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
+    [session?.username, isSuperAdmin, canEditUser, canDeleteUser, canResetPwd]
   );
 
   const regColumns = useMemo<ColumnDef<RegistrationRow>[]>(
@@ -395,21 +499,26 @@ export function UserAccessPage() {
       {
         id: 'actions',
         header: 'Actions',
-        cell: ({ row }) => (
-          <ActionMenu items={[
-            { id: 'app', label: 'Approve', icon: 'approve', onSelect: () => { setRegRole(row.original.requestedRole ?? row.original.role ?? 'USER'); setRegDecision({ row: row.original, mode: 'approve' }); } },
-            { id: 'rej', label: 'Reject', icon: 'reject', onSelect: () => setRegDecision({ row: row.original, mode: 'reject' }) },
-          ]} />
-        ),
+        cell: ({ row }) => {
+          const req = (row.original.requestedRole ?? row.original.role ?? 'USER').toUpperCase();
+          const safeDefault = req === 'ADMIN' || req === 'SUPER_ADMIN' ? 'USER' : (row.original.requestedRole ?? row.original.role ?? 'USER');
+          return (
+            <ActionMenu items={[
+              { id: 'app', label: 'Approve', icon: 'approve', disabled: !canApproveReg, onSelect: () => { setRegRole(safeDefault); setRegDecision({ row: row.original, mode: 'approve' }); } },
+              { id: 'rej', label: 'Reject', icon: 'reject', disabled: !canApproveReg, onSelect: () => setRegDecision({ row: row.original, mode: 'reject' }) },
+            ]} />
+          );
+        },
         meta: { align: 'center' },
       },
     ],
-    []
+    [canApproveReg]
   );
 
   const errorMsg = usersQuery.error instanceof Error ? usersQuery.error.message : null;
   const roleCodes = (rolesQuery.data ?? []).map((r) => r.code || r.displayName || r.name || '').filter(Boolean);
   const availableRoles = Array.from(new Set([...roleCodes, ...ROLE_TEMPLATES]));
+  const approvableRegRoles = availableRoles.filter((r) => r.toUpperCase() !== 'ADMIN' && r.toUpperCase() !== 'SUPER_ADMIN');
   const targets = targetsQuery.data ?? [];
   const activeTarget = targets.find((t) => t.targetKey === selectedTargetKey) ?? null;
 
@@ -491,15 +600,17 @@ export function UserAccessPage() {
             {tab === 'USERS' ? (
               <>
                 <ExportMenu onExportExcel={exportUsersCsv} />
-                <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => { setUserPassword(''); setUserModal({ active: true, role: 'USER', mobileAccessEnabled: true }); }}>
-                  Add User
-                </ErpButton>
+                {canCreateUser ? (
+                  <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => { setUserPassword(''); setUserModal({ active: true, role: 'USER', mobileAccessEnabled: true }); }}>
+                    Add User
+                  </ErpButton>
+                ) : null}
               </>
             ) : null}
             {tab === 'MATRIX' ? (
               <>
                 <ExportMenu onExportExcel={exportMatrixCsv} />
-                <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveMatrixMut.isPending} onClick={() => saveMatrixMut.mutate()}>
+                <ErpButton roleVariant="save" size="sm" icon="save" disabled={!canManagePerms || saveMatrixMut.isPending} onClick={() => saveMatrixMut.mutate()}>
                   {dirtyCount > 0 ? `Save Matrix (${dirtyCount})` : 'Save Matrix'}
                 </ErpButton>
               </>
@@ -512,9 +623,9 @@ export function UserAccessPage() {
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <ErpButton roleVariant={tab === 'USERS' ? 'primary' : 'ghost'} size="sm" onClick={() => setTab('USERS')}>Users ({allUsers.length})</ErpButton>
-            <ErpButton roleVariant={tab === 'ROLES' ? 'primary' : 'ghost'} size="sm" onClick={() => setTab('ROLES')}>Roles ({rolesQuery.data?.length ?? 0})</ErpButton>
-            <ErpButton roleVariant={tab === 'MATRIX' ? 'primary' : 'ghost'} size="sm" onClick={() => setTab('MATRIX')}>Permission Matrix ({PERMISSION_MODULES.length})</ErpButton>
-            <ErpButton roleVariant={tab === 'REGISTRATIONS' ? 'primary' : 'ghost'} size="sm" onClick={() => setTab('REGISTRATIONS')}>Registrations</ErpButton>
+            {canManageRoles ? <ErpButton roleVariant={tab === 'ROLES' ? 'primary' : 'ghost'} size="sm" onClick={() => setTab('ROLES')}>Roles ({rolesQuery.data?.length ?? 0})</ErpButton> : null}
+            {canManagePerms ? <ErpButton roleVariant={tab === 'MATRIX' ? 'primary' : 'ghost'} size="sm" onClick={() => setTab('MATRIX')}>Permission Matrix ({PERMISSION_MODULES.length})</ErpButton> : null}
+            {canApproveReg ? <ErpButton roleVariant={tab === 'REGISTRATIONS' ? 'primary' : 'ghost'} size="sm" onClick={() => setTab('REGISTRATIONS')}>Registrations</ErpButton> : null}
           </div>
         }
         content={
@@ -623,7 +734,7 @@ export function UserAccessPage() {
                       <option value="">Select Template...</option>
                       {ROLE_TEMPLATES.map((t) => <option key={t} value={t}>{t}</option>)}
                     </ErpSelect>
-                    <ErpButton size="sm" roleVariant="secondary" disabled={!applyTemplateName} onClick={() => void loadRoleIntoDraft(applyTemplateName, 'Template')}>Apply</ErpButton>
+                    <ErpButton size="sm" roleVariant="secondary" disabled={!applyTemplateName} onClick={() => applyTemplateIntoDraft(applyTemplateName)}>Apply</ErpButton>
                   </div>
                 </FormField>
                 <FormField label="Copy From Role" icon="duplicate" htmlFor="rbac-copy">
@@ -725,7 +836,11 @@ export function UserAccessPage() {
                 data={registrationsQuery.data ?? []}
                 columns={regColumns}
                 isLoading={registrationsQuery.isLoading}
-                onRowClick={(reg) => { setRegRole(reg.requestedRole ?? reg.role ?? 'USER'); setRegDecision({ row: reg, mode: 'approve' }); }}
+                onRowClick={(reg) => {
+                  const req = (reg.requestedRole ?? reg.role ?? 'USER').toUpperCase();
+                  setRegRole(req === 'ADMIN' || req === 'SUPER_ADMIN' ? 'USER' : (reg.requestedRole ?? reg.role ?? 'USER'));
+                  setRegDecision({ row: reg, mode: 'approve' });
+                }}
                 emptyMessage="No registration requests for selected status."
               />
             </div>
@@ -801,7 +916,7 @@ export function UserAccessPage() {
           {regDecision?.mode === 'approve' ? (
             <FormField label="Assign Role" icon="security" required htmlFor="reg-role">
               <ErpSelect id="reg-role" value={regRole} onChange={(e) => setRegRole(e.target.value)}>
-                {availableRoles.map((r) => <option key={r} value={r}>{r}</option>)}
+                {approvableRegRoles.map((r) => <option key={r} value={r}>{r}</option>)}
               </ErpSelect>
             </FormField>
           ) : null}

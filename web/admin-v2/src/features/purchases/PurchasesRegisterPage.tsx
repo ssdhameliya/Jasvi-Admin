@@ -17,6 +17,7 @@ import { QuickDatePresetsBar } from '../../components/erp/FilterBars';
 import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { AuditTimelineDrawer, DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { useAppDialog } from '../../components/erp/dialogs/AppDialogProvider';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
 import {
@@ -40,7 +41,7 @@ import {
   type QuickDatePreset,
 } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerXlsxDownload } from '../../core/export/exportCsv';
 import { fetchAllFilteredPages, openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
@@ -162,6 +163,7 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
   const [highlightedRowId, setHighlightedRowId] = useState<number | string | null>(null);
 
   const { pushToast } = useToast();
+  const appDialog = useAppDialog();
   const qc = useQueryClient();
   const { isAdmin, hasPermission, allowedSubSection } = useAuth();
   const { state: settings } = useSettings();
@@ -490,8 +492,43 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
             { id: 'reject', label: 'Reject Purchase', icon: 'reject' as const, onSelect: () => setRejectDoc(r) },
           ]
         : []),
-      { id: 'cancel', label: 'Cancel Purchase', icon: 'cancel', dividerBefore: true, disabled: !canEdit || inactive || locked, onSelect: () => { if (window.confirm(`Cancel Purchase ${r.invoiceNo}?`)) actionMut.mutate({ url: `/api/operations/purchases/cancel?invoiceNo=${encodeURIComponent(r.invoiceNo)}` }); } },
-      { id: 'delete', label: 'Delete Purchase', icon: 'delete', disabled: !canDelete || locked, onSelect: () => { if (window.confirm(`Delete Purchase ${r.invoiceNo}? This action cannot be undone.`)) actionMut.mutate({ url: `/api/operations/purchases?invoiceNo=${encodeURIComponent(r.invoiceNo)}`, method: 'DELETE' }); } },
+      {
+        id: 'cancel',
+        label: 'Cancel Purchase',
+        icon: 'cancel',
+        dividerBefore: true,
+        disabled: !canEdit || inactive || locked,
+        onSelect: () => {
+          void appDialog.confirm({
+            title: 'Cancel Purchase',
+            message: `Cancel Purchase ${r.invoiceNo}?`,
+            detail: 'Inventory inward stock and purchase postings will be reversed safely.',
+            tone: 'warning',
+            confirmLabel: 'Cancel Purchase',
+            confirmRole: 'warning',
+          }).then((ok) => {
+            if (ok) actionMut.mutate({ url: `/api/operations/purchases/cancel?invoiceNo=${encodeURIComponent(r.invoiceNo)}` });
+          });
+        },
+      },
+      {
+        id: 'delete',
+        label: 'Delete Purchase',
+        icon: 'delete',
+        disabled: !canDelete || locked,
+        onSelect: () => {
+          void appDialog.confirm({
+            title: 'Delete Purchase',
+            message: `Delete Purchase ${r.invoiceNo}? This action cannot be undone.`,
+            detail: 'The purchase record will be removed from the active register while retaining backend audit history.',
+            tone: 'delete',
+            confirmLabel: 'Delete Purchase',
+            confirmRole: 'delete',
+          }).then((ok) => {
+            if (ok) actionMut.mutate({ url: `/api/operations/purchases?invoiceNo=${encodeURIComponent(r.invoiceNo)}`, method: 'DELETE' });
+          });
+        },
+      },
     ];
   };
 
@@ -580,9 +617,9 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
         r.emailSent ? 'SENT' : 'PENDING',
       ]);
       if (format === 'CSV') {
-        triggerCsvDownload('purchase-register.csv', headers, mapped);
-        recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'PURCHASE', fileName: 'purchase-register.csv', status: 'COMPLETED' });
-        pushToast({ tone: 'success', title: 'Export All Complete', body: `${all.length} purchase bill(s) exported.` });
+        triggerXlsxDownload('purchase-register.xlsx', 'Purchase Register', headers, mapped);
+        recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'PURCHASE', fileName: 'purchase-register.xlsx', status: 'COMPLETED' });
+        pushToast({ tone: 'success', title: 'Export All Complete', body: `${all.length} purchase bill(s) exported to Excel.` });
       } else {
         openPrintableRegisterPdf({
           title: 'Purchase Register',
@@ -982,9 +1019,9 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
             e.preventDefault();
             if (!notesDoc) return;
             actionMut.mutate({
-              url: '/api/operations/purchases',
+              url: `/api/support/documents/PURCHASE/${encodeURIComponent(String(notesDoc.id))}/notes?rowVersion=${encodeURIComponent(String(notesDoc.rowVersion ?? 0))}`,
               method: 'PUT',
-              body: { ...notesDoc, notes: notesText, remarks: notesText },
+              body: { value: notesText },
             });
           }}
         >

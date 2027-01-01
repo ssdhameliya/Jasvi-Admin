@@ -753,4 +753,111 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     const kpi = readSrc('components/erp/KpiCardRow.tsx');
     expect(kpi).toContain('item.pill');
   });
+
+  it('Wave A: Unified semantic dialog system (13 tones, drag clamp, focus trap, zero window.confirm)', () => {
+    const css = readSrc('styles/dialogs.css');
+    for (const tone of [
+      'bank', 'complete', 'confirmation', 'delete', 'error', 'inspect', 'mapping',
+      'notification', 'report', 'restore', 'security', 'unsaved', 'warning',
+    ]) {
+      expect(css).toContain(`.erp-modal-semantic-${tone}`);
+    }
+    expect(css).toContain('.erp-modal-accent');
+    expect(css).toContain('.erp-modal-icon-box-lg');
+    expect(css).toContain('.erp-modal-kicker');
+    expect(css).toContain('.erp-modal-detail-card');
+
+    const modals = readSrc('components/erp/dialogs/ErpModals.tsx');
+    expect(modals).toContain('clampOffsetToViewport');
+    expect(modals).toContain('FOCUSABLE_SELECTOR');
+    const inlineCount = (modals.match(/style=\{\{/g) ?? []).length;
+    expect(inlineCount).toBeLessThanOrEqual(2);
+
+    const app = readSrc('App.tsx');
+    expect(app).toContain('<AppDialogProvider>');
+
+    const pr = readSrc('features/purchases/PurchasesRegisterPage.tsx');
+    expect(pr).toContain('useAppDialog');
+    expect(pr).not.toContain('window.confirm');
+
+    const se = readSrc('features/sales/SaleEditorPage.tsx');
+    expect(se).toContain('useAppDialog');
+    expect(se).not.toContain('window.confirm');
+  });
+
+  it('Wave B: Reports hub, ReportViewer, and Safe Rollback recovery panel wired cleanly', () => {
+    const reports = readSrc('features/reports/ReportsPage.tsx');
+    expect(reports).toContain('/api/reporting/definitions');
+    expect(reports).toContain('/api/reporting/schedules');
+    expect(reports).toContain('<ReportViewerModal');
+
+    const viewer = readSrc('features/reports/ReportViewerModal.tsx');
+    expect(viewer).toContain('/api/reporting/run');
+    expect(viewer).toContain('tone="report"');
+    expect(viewer).toContain('openPrintableRegisterPdf');
+
+    const gov = readSrc('features/governance/GovernancePage.tsx');
+    expect(gov).toContain('Safe Rollback');
+    expect(gov).toContain('Stage Restore');
+
+    const app = readSrc('App.tsx');
+    expect(app).toContain("id: 'reports'");
+    expect(app).toContain('<ReportsPage />');
+  });
+
+  it('Wave C: SetupWizardModal and Document/Excel Studio catalog hubs wired cleanly', () => {
+    const sw = readSrc('features/auth/SetupWizardModal.tsx');
+    expect(sw).toContain('/api/setup/status');
+    expect(sw).toContain('/api/setup/workspace');
+    expect(sw).toContain('/api/setup/bootstrap');
+
+    const ts = readSrc('features/studios/TemplateStudiosPage.tsx');
+    expect(ts).toContain('/api/templates/catalog');
+    expect(ts).toContain('SetupWizardModal');
+
+    const app = readSrc('App.tsx');
+    expect(app).toContain("id: 'document-studio'");
+    expect(app).toContain("id: 'excel-studio'");
+    expect(app).toContain('<TemplateStudiosPage');
+  });
+
+  it('Wave D: EmailOutbox, CompanyWorkstations, AiDiagnosis, and ScreenGuidance modals wired cleanly', () => {
+    const eo = readSrc('features/governance/components/EmailOutboxModal.tsx');
+    expect(eo).toContain('/api/authority/email/outbox');
+    expect(eo).toContain('/retry');
+
+    const cw = readSrc('features/superadmin/CompanyWorkstationsModal.tsx');
+    expect(cw).toContain('/api/license/company/workstations');
+    expect(cw).toContain('/release');
+
+    const ai = readSrc('features/collab/AiDiagnosisModal.tsx');
+    expect(ai).toContain('/api/ai/chat');
+
+    const em = readSrc('components/erp/dialogs/ErpModals.tsx');
+    expect(em).toContain('export function ScreenGuidanceModal');
+
+    expect(readSrc('features/communications/CommunicationCenterPage.tsx')).toContain('<EmailOutboxModal');
+    expect(readSrc('features/superadmin/SuperAdminPage.tsx')).toContain('<CompanyWorkstationsModal');
+    expect(readSrc('features/governance/GovernancePage.tsx')).toContain('<AiDiagnosisModal');
+  });
+
+  it('Pre-login public branding, zero static primitive inline styles, and universal Top-Bar Screen Guide are locked', () => {
+    expect(readSrc('core/auth/authApi.ts')).toContain('export async function fetchPublicBranding');
+    expect(readSrc('features/auth/AuthShell.tsx')).toContain('fetchPublicBranding');
+
+    for (const rel of [
+      'components/templates/PageTemplates.tsx',
+      'components/erp/KpiCardRow.tsx',
+      'components/erp/ToastProvider.tsx',
+      'components/layout/AppShell.tsx',
+    ]) {
+      expect(readSrc(rel)).not.toContain('style={{');
+    }
+
+    const app = readSrc('App.tsx');
+    expect(app).toContain('onOpenHelp=');
+    expect(app).toContain('getScreenGuide(activeView)');
+    expect(app).toContain('<ScreenGuidanceModal');
+    expect(readSrc('components/layout/AppShell.tsx')).toContain('aria-label="Screen Guide"');
+  });
 });

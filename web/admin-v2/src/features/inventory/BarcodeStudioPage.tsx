@@ -11,6 +11,7 @@ import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import type { BarcodeScanLogDto, DesktopBarcodeItemDto } from '../../core/api/inventoryTypes';
+import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
 import { triggerCsvDownload } from '../../core/export/exportCsv';
 import { DispatchBarcodeModal } from '../sales/components/SalesDialogs';
@@ -36,6 +37,9 @@ export function BarcodeStudioPage() {
   const [orderSearch, setOrderSearch] = useState('');
   const { pushToast } = useToast();
   const qc = useQueryClient();
+  const { isAdmin, hasPermission } = useAuth();
+  const canPrint = isAdmin || hasPermission('BARCODE.PRINT') || hasPermission('BARCODE.VIEW');
+  const canDesign = isAdmin || hasPermission('BARCODE.DESIGN') || hasPermission('BARCODE.EDIT');
 
   const salesPickerQ = useQuery({
     queryKey: ['barcode', 'order-picker', 'sales'],
@@ -116,14 +120,14 @@ export function BarcodeStudioPage() {
         header: 'Actions',
         cell: ({ row }) => (
           <ActionMenu items={[
-            { id: 'prev', label: 'Print Label', icon: 'barcode', onSelect: () => setPreviewDoc({ code: row.original.barcode || row.original.itemCode, name: row.original.itemName }) },
-            { id: 'edit', label: 'Edit Barcode', icon: 'edit', onSelect: () => { setEditBarcode(row.original); setBarcodeValue(row.original.barcode ?? ''); } },
+            { id: 'prev', label: 'Print Label', icon: 'barcode', disabled: !canPrint, onSelect: () => setPreviewDoc({ code: row.original.barcode || row.original.itemCode, name: row.original.itemName }) },
+            { id: 'edit', label: 'Edit Barcode', icon: 'edit', disabled: !canDesign, onSelect: () => { setEditBarcode(row.original); setBarcodeValue(row.original.barcode ?? ''); } },
           ]} />
         ),
         meta: { align: 'center' },
       },
     ],
-    []
+    [canPrint, canDesign]
   );
 
   const scanCols = useMemo<ColumnDef<BarcodeScanLogDto>[]>(
@@ -134,7 +138,7 @@ export function BarcodeStudioPage() {
       { id: 'match', header: 'Matched Item / Order', cell: ({ row }) => row.original.referenceNo || row.original.itemName || row.original.itemCode || '—' },
       { accessorKey: 'scannedBy', header: 'User', cell: ({ row }) => row.original.scannedBy || '—' },
     ],
-    []
+    [canPrint, canDesign]
   );
 
   return (
@@ -147,9 +151,9 @@ export function BarcodeStudioPage() {
           <form className="flex flex-wrap items-center gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); if (scanCode.trim()) scanMut.mutate(); }}>
             <ErpInput placeholder="Scan USB Barcode Here to Test..." value={scanCode} onChange={(e) => setScanCode(e.target.value)} />
             <ErpButton type="submit" size="sm" roleVariant="secondary" icon="search">Test Scan</ErpButton>
-            <ErpButton size="sm" roleVariant="secondary" icon="barcode" onClick={() => setOrderPickerOpen(true)}>Order Dispatch Label</ErpButton>
-            <ErpButton size="sm" roleVariant="primary" icon="print" disabled={!filtered.length} onClick={() => { if (filtered[0]) setPreviewDoc({ code: filtered[0].barcode || filtered[0].itemCode, name: filtered[0].itemName }); }}>Print Thermal Labels</ErpButton>
-            <ErpButton size="sm" roleVariant="secondary" icon="print" onClick={() => window.print()}>Print A4 Sheet</ErpButton>
+            <ErpButton size="sm" roleVariant="secondary" icon="barcode" disabled={!canPrint} onClick={() => setOrderPickerOpen(true)}>Order Dispatch Label</ErpButton>
+            <ErpButton size="sm" roleVariant="primary" icon="print" disabled={!canPrint || !filtered.length} onClick={() => { if (filtered[0]) setPreviewDoc({ code: filtered[0].barcode || filtered[0].itemCode, name: filtered[0].itemName }); }}>Print Thermal Labels</ErpButton>
+            <ErpButton size="sm" roleVariant="secondary" icon="print" disabled={!canPrint} onClick={() => window.print()}>Print A4 Sheet</ErpButton>
             <ExportMenu onExportExcel={() => triggerCsvDownload('barcode-studio.csv', ['Item Code', 'Item Name', 'Barcode', 'Category', 'Selling Price'], filtered.map((i) => [i.itemCode, i.itemName, i.barcode ?? '', i.category ?? '', i.sellingPrice ?? 0]))} />
           </form>
         }

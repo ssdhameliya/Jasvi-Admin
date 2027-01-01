@@ -50,7 +50,7 @@ export function PasswordResetFlow({
 }: {
   onBack: () => void;
   onResetComplete?: (identity: string) => void;
-  onLockout?: (identity: string, message: string, ticketId?: string | null) => void;
+  onLockout?: (identity: string, message: string, ticketId?: string | null, token?: string | null) => void;
 }) {
   const [identity, setIdentity] = useState('');
   const [captcha, setCaptcha] = useState<CaptchaResponseDto | null>(null);
@@ -146,7 +146,9 @@ export function PasswordResetFlow({
       const detail = e instanceof ErpApiError ? e.message : 'Unable to update password.';
       const lower = detail.toLowerCase();
       if (lower.includes('permanently locked') || lower.includes('has been locked')) {
-        if (onLockout) onLockout(identity.trim(), detail);
+        const ticketId = e instanceof ErpApiError ? e.outcome.incidentTicketId ?? null : null;
+        const token = e instanceof ErpApiError ? e.outcome.lockStatusToken ?? null : null;
+        if (onLockout) onLockout(identity.trim(), detail, ticketId, token);
         return;
       }
       setErr(detail);

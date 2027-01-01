@@ -169,22 +169,32 @@ export interface RemoteAccessStatusDto {
 }
 
 export interface UserDailySessionRow {
-  id?: number;
-  login_at?: string;
-  logout_at?: string;
+  session_number?: number;
+  work_date?: string;
+  username?: string;
+  role_code?: string;
+  session_start?: string;
+  session_end?: string;
+  first_login_today?: string;
+  last_logout_today?: string;
+  last_heartbeat?: string;
+  effective_end_time?: string;
   duration_seconds?: number;
-  machine_id?: string;
-  connection_channel?: string;
-  ip_address?: string;
-  status?: string;
+  total_seconds_today?: number;
+  day_total_seconds?: number;
+  is_active_now?: boolean;
 }
 
 export interface MonthlyTelemetryRow {
-  month_key?: string;
-  active_users?: number;
-  total_sessions?: number;
-  total_seconds?: number;
-  avg_seconds_per_user?: number;
+  machine_id?: string;
+  company_name?: string;
+  year_month?: string;
+  total_work_seconds?: number;
+  active_days?: number;
+  distinct_users?: number;
+  peak_concurrent_users?: number;
+  session_count?: number;
+  archived_at?: string;
 }
 
 export interface TemplateCatalogItem {

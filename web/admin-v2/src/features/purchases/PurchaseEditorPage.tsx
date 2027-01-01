@@ -23,6 +23,8 @@ import { indianRupeesInWords } from '../../core/math/amountInWords';
 import { calculateDocumentTotals, calculateLine } from '../../core/math/calculationEngine';
 import { validateGstin } from '../../core/validation/gstin';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
+import { useSettings } from '../../core/settings/settingsStore';
+import { useAppDialog } from '../../components/erp/dialogs/AppDialogProvider';
 import { DispatchBarcodeModal } from '../sales/components/SalesDialogs';
 
 interface MasterItemDto {
@@ -71,6 +73,10 @@ function calculateDueDate(invoiceDate: string, paymentTerms: string): string {
 
 export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchase?: PurchaseDto; onDone: () => void }) {
   const { pushToast } = useToast();
+  const { confirm } = useAppDialog();
+  const { getSetting, isFlagEnabled } = useSettings();
+  const companyGstin = getSetting('company.gstin', '');
+  const lineGodownEnabled = isFlagEnabled('inventory.line_godown.enabled', false);
   const qc = useQueryClient();
 
   const isEdit = Boolean(initialPurchase?.id && initialPurchase.id > 0);
@@ -161,6 +167,8 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
   const [draftGst, setDraftGst] = useState('18');
   const [selectedItemCode, setSelectedItemCode] = useState('');
   const [selectedLineIdx, setSelectedLineIdx] = useState<number | null>(null);
+  const [draftLineWhId, setDraftLineWhId] = useState('');
+  const [editingLineIdx, setEditingLineIdx] = useState<number | null>(null);
 
   const [chargesOpen, setChargesOpen] = useState(false);
   const [barcodeOpen, setBarcodeOpen] = useState(false);
@@ -176,8 +184,23 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
   const { pending, consumeForView } = useDeepLink();
   useEffect(() => {
     if (initialPurchase || !pending || pending.view !== 'purchase-editor' || !pending.reference) return;
-    if (suppliers.length === 0) return;
     const ref = pending.reference.trim();
+    // 1. Check item-code deep link (ItemTransactionContext.purchase() parity)
+    const allItems = itemsQ.data ?? [];
+    if (allItems.length > 0) {
+      const matchedItem = allItems.find((it) => it.itemCode.toLowerCase() === ref.toLowerCase());
+      if (matchedItem) {
+        setSelectedItemCode(matchedItem.itemCode);
+        setItemSearch(matchedItem.itemCode);
+        setDraftRate(String(matchedItem.purchasePrice ?? 0));
+        setDraftDisc(String(matchedItem.discountPercent ?? 0));
+        setDraftGst(String(matchedItem.gst ?? 18));
+        consumeForView('purchase-editor');
+        return;
+      }
+    }
+    // 2. Otherwise resolve supplier deep link
+    if (suppliers.length === 0) return;
     const matchedSup =
       (pending.recordId != null ? suppliers.find((s) => String(s.id) === String(pending.recordId)) : undefined) ??
       suppliers.find((s) => s.partyCode === ref);
@@ -191,7 +214,7 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
       setDeliveryGstin(matchedSup.gstin ?? '');
       consumeForView('purchase-editor');
     }
-  }, [initialPurchase, pending, consumeForView, suppliers]);
+  }, [initialPurchase, pending, consumeForView, suppliers, itemsQ.data]);
 
   useEffect(() => {
     if (!warehouseId && warehouses.length > 0) {
@@ -211,6 +234,14 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
     if (sameAsBilling) {
       setDeliveryAddress(sup.address ?? '');
       setDeliveryGstin(sup.gstin ?? '');
+    }
+    const compState = companyGstin.trim().slice(0, 2);
+    const supState = (sup.gstin ?? '').trim().slice(0, 2);
+    if (compState.length === 2 && supState.length === 2 && /^\d{2}$/.test(compState) && /^\d{2}$/.test(supState)) {
+      const avail = gstTypesQ.data?.length ? gstTypesQ.data : ['GST', 'IGST'];
+      const want = compState === supState ? 'GST' : 'IGST';
+      const match = avail.find((t) => t.toUpperCase().includes(want));
+      if (match) setGstType(match);
     }
   };
 
@@ -236,6 +267,24 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
       pushToast({ tone: 'warning', title: 'Select Item', body: 'Pick an item from Item Master first.' });
       return;
     }
+    const qty = Number(draftQty);
+    const rate = Number(draftRate);
+    const disc = Number(draftDisc);
+    const gst = Number(draftGst);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      pushToast({ tone: 'warning', title: 'Invalid Qty', body: 'Quantity must be greater than zero.' });
+      return;
+    }
+    if (!Number.isFinite(rate) || rate < 0) {
+      pushToast({ tone: 'warning', title: 'Invalid Rate', body: 'Rate cannot be negative.' });
+      return;
+    }
+    if (!Number.isFinite(disc) || disc < 0 || disc > 100 || !Number.isFinite(gst) || gst < 0 || gst > 100) {
+      pushToast({ tone: 'warning', title: 'Invalid %', body: 'Discount % and GST % must be between 0 and 100.' });
+      return;
+    }
+    const targetWhId = lineGodownEnabled && draftLineWhId ? draftLineWhId : warehouseId;
+    const targetWhObj = warehouses.find((w) => String(w.id) === targetWhId) ?? activeWarehouse;
     const line: EditableLine = {
       itemCode: item?.itemCode ?? itemSearch.trim(),
       itemDescription: item?.description ?? itemSearch.trim(),
@@ -243,19 +292,53 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
       itemHsn: item?.hsn ?? '',
       itemUnit: item?.unit ?? 'Nos',
       itemRemarks: item?.remarks ?? '',
-      warehouseId: warehouseId,
-      warehouseName: activeWarehouse?.warehouseName ?? '',
+      warehouseId: targetWhId,
+      warehouseName: targetWhObj?.warehouseName ?? '',
       quantity: draftQty || '1',
       rate: draftRate || '0',
       discountPercent: draftDisc || '0',
       gstPercent: draftGst || '0',
     };
-    setLines((p) => [...p, line]);
+    if (editingLineIdx !== null) {
+      setLines((p) => p.map((x, i) => (i === editingLineIdx ? line : x)));
+      setEditingLineIdx(null);
+      setSelectedLineIdx(null);
+    } else {
+      setLines((p) => [...p, line]);
+    }
     setSelectedItemCode('');
     setItemSearch('');
     setDraftQty('1');
     setDraftRate('0');
     setDraftDisc('0');
+    setDraftLineWhId('');
+  };
+
+  const handleLoadLineForEdit = () => {
+    if (selectedLineIdx === null) return;
+    const target = lines[selectedLineIdx];
+    if (!target) return;
+    setEditingLineIdx(selectedLineIdx);
+    setSelectedItemCode(target.itemCode);
+    setItemSearch(target.itemCode);
+    setDraftQty(target.quantity);
+    setDraftRate(target.rate);
+    setDraftDisc(target.discountPercent);
+    setDraftGst(target.gstPercent);
+    setDraftLineWhId(target.warehouseId);
+  };
+
+  const handleCancel = async () => {
+    const isDirty = lines.length > 0 || Boolean(notes.trim()) || Boolean(orderNo.trim()) || Boolean(pendingAttachment);
+    if (isDirty) {
+      const ok = await confirm({
+        title: 'Discard Unsaved Changes?',
+        message: 'You have unsaved purchase edits. Leaving now will discard them.',
+        confirmLabel: 'Discard & Exit',
+      });
+      if (!ok) return;
+    }
+    onDone();
   };
 
   const calc = useMemo(
@@ -486,13 +569,30 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
         icon="purchase"
         actions={
           <div className="flex flex-wrap gap-2">
-            <ErpButton roleVariant="secondary" size="sm" icon="cancel" onClick={onDone}>Cancel</ErpButton>
+            <ErpButton roleVariant="secondary" size="sm" icon="cancel" onClick={() => { void handleCancel(); }}>Cancel</ErpButton>
             <ErpButton roleVariant="secondary" size="sm" icon="barcode" disabled={!displayNo} onClick={() => setBarcodeOpen(true)}>Inward Barcode</ErpButton>
             <ErpButton roleVariant="save" size="sm" icon="save" disabled={saveMut.isPending} onClick={() => saveMut.mutate()}>Save</ErpButton>
           </div>
         }
         primaryColumn={
-          <form data-workflow-form className="space-y-4" onKeyDown={handleWorkflowEnterKey} onSubmit={(e: FormEvent) => { e.preventDefault(); saveMut.mutate(); }}>
+          <form
+            data-workflow-form
+            className="space-y-4"
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                if (!saveMut.isPending) saveMut.mutate();
+                return;
+              }
+              if (e.key === 'F2') {
+                e.preventDefault();
+                document.getElementById('pe-item-q')?.focus();
+                return;
+              }
+              handleWorkflowEnterKey(e);
+            }}
+            onSubmit={(e: FormEvent) => { e.preventDefault(); saveMut.mutate(); }}
+          >
             <div className="erp-card p-4 space-y-3">
               <div className="text-sm font-extrabold">Supplier &amp; Purchase Details</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -577,9 +677,42 @@ export function PurchaseEditorPage({ initialPurchase, onDone }: { initialPurchas
                 <FormField label="Rate (₹)" htmlFor="pe-dr"><ErpInput id="pe-dr" type="number" step="0.01" value={draftRate} onChange={(e) => setDraftRate(e.target.value)} /></FormField>
                 <FormField label="Disc %" htmlFor="pe-dd"><ErpInput id="pe-dd" type="number" step="0.01" value={draftDisc} onChange={(e) => setDraftDisc(e.target.value)} /></FormField>
                 <FormField label="GST %" htmlFor="pe-dg"><ErpInput id="pe-dg" type="number" step="0.01" value={draftGst} onChange={(e) => setDraftGst(e.target.value)} /></FormField>
+                {lineGodownEnabled ? (
+                  <div className="lg:col-span-2">
+                    <FormField label="Line Godown" icon="warehouse" htmlFor="pe-lwh">
+                      <ErpSelect id="pe-lwh" value={draftLineWhId || warehouseId} onChange={(e) => setDraftLineWhId(e.target.value)}>
+                        <option value="">Use Header Godown</option>
+                        {warehouses.map((w) => <option key={w.id} value={String(w.id)}>{w.warehouseName}</option>)}
+                      </ErpSelect>
+                    </FormField>
+                  </div>
+                ) : null}
               </div>
               <div className="flex flex-wrap gap-2">
-                <ErpButton size="sm" roleVariant="create" icon="create" onClick={handleAddLine}>Add Item</ErpButton>
+                <ErpButton size="sm" roleVariant={editingLineIdx !== null ? 'save' : 'create'} icon={editingLineIdx !== null ? 'save' : 'create'} onClick={handleAddLine}>
+                  {editingLineIdx !== null ? 'Update Line' : 'Add Item'}
+                </ErpButton>
+                <ErpButton size="sm" roleVariant="secondary" icon="edit" disabled={selectedLineIdx === null} onClick={handleLoadLineForEdit}>
+                  Edit Line
+                </ErpButton>
+                {editingLineIdx !== null ? (
+                  <ErpButton
+                    size="sm"
+                    roleVariant="ghost"
+                    icon="cancel"
+                    onClick={() => {
+                      setEditingLineIdx(null);
+                      setSelectedItemCode('');
+                      setItemSearch('');
+                      setDraftQty('1');
+                      setDraftRate('0');
+                      setDraftDisc('0');
+                      setDraftLineWhId('');
+                    }}
+                  >
+                    Cancel Edit
+                  </ErpButton>
+                ) : null}
                 <ErpButton
                   size="sm"
                   roleVariant="delete"
