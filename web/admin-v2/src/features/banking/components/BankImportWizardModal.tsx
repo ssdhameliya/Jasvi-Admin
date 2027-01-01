@@ -395,25 +395,28 @@ export function BankImportWizardModal({
   };
 
   const downloadTemplate = async (fmt: 'ALL' | 'xlsx' | 'xls' | 'csv') => {
-    const targets: ('xlsx' | 'xls' | 'csv')[] = fmt === 'ALL' ? ['xlsx', 'xls', 'csv'] : [fmt];
+    const targets: ('xlsx' | 'xls' | 'csv')[] = fmt === 'ALL' ? ['xlsx', 'csv'] : [fmt];
     for (const f of targets) {
+      if (f === 'csv') {
+        const sample = 'transaction_date,value_date,description,reference,amount,direction,balance\n2026-12-01,2026-12-01,NEFT RECEIVED DEMO,UTR123456,25000,CREDIT,125000\n';
+        const blob = new Blob([sample], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'Bank_Statement_Template.csv';
+        a.click();
+        URL.revokeObjectURL(a.href);
+        continue;
+      }
+      if (f === 'xls') {
+        pushToast({ tone: 'info', title: 'Downloading .xlsx Template', body: 'Server generates the canonical .xlsx Bank Statements template.' });
+      }
       try {
         await downloadAuthenticatedFile(
-          `/api/master/import/template?module=bank_statement&format=${f}`,
-          `Bank_Statement_Template.${f}`
+          '/api/master/import/template/bank_statements',
+          'Bank_Statements_Template.xlsx'
         );
       } catch {
-        if (f === 'csv') {
-          const sample = 'Date,Value Date,Description,Reference,Debit,Credit,Balance\n2026-12-01,2026-12-01,NEFT RECEIVED DEMO,UTR123456,0,25000,125000\n';
-          const blob = new Blob([sample], { type: 'text/csv;charset=utf-8' });
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(blob);
-          a.download = 'Bank_Statement_Template.csv';
-          a.click();
-          URL.revokeObjectURL(a.href);
-        } else {
-          pushToast({ tone: 'danger', title: 'Template Download Failed', body: `Could not download .${f} template.` });
-        }
+        pushToast({ tone: 'danger', title: 'Template Download Failed', body: 'Could not download Bank Statements .xlsx template.' });
       }
     }
   };

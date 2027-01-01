@@ -1110,4 +1110,18 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(readSrc('features/finance/components/FinancialStatementsView.tsx')).toContain("consumeForView('financial-statements')");
     expect(readSrc('features/inventory/BarcodeStudioPage.tsx')).toContain("consumeForView('barcode')");
   });
+
+  it('Verified live server route contract locks (zero 404 mismatches)', () => {
+    const ba = readSrc('features/banking/components/BankActionModals.tsx');
+    expect(ba).toContain('/api/accounting/accounts');
+    expect(ba).not.toContain('/api/financial/accounts');
+
+    const bi = readSrc('features/banking/components/BankImportWizardModal.tsx');
+    expect(bi).toContain('/api/master/import/template/bank_statements');
+    expect(bi).not.toContain('/api/master/import/template?module=');
+
+    const bs = readSrc('features/banking/components/BankStatementView.tsx');
+    expect(bs).not.toContain('/api/bank-statements/accounts/rules/apply');
+    expect(bs).toContain('disabled={actionMut.isPending || !selectedImportId}');
+  });
 });
