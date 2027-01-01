@@ -30,6 +30,7 @@ function nodeToText(node: ReactNode): string {
   return '';
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function extractSelectOptions(children: ReactNode, group?: string): SelectOptionItem[] {
   const out: SelectOptionItem[] = [];
   Children.forEach(children, (child) => {
@@ -59,6 +60,7 @@ export function extractSelectOptions(children: ReactNode, group?: string): Selec
 }
 
 /** Case-insensitive substring matcher mirroring Jasvi-Desktop SearchableComboBoxHelper.java. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function filterSelectOptions(options: readonly SelectOptionItem[], query: string): SelectOptionItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...options];

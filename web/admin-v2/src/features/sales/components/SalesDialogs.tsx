@@ -1938,7 +1938,7 @@ export function CreateSalesReturnModal({
     setReturnDate(todayBusinessIso());
   }, [open, invoiceNo]);
 
-  const lines = linesQ.data ?? [];
+  const lines = useMemo(() => linesQ.data ?? [], [linesQ.data]);
   const originPartyName = isPurchase ? originDocQ.data?.supplier?.name : originDocQ.data?.customer?.name;
 
   const lineAvail = (l: ReturnableLineDto) => Math.max(0, Number(l.quantity ?? 0) - Number(l.returnedQuantity ?? 0));
@@ -2161,7 +2161,6 @@ export function CreateSalesReturnModal({
         },
       },
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [selectedMap, qtyMap, reasonMap, reasonOptions, isPurchase]
   );
 

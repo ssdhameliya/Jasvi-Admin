@@ -151,7 +151,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
   const { session, hasPermission } = useAuth();
   const { pending, consumeForView, openDeepLink } = useDeepLink();
   useEffect(() => {
-    const dl = consumeForView('bank-statement');
+    const dl = consumeForView('bank-statement') ?? consumeForView('bank-brs');
     if (dl?.reference) {
       setSearchInput(dl.reference);
       setSearch(dl.reference);

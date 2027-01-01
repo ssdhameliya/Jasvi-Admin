@@ -75,10 +75,22 @@ export function AgingAnalysisView() {
   const [detailParty, setDetailParty] = useState<DesktopAgingRow | null>(null);
   const { pushToast } = useToast();
   const { session, isAdmin, hasPermission } = useAuth();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
   const { state: settings, isFlagEnabled } = useSettings();
   const collectionsEnabled = isFlagEnabled('module.collections.enabled', true);
   const canRemind = isAdmin || hasPermission('REMINDERS.CREATE');
+
+  useEffect(() => {
+    const dl = consumeForView('aging-analysis');
+    if (!dl) return;
+    const mod = (dl.moduleKey ?? '').toUpperCase();
+    if (mod.includes('SUPP') || mod.includes('PURCH') || mod.includes('CREDIT')) {
+      setReportType('CREDITOR');
+    } else if (mod.includes('CUST') || mod.includes('SALE') || mod.includes('DEBT')) {
+      setReportType('DEBTOR');
+    }
+    if (dl.reference) setSearch(dl.reference);
+  }, [pending, consumeForView]);
 
   const agingQ = useQuery({
     queryKey: ['fin', 'aging', reportType, asOfDate],

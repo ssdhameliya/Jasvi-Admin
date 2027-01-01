@@ -142,7 +142,14 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { isSuperAdmin, isAdmin } = useAuth();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
+
+  useEffect(() => {
+    const dl = consumeForView('superadmin');
+    if (!dl?.reference) return;
+    setTab('CLIENTS');
+    setClientSearch(dl.reference);
+  }, [pending, consumeForView]);
 
   const statsQ = useQuery({
     queryKey: ['license', 'registry', 'stats'],

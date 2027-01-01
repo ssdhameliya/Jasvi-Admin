@@ -145,7 +145,7 @@ export function TdsTab() {
   });
 
   const summary = form26qQ.data;
-  const entries = entriesQ.data ?? [];
+  const entries = useMemo(() => entriesQ.data ?? [], [entriesQ.data]);
 
   const totals = useMemo(() => {
     const base = entries.reduce((s, e) => s + Number(e.taxableBase ?? 0), 0);

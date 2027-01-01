@@ -328,7 +328,7 @@ export function CreditNotesPage() {
     onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const allRows = query.data ?? [];
+  const allRows = useMemo(() => query.data ?? [], [query.data]);
   const distinctReasons = useMemo(
     () => Array.from(new Set([...lookupReasons, ...allRows.map((r) => r.reasonCode ?? '').filter(Boolean)])),
     [lookupReasons, allRows]

@@ -122,7 +122,7 @@ export function RemindersPage() {
     setDeleteItem(item);
   };
 
-  const all = remindersQ.data ?? [];
+  const all = useMemo(() => remindersQ.data ?? [], [remindersQ.data]);
   const today = todayBusinessIso();
   const plusDaysIso = (base: string, days: number) => addDaysToIso(base, days);
   const next7 = plusDaysIso(today, 7);
