@@ -46,8 +46,8 @@ describe('UI Contract Lock 4 — Semantic & Icon Registry Integrity', () => {
     }
   });
 
-  it('matches exact v12.0.24 PermissionCatalog counts (51 modules, 6 role templates)', () => {
-    expect(PERMISSION_MODULES).toHaveLength(51);
+  it('matches exact v12.0.25 PermissionCatalog counts (52 modules incl. WEB_ADMIN, 6 role templates)', () => {
+    expect(PERMISSION_MODULES).toHaveLength(52);
     expect(ROLE_TEMPLATES).toHaveLength(6);
   });
 });

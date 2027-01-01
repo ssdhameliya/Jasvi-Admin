@@ -4,7 +4,9 @@ export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB guard
 
 export interface ApiHooks {
   getAccessToken?: () => string | null;
+  getClientHeaders?: () => Record<string, string>;
   onReauthRequired?: () => void;
+  onChannelRevoked?: (message: string) => void;
   onMakerCheckerStaged?: (outcome: MappedApiOutcome) => void;
 }
 
@@ -31,6 +33,12 @@ export interface ApiResult<T> {
 
 function buildHeaders(extra?: Record<string, string>, isJson = true): Headers {
   const headers = new Headers(extra);
+  const clientHeaders = activeHooks.getClientHeaders?.();
+  if (clientHeaders) {
+    Object.entries(clientHeaders).forEach(([k, v]) => {
+      if (!headers.has(k) && v) headers.set(k, v);
+    });
+  }
   if (isJson && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -69,6 +77,12 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   if (!resp.ok) {
     const envelope = await parseErrorEnvelope(resp);
+    const errCode = String((envelope as Record<string, unknown>).error ?? envelope.code ?? '');
+    if (resp.status === 403 && (errCode === 'WEB_ACCESS_REVOKED_MID_SESSION' || errCode === 'MOBILE_ACCESS_REVOKED_MID_SESSION')) {
+      activeHooks.onChannelRevoked?.(
+        envelope.message || 'Your Web Admin Portal access has been revoked. You have been signed out.'
+      );
+    }
     const mapped = mapApiOutcome(envelope, resp.status);
     if (mapped.action === 'REAUTH_MODAL') {
       activeHooks.onReauthRequired?.();

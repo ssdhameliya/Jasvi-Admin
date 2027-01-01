@@ -195,9 +195,44 @@ export interface RememberedSlotData {
   role: string;
 }
 
-const WEB_CLIENT_HEADERS: Record<string, string> = {
-  'X-Client-Platform': 'WEB',
-};
+const WEB_MACHINE_ID_KEY = 'jasvi.admin.v2.webMachineId';
+
+export function getOrCreateWebMachineId(): string {
+  try {
+    const existing = window.localStorage.getItem(WEB_MACHINE_ID_KEY);
+    if (existing && /^WEB-[A-F0-9]{12}$/.test(existing)) return existing;
+    const bytes = new Uint8Array(6);
+    if (window.crypto?.getRandomValues) {
+      window.crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    const id = `WEB-${hex}`;
+    window.localStorage.setItem(WEB_MACHINE_ID_KEY, id);
+    return id;
+  } catch {
+    return 'WEB-000000000000';
+  }
+}
+
+export function webClientHeaders(): Record<string, string> {
+  return {
+    'X-Client-Platform': 'WEB',
+    'X-Machine-Id': getOrCreateWebMachineId(),
+  };
+}
+
+export async function sendSessionHeartbeat(): Promise<void> {
+  try {
+    await apiRequest('/api/auth/session/heartbeat', {
+      method: 'POST',
+      headers: webClientHeaders(),
+    });
+  } catch {
+    // Mid-session revocation is handled globally by httpClient on 403 WEB_ACCESS_REVOKED_MID_SESSION
+  }
+}
 
 export function normalizeRoleCode(role?: string | null): string {
   if (!role) return '';
@@ -350,7 +385,7 @@ export function parseEffectivePermissionsPayload(payload: unknown): Set<string> 
 export async function loginWithPassword(identity: string, password: string): Promise<LoginResponseDto> {
   const res = await apiRequest<LoginResponseDto>('/api/auth/login', {
     method: 'POST',
-    headers: WEB_CLIENT_HEADERS,
+    headers: webClientHeaders(),
     body: { identity: identity.trim(), password },
   });
   return res.data;
@@ -359,7 +394,7 @@ export async function loginWithPassword(identity: string, password: string): Pro
 export async function completeLoginMfa(challengeId: string, otp: string): Promise<LoginResponseDto> {
   const res = await apiRequest<LoginResponseDto>('/api/auth/login/mfa/complete', {
     method: 'POST',
-    headers: WEB_CLIENT_HEADERS,
+    headers: webClientHeaders(),
     body: { challengeId, otp: otp.trim() },
   });
   return res.data;

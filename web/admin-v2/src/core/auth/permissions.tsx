@@ -66,6 +66,7 @@ export const PERMISSION_MODULES = [
   'MULTI_BRANCH',
   'OFFLINE_SYNC',
   'MOBILE_APP',
+  'WEB_ADMIN',
 ] as const;
 
 export type PermissionModuleKey = (typeof PERMISSION_MODULES)[number];

@@ -15,7 +15,9 @@ import {
   fetchEffectiveSession,
   getStoredToken,
   logoutSession,
+  sendSessionHeartbeat,
   setStoredToken,
+  webClientHeaders,
   type LicenseStatusDto,
   type LoginUserPayload,
 } from './core/auth/authApi';
@@ -186,12 +188,26 @@ function AuthenticatedShell({
   useEffect(() => {
     configureHttpClient({
       getAccessToken: getStoredToken,
+      getClientHeaders: webClientHeaders,
       onReauthRequired,
+      onChannelRevoked: (message) => {
+        pushToast({ tone: 'danger', title: 'Session Terminated', body: message });
+        onReauthRequired();
+      },
       onMakerCheckerStaged: (outcome) => {
         pushToast({ tone: 'warning', title: 'Sent for Approval (HTTP 202)', body: outcome.userMessage });
       },
     });
   }, [onReauthRequired, pushToast]);
+
+  useEffect(() => {
+    if (!getStoredToken()) return;
+    void sendSessionHeartbeat();
+    const timer = window.setInterval(() => {
+      if (getStoredToken()) void sendSessionHeartbeat();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (hydratedRef.current) return;
