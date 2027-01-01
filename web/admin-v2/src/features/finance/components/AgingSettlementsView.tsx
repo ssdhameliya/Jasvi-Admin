@@ -28,7 +28,7 @@ import type {
   SettlementHistoryDto,
 } from '../../../core/api/financeTypes';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../../core/export/exportCsv';
+import { triggerXlsxDownload } from '../../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../../core/export/exportRegister';
 
 interface PartyOptionDto {
@@ -74,9 +74,11 @@ export function AgingAnalysisView() {
   const [riskFilter, setRiskFilter] = useState('');
   const [detailParty, setDetailParty] = useState<DesktopAgingRow | null>(null);
   const { pushToast } = useToast();
-  const { session } = useAuth();
+  const { session, isAdmin, hasPermission } = useAuth();
   const { openDeepLink } = useDeepLink();
-  const { state: settings } = useSettings();
+  const { state: settings, isFlagEnabled } = useSettings();
+  const collectionsEnabled = isFlagEnabled('module.collections.enabled', true);
+  const canRemind = isAdmin || hasPermission('REMINDERS.CREATE');
 
   const agingQ = useQuery({
     queryKey: ['fin', 'aging', reportType, asOfDate],
@@ -110,7 +112,7 @@ export function AgingAnalysisView() {
       { accessorKey: 'bucket90Plus', header: '90+ Days (₹)', cell: ({ row }) => <span className="erp-mono erp-fg-danger">{formatInr(row.original.bucket90Plus ?? 0)}</span>, meta: { align: 'right' } },
       { accessorKey: 'riskLevel', header: 'Risk Status', cell: ({ row }) => <StatusBadge status={row.original.riskLevel ?? 'NORMAL'} />, meta: { align: 'center' } },
     ];
-    if (reportType === 'DEBTOR') {
+    if (reportType === 'DEBTOR' && collectionsEnabled) {
       base.push({
         accessorKey: 'lastRemindedAt',
         header: 'Last Reminder',
@@ -136,7 +138,7 @@ export function AgingAnalysisView() {
               source: 'Aging Analysis',
             }),
           },
-          { id: 'rem', label: reportType === 'DEBTOR' ? 'Log Payment Reminder' : 'Open Reminder Center', icon: 'email', dividerBefore: true, onSelect: () => {
+          { id: 'rem', label: reportType === 'DEBTOR' ? 'Log Payment Reminder' : 'Open Reminder Center', icon: 'email', disabled: reportType === 'DEBTOR' && !canRemind, dividerBefore: true, onSelect: () => {
             if (reportType === 'DEBTOR') remindMut.mutate(row.original.partyId);
             else openDeepLink({ moduleKey: 'REMINDER', reference: row.original.partyName, source: 'Aging Analysis' });
           } },
@@ -146,10 +148,10 @@ export function AgingAnalysisView() {
     });
     return base;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reportType]);
+  }, [reportType, collectionsEnabled, canRemind]);
 
   const exportCsv = () =>
-    triggerCsvDownload(`aging-${reportType.toLowerCase()}.csv`, ['Party', 'Total', '0-30', '31-60', '61-90', '90+', 'Risk'], rows.map((r) => [r.partyName, r.totalOutstanding, r.bucket0To30, r.bucket31To60, r.bucket61To90, r.bucket90Plus, r.riskLevel]));
+    triggerXlsxDownload(`aging-${reportType.toLowerCase()}.xlsx`, `Aging ${reportType}`, ['Party', 'Total', '0-30', '31-60', '61-90', '90+', 'Risk'], rows.map((r) => [r.partyName, Number(r.totalOutstanding ?? 0), Number(r.bucket0To30 ?? 0), Number(r.bucket31To60 ?? 0), Number(r.bucket61To90 ?? 0), Number(r.bucket90Plus ?? 0), r.riskLevel]));
 
   const exportPdf = () =>
     openPrintableRegisterPdf({
@@ -173,12 +175,12 @@ export function AgingAnalysisView() {
         <div className="flex flex-wrap gap-2">
           <ErpDatePicker value={asOfDate} onChange={setAsOfDate} />
           <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void agingQ.refetch()}>Recalculate</ErpButton>
-          {reportType === 'DEBTOR' ? (
+          {reportType === 'DEBTOR' && collectionsEnabled ? (
             <ErpButton
               size="sm"
               roleVariant="comms"
               icon="email"
-              disabled={remindMut.isPending || rows.filter((r) => (r.bucket31To60 ?? 0) + (r.bucket61To90 ?? 0) + (r.bucket90Plus ?? 0) > 0).length === 0}
+              disabled={!canRemind || remindMut.isPending || rows.filter((r) => (r.bucket31To60 ?? 0) + (r.bucket61To90 ?? 0) + (r.bucket90Plus ?? 0) > 0).length === 0}
               onClick={async () => {
                 const overdue = rows.filter((r) => (r.bucket31To60 ?? 0) + (r.bucket61To90 ?? 0) + (r.bucket90Plus ?? 0) > 0);
                 let ok = 0;
@@ -451,7 +453,7 @@ export function SettlementsView() {
   const totalAlloc = rows.reduce((s, r) => s + Number(r.allocatedAmount ?? 0), 0);
   const totalAdv = rows.reduce((s, r) => s + Number(r.unallocatedAmount ?? 0), 0);
 
-  const exportHistoryCsv = () => triggerCsvDownload(`settlements-${settleType.toLowerCase()}.csv`, ['Ref', 'Date', 'Party', 'GSTIN', 'Scope', 'Mode', 'UTR', 'Total', 'Allocated', 'Advance'], rows.map((r) => [r.paymentReference, r.paymentDate, r.partyName, r.partyGstin, r.settlementScope, r.paymentMode, r.referenceNo, r.totalAmount, r.allocatedAmount, r.unallocatedAmount]));
+  const exportHistoryCsv = () => triggerXlsxDownload(`settlements-${settleType.toLowerCase()}.xlsx`, 'Settlements', ['Ref', 'Date', 'Party', 'GSTIN', 'Scope', 'Mode', 'UTR', 'Total', 'Allocated', 'Advance'], rows.map((r) => [r.paymentReference, r.paymentDate, r.partyName, r.partyGstin, r.settlementScope, r.paymentMode, r.referenceNo, Number(r.totalAmount ?? 0), Number(r.allocatedAmount ?? 0), Number(r.unallocatedAmount ?? 0)]));
   const exportHistoryPdf = () => openPrintableRegisterPdf({
     title: `Settlement History — ${settleType === 'SALE' ? 'Sales Receipts' : 'Purchase Payments'}`,
     companyName: settings.companyName,

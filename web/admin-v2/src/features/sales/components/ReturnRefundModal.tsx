@@ -359,7 +359,7 @@ export function ReturnRefundModal({
             body,
             formatMode: 'HTML',
           });
-          const res = await apiRequest<{ success?: boolean; message?: string }>('/api/authority/email/send', {
+          const res = await apiRequest<{ success?: boolean; message?: string }>('/api/authority/email', {
             method: 'POST',
             body: {
               recipient: emailTo.trim(),

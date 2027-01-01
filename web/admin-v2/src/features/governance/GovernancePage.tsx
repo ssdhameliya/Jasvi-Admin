@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
@@ -30,8 +30,10 @@ import type {
 import { formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
 import { triggerCsvDownload } from '../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../core/export/exportRegister';
+import { useAuth } from '../../core/auth/permissions';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
+import { AiDiagnosisModal } from '../collab/AiDiagnosisModal';
 
 type GovTab = 'AUDIT' | 'AUTOMATION' | 'BACKUPS' | 'DIAGNOSTICS' | 'DOWNLOADS';
 type AutoSubTab = 'MATCHES' | 'REORDERS' | 'RULES';
@@ -99,6 +101,7 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
   // Backup modals & schedule
   const [restoreTarget, setRestoreTarget] = useState<BackupFileDto | null>(null);
   const [restoreText, setRestoreText] = useState('');
+  const [aiDiagContext, setAiDiagContext] = useState<string | null>(null);
   const [backupFreq, setBackupFreq] = useState('DAILY');
   const [backupKeep, setBackupKeep] = useState('14');
 
@@ -110,6 +113,10 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { openDeepLink } = useDeepLink();
+  const { isAdmin, hasPermission } = useAuth();
+  const canBackupCreate = isAdmin || hasPermission('BACKUP.CREATE');
+  const canBackupRestore = isAdmin || hasPermission('BACKUP.RESTORE');
+  const canBackupDelete = isAdmin || hasPermission('BACKUP.DELETE');
   const { state: settings } = useSettings();
 
   // ---- AUDIT ----
@@ -358,6 +365,22 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
     queryFn: async ({ signal }) => (await apiRequest<BackupMetricsDto>('/api/authority/backups/metrics', { signal })).data,
   });
 
+  const backupSettingsQ = useQuery({
+    queryKey: ['backups', 'settings'],
+    enabled: tab === 'BACKUPS',
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest<Record<string, string>>('/api/support/settings?prefix=backup.', { signal });
+      return res.data ?? {};
+    },
+  });
+
+  useEffect(() => {
+    const s = backupSettingsQ.data;
+    if (!s) return;
+    if (s['backup.schedule']) setBackupFreq(s['backup.schedule'].toUpperCase());
+    if (s['backup.retention']) setBackupKeep(String(s['backup.retention']));
+  }, [backupSettingsQ.data]);
+
   const createBackupMut = useMutation({
     mutationFn: async () => apiRequest('/api/authority/backups', { method: 'POST' }),
     onSuccess: () => {
@@ -395,7 +418,10 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
   const saveScheduleMut = useMutation({
     mutationFn: async () =>
       apiRequest('/api/support/settings', { method: 'PUT', body: { values: { 'backup.schedule': backupFreq, 'backup.retention': backupKeep } } }),
-    onSuccess: () => pushToast({ tone: 'success', title: 'Backup Schedule Saved', body: `${backupFreq} • Keep ${backupKeep}` }),
+    onSuccess: () => {
+      pushToast({ tone: 'success', title: 'Backup Schedule Saved', body: `${backupFreq} • Keep ${backupKeep}` });
+      void qc.invalidateQueries({ queryKey: ['backups', 'settings'] });
+    },
     onError: (err) => pushToast({ tone: 'danger', title: 'Schedule Save Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
@@ -423,8 +449,8 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
           <ActionMenu items={[
             { id: 'val', label: 'Validate Backup', icon: 'approve', onSelect: () => validateBackupMut.mutate(row.original.name) },
             { id: 'dl', label: 'Download Backup', icon: 'export', onSelect: () => { void downloadAuthenticatedFile(`/api/authority/backups/${encodeURIComponent(row.original.name)}`, row.original.name); } },
-            { id: 'rst', label: 'Stage Restore', icon: 'return', dividerBefore: true, onSelect: () => { setRestoreTarget(row.original); setRestoreText(''); } },
-            { id: 'del', label: 'Delete Backup', icon: 'delete', dividerBefore: true, onSelect: () => deleteBackupMut.mutate(row.original.name) },
+            { id: 'rst', label: 'Stage Restore', icon: 'return', disabled: !canBackupRestore, dividerBefore: true, onSelect: () => { setRestoreTarget(row.original); setRestoreText(''); } },
+            { id: 'del', label: 'Delete Backup', icon: 'delete', disabled: !canBackupDelete, dividerBefore: true, onSelect: () => deleteBackupMut.mutate(row.original.name) },
           ]} />
         ),
         meta: { align: 'center' },
@@ -681,11 +707,11 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
                     </ErpSelect>
                     <ErpInput type="number" min="1" max="50" value={backupKeep} onChange={(e) => setBackupKeep(e.target.value)} />
                   </div>
-                  <ErpButton size="sm" roleVariant="save" icon="save" disabled={saveScheduleMut.isPending} onClick={() => saveScheduleMut.mutate()}>Save Schedule</ErpButton>
+                  <ErpButton size="sm" roleVariant="save" icon="save" disabled={!canBackupCreate || saveScheduleMut.isPending} onClick={() => saveScheduleMut.mutate()}>Save Schedule</ErpButton>
                 </div>
                 <div className="erp-card p-3 space-y-2">
                   <div className="font-bold text-xs">Import `.pgbackup` File</div>
-                  <ErpInput type="file" accept=".pgbackup" onChange={(e) => { void handleImportPgBackup(e.target.files?.[0]); }} />
+                  <ErpInput type="file" accept=".pgbackup" disabled={!canBackupRestore} onChange={(e) => { void handleImportPgBackup(e.target.files?.[0]); }} />
                   <div className="text-xs erp-fg-neutral">Uploaded backup is verified and added to server restore list.</div>
                 </div>
               </div>
@@ -694,6 +720,27 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
                 columns={backupCols}
                 emptyMessage={backupsQ.isLoading ? 'Loading backups...' : 'No backups available.'}
               />
+              <div className="erp-card p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-xs">Safe Rollback &amp; Recovery</div>
+                    <div className="text-xs erp-fg-neutral">Restore the company database to a verified server backup snapshot. Workstation binary rollbacks (SafeRollback.fxml) remain local to Jasvi-Desktop.</div>
+                  </div>
+                  <StatusBadge status={backups.length > 0 ? `${backups.length} snapshots ready` : 'No snapshots'} tone={backups.length > 0 ? 'success' : 'warning'} />
+                </div>
+                {backups.slice(0, 3).map((b) => (
+                  <div key={`rb-${b.name}`} className="erp-card p-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="erp-mono font-semibold">{b.name}</span>
+                      <span className="erp-fg-neutral"> • {formatBusinessDateTime(b.createdAt)} • {fmtBytes(b.size)}</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <ErpButton size="sm" roleVariant="secondary" icon="approve" onClick={() => validateBackupMut.mutate(b.name)}>Validate</ErpButton>
+                      <ErpButton size="sm" roleVariant="warning" icon="return" disabled={!canBackupRestore} onClick={() => { setRestoreTarget(b); setRestoreText(''); }}>Stage Restore</ErpButton>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           ) : tab === 'DIAGNOSTICS' ? (
             <div className="space-y-3">
@@ -787,9 +834,24 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
             <div className="erp-card p-3"><div className="font-bold pb-1">What Happened</div><div>{inspectDiag.message}</div></div>
             {inspectDiag.guidance ? <div className="erp-card p-3"><div className="font-bold pb-1">Explanation &amp; Recommended Action</div><div>{inspectDiag.guidance}</div></div> : null}
             {inspectDiag.trace ? <pre className="erp-card p-3 erp-mono whitespace-pre-wrap break-all m-0 max-h-72 overflow-y-auto">{inspectDiag.trace}</pre> : null}
+            <div className="flex justify-end">
+              <ErpButton
+                size="sm"
+                roleVariant="primary"
+                icon="ai"
+                onClick={() => setAiDiagContext(`[${inspectDiag.level}] ${inspectDiag.component ?? ''}\n${inspectDiag.message}\n\n${inspectDiag.trace ?? ''}`)}
+              >
+                Analyze with AI
+              </ErpButton>
+            </div>
           </div>
         ) : null}
       </ModalFrame>
+      <AiDiagnosisModal
+        open={aiDiagContext !== null}
+        initialContext={aiDiagContext ?? ''}
+        onClose={() => setAiDiagContext(null)}
+      />
     </>
   );
 }

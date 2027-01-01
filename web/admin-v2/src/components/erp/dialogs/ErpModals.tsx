@@ -5,21 +5,56 @@ import type { IconKey, SemanticTone } from '../../../core/ui/iconRegistry';
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl' | 'workspace';
 
+/** 13 canonical semantic dialog tones matching Jasvi-Desktop app-dialog.css */
+export type DialogSemanticTone =
+  | 'bank'
+  | 'complete'
+  | 'confirmation'
+  | 'delete'
+  | 'error'
+  | 'inspect'
+  | 'mapping'
+  | 'notification'
+  | 'report'
+  | 'restore'
+  | 'security'
+  | 'unsaved'
+  | 'warning';
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function ErpProgressBar({ percent, tone }: { percent: number; tone?: 'primary' | 'success' | 'warning' | 'danger' }) {
   const safe = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
-  const bg =
+  const fillClass =
     tone === 'success' || safe >= 100
-      ? 'var(--tone-success)'
+      ? 'erp-live-progress-bar-success'
       : tone === 'danger'
-        ? 'var(--tone-danger)'
+        ? 'erp-live-progress-bar-danger'
         : tone === 'warning'
-          ? 'var(--tone-warning)'
-          : 'var(--tone-primary)';
+          ? 'erp-live-progress-bar-warning'
+          : 'erp-live-progress-bar-primary';
   return (
     <div className="erp-live-progress-track">
-      <div className="erp-live-progress-bar" style={{ width: `${safe}%`, background: bg }} />
+      <div className={`erp-live-progress-bar ${fillClass}`} style={{ width: `${safe}%` }} />
     </div>
   );
+}
+
+function clampOffsetToViewport(
+  el: HTMLDivElement | null,
+  next: { x: number; y: number }
+): { x: number; y: number } {
+  if (!el || typeof window === 'undefined') return next;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const rect = el.getBoundingClientRect();
+  const maxX = Math.max(0, (vw - rect.width) / 2 - 8);
+  const maxY = Math.max(0, (vh - rect.height) / 2 - 8);
+  return {
+    x: Math.max(-maxX, Math.min(maxX, next.x)),
+    y: Math.max(-maxY, Math.min(maxY, next.y)),
+  };
 }
 
 export function ModalFrame({
@@ -27,6 +62,8 @@ export function ModalFrame({
   title,
   subtitle,
   icon,
+  tone,
+  kicker,
   size = 'md',
   onClose,
   footer,
@@ -36,6 +73,8 @@ export function ModalFrame({
   title: string;
   subtitle?: string;
   icon?: IconKey;
+  tone?: DialogSemanticTone;
+  kicker?: string;
   size?: ModalSize;
   onClose: () => void;
   footer?: ReactNode;
@@ -43,17 +82,58 @@ export function ModalFrame({
 }) {
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [maximized, setMaximized] = useState(false);
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setOffset({ x: 0, y: 0 });
     setMaximized(false);
+    prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const focusTimer = window.setTimeout(() => {
+      const first = modalRef.current?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      first?.focus();
+    }, 0);
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && modalRef.current) {
+        const focusables = Array.from(modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+          (node) => node.offsetParent !== null
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!first || !last) return;
+        if (e.shiftKey) {
+          if (document.activeElement === first || !modalRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !modalRef.current.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
+    const onResize = () => {
+      setOffset((prev) => clampOffsetToViewport(modalRef.current, prev));
+    };
+
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+      prevFocusRef.current?.focus();
+    };
   }, [open, onClose]);
 
   const onHeaderPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
@@ -65,10 +145,11 @@ export function ModalFrame({
 
   const onHeaderPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
     if (!dragRef.current) return;
-    setOffset({
+    const raw = {
       x: dragRef.current.baseX + (e.clientX - dragRef.current.startX),
       y: dragRef.current.baseY + (e.clientY - dragRef.current.startY),
-    });
+    };
+    setOffset(clampOffsetToViewport(modalRef.current, raw));
   };
 
   const onHeaderPointerUp = () => {
@@ -86,6 +167,7 @@ export function ModalFrame({
           : size === 'lg'
             ? 'erp-modal-lg'
             : 'erp-modal-md';
+  const semanticClass = tone ? `erp-modal-semantic-${tone}` : '';
 
   return (
     <div
@@ -98,9 +180,11 @@ export function ModalFrame({
       }}
     >
       <div
-        className={`erp-modal ${sizeClass} ${maximized ? 'erp-modal-maximized' : ''}`.trim()}
+        ref={modalRef}
+        className={`erp-modal ${sizeClass} ${semanticClass} ${maximized ? 'erp-modal-maximized' : ''}`.trim()}
         style={maximized || (offset.x === 0 && offset.y === 0) ? undefined : { transform: `translate(${offset.x}px, ${offset.y}px)` }}
       >
+        {tone ? <div className="erp-modal-accent" aria-hidden="true" /> : null}
         <header
           className="erp-modal-header"
           onPointerDown={onHeaderPointerDown}
@@ -111,25 +195,31 @@ export function ModalFrame({
             if (size !== 'sm') setMaximized((m) => !m);
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
-            {icon ? <ErpIcon name={icon} size={18} /> : null}
-            <div style={{ minWidth: 0 }}>
-              <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)' }}>{title}</h2>
-              {subtitle ? <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{subtitle}</div> : null}
+          <div className="erp-modal-title-group">
+            {icon ? (
+              <div className={`erp-modal-icon-box ${tone && size === 'sm' ? 'erp-modal-icon-box-lg' : ''}`.trim()}>
+                <ErpIcon name={icon} size={tone && size === 'sm' ? 22 : 18} />
+              </div>
+            ) : null}
+            <div className="erp-modal-title-stack">
+              {kicker ? <div className="erp-modal-kicker">{kicker}</div> : null}
+              <h2 className={`erp-modal-title ${tone && size === 'sm' ? 'erp-modal-title-lg' : ''}`.trim()}>{title}</h2>
+              {subtitle ? <div className="erp-modal-subtitle">{subtitle}</div> : null}
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
+          <div className="erp-modal-header-actions">
             {size !== 'sm' ? (
               <ErpButton
                 roleVariant="ghost"
                 size="sm"
+                className="erp-modal-close"
                 aria-label={maximized ? 'Restore dialog size' : 'Maximize dialog'}
                 onClick={() => setMaximized((m) => !m)}
               >
                 {maximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
               </ErpButton>
             ) : null}
-            <ErpButton roleVariant="ghost" size="sm" aria-label="Close modal" onClick={onClose}>
+            <ErpButton roleVariant="ghost" size="sm" className="erp-modal-close" aria-label="Close modal" onClick={onClose}>
               <X size={15} />
             </ErpButton>
           </div>
@@ -196,11 +286,19 @@ export function LiveOperationModal({
   const visibleLogs = logs.length > 0 ? logs.slice(-4) : [statusMessage];
   const isIndeterminate = progressPercent === undefined && stage < 3;
   const resolvedStatus = statusLabel ?? (failed ? 'Failed' : stage === 3 ? 'Completed' : 'In Progress');
+  const safePct = Math.min(100, Math.max(0, progressPercent ?? (stage === 3 ? 100 : 0)));
+  const barToneClass = failed
+    ? 'erp-live-progress-bar-danger'
+    : stage === 3
+      ? 'erp-live-progress-bar-success'
+      : 'erp-live-progress-bar-primary';
 
   return (
     <ModalFrame
       open={open}
       size="sm"
+      tone={failed ? 'error' : stage === 3 ? 'complete' : 'notification'}
+      kicker={failed ? 'OPERATION FAILED' : stage === 3 ? 'COMPLETED' : 'IN PROGRESS'}
       title={title}
       icon="activity"
       onClose={onClose}
@@ -234,23 +332,17 @@ export function LiveOperationModal({
           );
         })}
       </div>
-      <p style={{ margin: '0 0 0.6rem', fontSize: '0.88rem', fontWeight: 700, color: failed ? 'var(--tone-danger)' : 'var(--text-primary)' }}>
+      <p className={`erp-live-status-msg ${failed ? 'erp-live-status-msg-danger' : ''}`.trim()}>
         {statusMessage}
       </p>
       <div className="erp-live-progress-track">
         {isIndeterminate ? (
           <div className="erp-live-progress-bar erp-live-progress-indeterminate" />
         ) : (
-          <div
-            className="erp-live-progress-bar"
-            style={{
-              width: `${Math.min(100, Math.max(0, progressPercent ?? (stage === 3 ? 100 : 0)))}%`,
-              background: failed ? 'var(--tone-danger)' : stage === 3 ? 'var(--tone-success)' : 'var(--tone-primary)',
-            }}
-          />
+          <div className={`erp-live-progress-bar ${barToneClass}`} style={{ width: `${safePct}%` }} />
         )}
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+      <div className="erp-live-meta-row">
         <span className="erp-mono">{mins}:{secs} elapsed</span>
         <StatusBadge status={resolvedStatus} tone={failed ? 'danger' : stage === 3 ? 'success' : 'info'} />
       </div>
@@ -259,7 +351,7 @@ export function LiveOperationModal({
           <div key={`${idx}-${entry}`}>• {entry}</div>
         ))}
       </div>
-      {children ? <div style={{ marginTop: '0.85rem' }}>{children}</div> : null}
+      {children ? <div className="erp-live-extra">{children}</div> : null}
     </ModalFrame>
   );
 }
@@ -327,12 +419,13 @@ export function DocumentInspectionModal({
     <ModalFrame
       open={open}
       size="workspace"
+      tone="inspect"
       icon={icon}
       title={docNumber}
       subtitle={partyName}
       onClose={onClose}
       footer={
-        <div className="erp-dock" style={{ width: '100%' }}>
+        <div className="erp-dock erp-dock-full">
           {dockActions.map((act) => (
             <ErpButton
               key={act.id}
@@ -349,8 +442,8 @@ export function DocumentInspectionModal({
         </div>
       }
     >
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', marginBottom: '0.9rem' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
+      <div className="erp-inspector-meta-bar">
+        <div className="erp-inspector-badges">
           <StatusBadge status={status} />
           {badges.map((b) => (
             <StatusBadge key={b} status={b} tone="indigo" />
@@ -363,16 +456,14 @@ export function DocumentInspectionModal({
         ) : null}
       </div>
 
-      <div className="erp-overview-grid" style={{ marginBottom: '1rem' }}>
+      <div className="erp-overview-grid">
         {overviewCards.map((card) => (
-          <div key={card.label} className="erp-card" style={{ padding: '0.7rem 0.85rem', borderLeft: `3px solid var(--tone-${card.tone})` }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem', fontWeight: 700 }} className={`erp-fg-${card.tone}`}>
+          <div key={card.label} className={`erp-card erp-overview-card erp-overview-card-${card.tone}`}>
+            <div className={`erp-overview-card-head erp-fg-${card.tone}`}>
               <ErpIcon name={card.icon} size={13} tone={card.tone} />
               <span>{card.label}</span>
             </div>
-            <div className="erp-mono" style={{ fontSize: '1.05rem', fontWeight: 800, marginTop: '0.2rem', color: 'var(--text-primary)' }}>
-              {card.value}
-            </div>
+            <div className="erp-mono erp-overview-card-value">{card.value}</div>
           </div>
         ))}
       </div>
@@ -395,7 +486,7 @@ export function DocumentInspectionModal({
         ))}
       </div>
 
-      <div style={{ paddingTop: '0.9rem' }}>{activeTab?.content}</div>
+      <div className="erp-inspector-tab-panel">{activeTab?.content}</div>
     </ModalFrame>
   );
 }
@@ -434,30 +525,30 @@ export function AuditTimelineDrawer({
     <div className="erp-drawer-backdrop" role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <aside className="erp-drawer">
         <header className="erp-modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div className="erp-drawer-title-row">
             <ErpIcon name="audit" size={17} />
-            <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>{title}</h2>
+            <h2 className="erp-drawer-title">{title}</h2>
           </div>
-          <ErpButton roleVariant="ghost" size="sm" onClick={onClose}>
+          <ErpButton roleVariant="ghost" size="sm" className="erp-modal-close" aria-label="Close audit drawer" onClick={onClose}>
             <X size={15} />
           </ErpButton>
         </header>
-        <div className="erp-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <div className="erp-modal-body erp-drawer-body-stack">
           {entries.length === 0 ? (
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.84rem' }}>No audit entries recorded yet.</p>
+            <p className="erp-drawer-empty">No audit entries recorded yet.</p>
           ) : (
             entries.map((entry) => (
-              <div key={entry.id} className="erp-card" style={{ padding: '0.75rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.3rem' }}>
+              <div key={entry.id} className="erp-card erp-audit-card">
+                <div className="erp-audit-head">
                   <StatusBadge status={entry.action} tone="indigo" />
-                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{entry.timestamp}</span>
+                  <span className="erp-audit-time">{entry.timestamp}</span>
                 </div>
-                <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
+                <div className="erp-audit-actor">
                   By {entry.actor}
-                  {entry.correlationId ? <span className="erp-mono" style={{ marginLeft: '0.5rem', color: 'var(--text-muted)' }}>#{entry.correlationId}</span> : null}
+                  {entry.correlationId ? <span className="erp-mono erp-audit-corr">#{entry.correlationId}</span> : null}
                 </div>
                 {entry.changes.map((c) => (
-                  <div key={c.field} style={{ fontSize: '0.76rem', display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.4rem', paddingTop: '0.2rem', borderTop: '1px dashed var(--border-subtle)' }}>
+                  <div key={c.field} className="erp-audit-diff-row">
                     <strong>{c.field}</strong>
                     <span className="erp-fg-danger">{c.before}</span>
                     <span className="erp-fg-success">{c.after}</span>
@@ -469,5 +560,51 @@ export function AuditTimelineDrawer({
         </div>
       </aside>
     </div>
+  );
+}
+
+/**
+ * Universal 1-line "How It Works" modal matching Jasvi-Desktop ScreenGuidanceDialog.java.
+ */
+export function ScreenGuidanceModal({
+  open,
+  title,
+  subtitle,
+  steps,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  steps: readonly { heading: string; detail: string }[];
+  onClose: () => void;
+}) {
+  return (
+    <ModalFrame
+      open={open}
+      size="md"
+      tone="notification"
+      kicker="SCREEN GUIDE"
+      icon="ledger"
+      title={title}
+      subtitle={subtitle}
+      onClose={onClose}
+      footer={
+        <ErpButton roleVariant="primary" onClick={onClose}>
+          Got It
+        </ErpButton>
+      }
+    >
+      <div className="space-y-2 text-xs">
+        {steps.map((s, idx) => (
+          <div key={`${idx}-${s.heading}`} className="erp-card p-3">
+            <strong>
+              {idx + 1}. {s.heading}:
+            </strong>{' '}
+            <span className="erp-fg-neutral">{s.detail}</span>
+          </div>
+        ))}
+      </div>
+    </ModalFrame>
   );
 }

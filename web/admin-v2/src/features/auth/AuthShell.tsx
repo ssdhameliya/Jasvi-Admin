@@ -6,8 +6,10 @@ import {
   bgOpacityClass,
   loadCachedBrandSnapshot,
   resolveEffectiveBrandTitle,
+  saveCachedBrandSnapshotFromSettings,
   type BrandSettingsSnapshot,
 } from '../../core/auth/authBranding';
+import { fetchPublicBranding } from '../../core/auth/authApi';
 import { formatBusinessDateTime } from '../../core/clock/businessClock';
 
 export function QrCodePreview({ value, size = 210 }: { value: string; size?: number }) {
@@ -163,7 +165,23 @@ export function AuthShellLayout({
   companyNameFallback?: string;
   onLogoTap?: () => void;
 }) {
-  const cached = brandOverride ?? loadCachedBrandSnapshot();
+  const [liveBrand, setLiveBrand] = useState<BrandSettingsSnapshot | null>(null);
+  useEffect(() => {
+    if (brandOverride) return;
+    let active = true;
+    void fetchPublicBranding()
+      .then((values) => {
+        if (!active || Object.keys(values).length === 0) return;
+        saveCachedBrandSnapshotFromSettings(values);
+        setLiveBrand(loadCachedBrandSnapshot());
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [brandOverride]);
+
+  const cached = brandOverride ?? liveBrand ?? loadCachedBrandSnapshot();
   const brand: BrandSettingsSnapshot =
     !cached.companyName && companyNameFallback
       ? { ...cached, companyName: companyNameFallback }

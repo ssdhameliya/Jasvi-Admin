@@ -27,7 +27,7 @@ desktop.ini
 /config.properties
 Backups/
 Logs/
-Reports/
+/Reports/
 /Downloads/
 
 # Packaging output

@@ -172,11 +172,11 @@ export function ErpDataTable<TData extends { id: string | number }>({
   return (
     <div className="erp-table-card">
       <div className="erp-table-toolbar">
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+        <div className="erp-table-toolbar-group">
           {toolbarLeft}
           {selectedCount > 0 ? <span className="erp-badge erp-tone-primary">{selectedCount} selected</span> : null}
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem', position: 'relative' }}>
+        <div className="erp-table-toolbar-right">
           {toolbarRight}
           {onExportCsv && !hideCsvButton ? (
             <ErpButton roleVariant="export" size="sm" onClick={onExportCsv}>
@@ -212,7 +212,7 @@ export function ErpDataTable<TData extends { id: string | number }>({
                     .getAllLeafColumns()
                     .filter((col) => col.id !== '__select')
                     .map((col) => (
-                      <label key={col.id} className="erp-action-menu-item" style={{ color: 'var(--text-primary)' }}>
+                      <label key={col.id} className="erp-action-menu-item erp-col-picker-item">
                         <input type="checkbox" checked={col.getIsVisible()} onChange={col.getToggleVisibilityHandler()} />
                         <span>{typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id}</span>
                       </label>
@@ -281,8 +281,10 @@ export function ErpDataTable<TData extends { id: string | number }>({
                   key={row.id}
                   data-row-id={row.id}
                   tabIndex={onRowClick ? 0 : undefined}
-                  className={highlightedRowId !== undefined && highlightedRowId !== null && String(row.id) === String(highlightedRowId) ? 'erp-linked-highlight' : undefined}
-                  style={onRowClick ? { cursor: 'pointer' } : undefined}
+                  className={[
+                    highlightedRowId !== undefined && highlightedRowId !== null && String(row.id) === String(highlightedRowId) ? 'erp-linked-highlight' : '',
+                    onRowClick ? 'erp-row-clickable' : '',
+                  ].filter(Boolean).join(' ') || undefined}
                   onClick={
                     onRowClick
                       ? (e) => {
@@ -356,7 +358,7 @@ export function ErpDataTable<TData extends { id: string | number }>({
             <>Showing <strong>{rangeStart}</strong> to <strong>{rangeEnd}</strong> of <strong>{total}</strong> {unitLabel}</>
           )}
         </span>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
+        <div className="erp-table-page-controls">
           {pageSizeOptions && onPageSizeChange ? (
             <select
               className="erp-select"

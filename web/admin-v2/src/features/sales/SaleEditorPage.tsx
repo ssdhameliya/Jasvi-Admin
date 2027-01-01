@@ -16,6 +16,7 @@ import {
 import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { useToast } from '../../components/erp/ToastProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
+import { useAppDialog } from '../../components/erp/dialogs/AppDialogProvider';
 import { apiRequest, fetchAuthenticatedBlob, uploadBinary } from '../../core/api/httpClient';
 import type {
   MasterPartyDto,
@@ -171,6 +172,7 @@ export function SaleEditorPage({
   onDone: () => void;
 }) {
   const { pushToast } = useToast();
+  const appDialog = useAppDialog();
   const qc = useQueryClient();
   const { hasPermission } = useAuth();
   const { getSetting, isFlagEnabled } = useSettings();
@@ -525,18 +527,37 @@ export function SaleEditorPage({
       pushToast({ tone: 'warning', title: 'Invalid %', body: 'Discount % and GST % must be between 0 and 100.' });
       return;
     }
-    setDirty(true);
-    const whId = entryLine.warehouseId || warehouseId;
-    const whName = activeWarehouses.find((w) => String(w.id) === whId)?.warehouseName || selectedWarehouse?.warehouseName || '';
-    const finalized: EditableLine = { ...entryLine, warehouseId: whId, warehouseName: whName };
-    if (selectedLineId) {
-      setLines((prev) => prev.map((l) => (l.id === selectedLineId ? { ...finalized, id: selectedLineId } : l)));
-    } else {
-      setLines((prev) => [...prev, { ...finalized, id: `ln-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` }]);
+    const commitEntryLine = () => {
+      setDirty(true);
+      const whId = entryLine.warehouseId || warehouseId;
+      const whName = activeWarehouses.find((w) => String(w.id) === whId)?.warehouseName || selectedWarehouse?.warehouseName || '';
+      const finalized: EditableLine = { ...entryLine, warehouseId: whId, warehouseName: whName };
+      if (selectedLineId) {
+        setLines((prev) => prev.map((l) => (l.id === selectedLineId ? { ...finalized, id: selectedLineId } : l)));
+      } else {
+        setLines((prev) => [...prev, { ...finalized, id: `ln-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` }]);
+      }
+      setSelectedLineId(null);
+      setEntryInsight(null);
+      setEntryLine(makeEmptyLine(warehouseId, selectedWarehouse?.warehouseName ?? ''));
+    };
+    const matchedItem = (itemsQ.data ?? []).find((i) => i.itemCode === entryLine.itemCode);
+    const costPrice = Number(matchedItem?.purchasePrice ?? 0);
+    const effectiveUnitRate = rate * (1 - disc / 100);
+    if (costPrice > 0 && effectiveUnitRate < costPrice - 0.01) {
+      void appDialog.confirm({
+        title: 'Selling Below Purchase Cost',
+        kicker: 'NEGATIVE MARGIN ALERT',
+        message: `Item: ${entryLine.itemCode || entryLine.itemDescription}\nNet Rate: ₹${effectiveUnitRate.toFixed(2)}\nPurchase Cost: ₹${costPrice.toFixed(2)}\n\nAdd this line anyway?`,
+        tone: 'warning',
+        confirmLabel: 'Add Line Anyway',
+        confirmRole: 'warning',
+      }).then((ok) => {
+        if (ok) commitEntryLine();
+      });
+      return;
     }
-    setSelectedLineId(null);
-    setEntryInsight(null);
-    setEntryLine(makeEmptyLine(warehouseId, selectedWarehouse?.warehouseName ?? ''));
+    commitEntryLine();
   };
 
   const handleRemoveSelectedLine = () => {

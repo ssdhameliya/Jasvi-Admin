@@ -118,11 +118,12 @@ export function EmailDispatchModal({
   });
   const { pushToast } = useToast();
   const { session } = useAuth();
-  const { state: settings, getSetting } = useSettings();
+  const { state: settings, getSetting, isFlagEnabled } = useSettings();
+  const activityRoutingEnabled = isFlagEnabled('email.activityRouting.enabled', true);
   const emailTemplates = TEMPLATE_CATALOG.filter((t) => t.supportsEmail);
   const senderProfiles = useMemo(
-    () => resolveEntitySenderProfiles(getSetting, settings.companyName),
-    [getSetting, settings.companyName]
+    () => (activityRoutingEnabled ? resolveEntitySenderProfiles(getSetting, settings.companyName) : []),
+    [activityRoutingEnabled, getSetting, settings.companyName]
   );
 
   const isSupplierSide = partyType === 'SUPPLIER' || entityType === 'PURCHASE' || entityType === 'PURCHASE_RETURN' || entityType === 'DEBIT_NOTE';
@@ -1060,7 +1061,7 @@ export function PaymentRecordModal({
   const [postTransmitOpen, setPostTransmitOpen] = useState(false);
 
   const isCashMode = mode.trim().toLowerCase().includes('cash');
-  const bankRequired = isSale && !isCashMode;
+  const bankRequired = !isCashMode;
 
   const resetForm = (targetDue = liveDue) => {
     setPayDate(todayBusinessIso());
@@ -1494,15 +1495,20 @@ export function PaymentHistoryList({
   const [editRef, setEditRef] = useState('');
   const [editBank, setEditBank] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editProofFile, setEditProofFile] = useState<File | null>(null);
 
   const updateMut = useMutation({
     mutationFn: async () => {
       if (!editing) return;
-      return apiRequest(`/api/support/payments/${editing.id}`, {
+      const amt = Number(editAmount);
+      if (!Number.isFinite(amt) || amt <= 0) throw new Error('Payment amount must be greater than 0.');
+      const editIsCash = editMode.trim().toLowerCase().includes('cash');
+      if (!editIsCash && !editBank.trim()) throw new Error('Select a Bank Account for non-cash payment modes.');
+      const res = await apiRequest(`/api/support/payments/${editing.id}`, {
         method: 'PUT',
         body: {
           date: editDate,
-          amount: Number(editAmount),
+          amount: amt,
           mode: editMode,
           reference: editRef.trim(),
           notes: editNotes.trim(),
@@ -1511,10 +1517,25 @@ export function PaymentHistoryList({
           bankAccount: editBank.trim() || undefined,
         },
       });
+      let proofWarn: string | undefined;
+      if (editProofFile && !res?.staged) {
+        try {
+          await uploadBinary(`/api/support/payments/${editing.id}/attachment-file`, editProofFile, editProofFile.name, editing.rowVersion ?? 0, undefined, 'PUT');
+        } catch (err) {
+          proofWarn = `Payment saved, but proof upload failed: ${err instanceof Error ? err.message : 'Error'}`;
+        }
+      }
+      return { res, proofWarn };
     },
-    onSuccess: (res) => {
-      pushToast({ tone: res?.staged ? 'warning' : 'success', title: res?.staged ? 'Sent for Maker/Checker Approval' : 'Payment Updated', body: res?.staged?.userMessage });
+    onSuccess: (out) => {
+      const staged = out?.res?.staged;
+      pushToast({
+        tone: staged || out?.proofWarn ? 'warning' : 'success',
+        title: staged ? 'Sent for Maker/Checker Approval' : out?.proofWarn ? 'Payment Updated (Proof Warning)' : 'Payment Updated',
+        body: out?.proofWarn ?? staged?.userMessage,
+      });
       setEditing(null);
+      setEditProofFile(null);
       void qc.invalidateQueries({ queryKey: ['support', 'payments'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'sales'] });
       void qc.invalidateQueries({ queryKey: ['operations', 'purchases'] });
@@ -1609,13 +1630,19 @@ export function PaymentHistoryList({
       {
         id: 'emailStatus',
         header: 'Email Status',
-        cell: ({ row }) => <StatusBadge status={row.original.emailStatus || 'PENDING'} tone={(row.original.emailStatus ?? '').toUpperCase() === 'SENT' ? 'success' : 'neutral'} />,
+        cell: ({ row }) => {
+          const st = (row.original.emailStatus ?? '').toUpperCase();
+          return <StatusBadge status={st || 'PENDING'} tone={st === 'SENT' ? 'success' : st === 'FAILED' ? 'danger' : 'neutral'} />;
+        },
         meta: { align: 'center' },
       },
       {
         id: 'whatsappStatus',
         header: 'WhatsApp Status',
-        cell: ({ row }) => <StatusBadge status={row.original.whatsappStatus || 'PENDING'} tone={(row.original.whatsappStatus ?? '').toUpperCase() === 'SENT' ? 'success' : 'neutral'} />,
+        cell: ({ row }) => {
+          const st = (row.original.whatsappStatus ?? '').toUpperCase();
+          return <StatusBadge status={st || 'PENDING'} tone={st === 'SENT' ? 'success' : st === 'FAILED' ? 'danger' : 'neutral'} />;
+        },
         meta: { align: 'center' },
       },
       { accessorKey: 'notes', header: 'Notes', cell: ({ row }) => row.original.notes || '—' },
@@ -1668,7 +1695,7 @@ export function PaymentHistoryList({
         emptyMessage="No payments recorded yet."
       />
 
-      <ModalFrame open={Boolean(editing)} title={`Edit Payment — ${editing?.paymentReference ?? ''}`} icon="edit" onClose={() => setEditing(null)}>
+      <ModalFrame open={Boolean(editing)} title={`Edit Payment — ${editing?.paymentReference ?? ''}`} icon="edit" onClose={() => { setEditing(null); setEditProofFile(null); }}>
         <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); updateMut.mutate(); }}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <FormField label="Date" required htmlFor="ep-dt"><ErpDatePicker id="ep-dt" value={editDate} onChange={setEditDate} /></FormField>
@@ -1688,8 +1715,47 @@ export function PaymentHistoryList({
           </div>
           <FormField label="Reference / UTR" htmlFor="ep-ref"><ErpInput id="ep-ref" value={editRef} onChange={(e) => setEditRef(e.target.value)} /></FormField>
           <FormField label="Notes" htmlFor="ep-nt"><ErpTextarea id="ep-nt" rows={2} value={editNotes} onChange={(e) => setEditNotes(e.target.value)} /></FormField>
+          <FormField label="Replace / Upload Proof (JPG, PNG, PDF ≤ 5 MB)" icon="attachment" htmlFor="ep-proof">
+            <div className="flex flex-wrap items-center gap-2">
+              <ErpInput
+                id="ep-proof"
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  if (!f) { setEditProofFile(null); return; }
+                  if (!ALLOWED_PROOF_EXT.test(f.name)) {
+                    pushToast({ tone: 'warning', title: 'Invalid File Type', body: 'Only JPG, PNG, or PDF allowed.' });
+                    return;
+                  }
+                  if (f.size > MAX_PROOF_BYTES) {
+                    pushToast({ tone: 'warning', title: 'File Too Large', body: 'Maximum proof size is 5 MB.' });
+                    return;
+                  }
+                  setEditProofFile(f);
+                }}
+              />
+              {editProofFile ? (
+                <ErpButton size="sm" roleVariant="secondary" icon="view" onClick={() => window.open(URL.createObjectURL(editProofFile), '_blank', 'noopener')}>
+                  Preview
+                </ErpButton>
+              ) : editing?.attachment ? (
+                <ErpButton size="sm" roleVariant="secondary" icon="attachment" onClick={() => { if (editing) void openProof(editing); }}>
+                  Current Proof
+                </ErpButton>
+              ) : null}
+              {editProofFile ? <ErpButton size="sm" roleVariant="delete" icon="delete" onClick={() => setEditProofFile(null)}>Clear</ErpButton> : null}
+            </div>
+          </FormField>
+          {editing && Number.isFinite(Number(editAmount)) && Math.abs(Number(editAmount) - Number(editing.amount ?? 0)) > 0.009 ? (
+            <div className="erp-card p-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+              <span>Old: <strong className="erp-mono">{formatInr(editing.amount ?? 0)}</strong></span>
+              <span>New: <strong className="erp-mono erp-fg-primary">{formatInr(Number(editAmount))}</strong></span>
+              <span>Diff: <strong className={`erp-mono ${Number(editAmount) - Number(editing.amount ?? 0) >= 0 ? 'erp-fg-success' : 'erp-fg-danger'}`}>{formatInr(Number(editAmount) - Number(editing.amount ?? 0))}</strong></span>
+            </div>
+          ) : null}
           <div className="flex justify-end gap-2">
-            <ErpButton roleVariant="ghost" onClick={() => setEditing(null)}>Cancel</ErpButton>
+            <ErpButton roleVariant="ghost" onClick={() => { setEditing(null); setEditProofFile(null); }}>Cancel</ErpButton>
             <ErpButton type="submit" roleVariant="save" disabled={updateMut.isPending}>Save Changes</ErpButton>
           </div>
         </form>

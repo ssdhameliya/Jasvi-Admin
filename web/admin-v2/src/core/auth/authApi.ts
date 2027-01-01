@@ -661,6 +661,11 @@ export async function logoutSession(): Promise<void> {
   }
 }
 
+export async function fetchPublicBranding(): Promise<Record<string, string>> {
+  const res = await apiRequest<{ values?: Record<string, string> }>('/api/public/branding');
+  return res.data?.values ?? {};
+}
+
 export async function fetchEffectiveSession(fallbackUser?: LoginUserPayload | null): Promise<AuthSession> {
   const user = fallbackUser ?? getStoredUser();
   if (fallbackUser) setStoredUser(fallbackUser);

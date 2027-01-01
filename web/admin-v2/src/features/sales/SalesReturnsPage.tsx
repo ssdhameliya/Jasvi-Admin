@@ -292,7 +292,10 @@ export function SalesReturnsPage({
   const rows = (query.data?.rows ?? []).map((r) => ({ ...r, id: r.no }));
   const eligibleSales = (salesPickQ.data ?? []).filter((s) => {
     const st = (s.documentStatus ?? '').toUpperCase();
-    return st !== 'DELETED' && st !== 'CANCELLED' && st !== 'REJECTED' && st !== 'PENDING APPROVAL' && st !== 'DRAFT';
+    const ps = (s.paymentStatus ?? '').toUpperCase();
+    const active = st !== 'DELETED' && st !== 'CANCELLED' && st !== 'REJECTED' && st !== 'PENDING APPROVAL' && st !== 'DRAFT';
+    const fullyPaid = ps === 'PAID' || Number(s.paidAmount ?? 0) >= Number(s.totalAmount ?? 0) - 0.01;
+    return active && fullyPaid;
   });
 
   const columns = useMemo<ColumnDef<ReturnSummaryDto & { id: string }>[]>(
@@ -505,7 +508,7 @@ export function SalesReturnsPage({
             { id: 'audit', label: 'Audit Trail', icon: 'audit' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'AUDIT', reference: det.no, source: 'Sales Return Inspector' }) },
             { id: 'eway', label: 'E-Way Bill Center', icon: 'challan' as const, roleVariant: 'secondary' as const, onClick: () => openDeepLink({ moduleKey: 'COMPLIANCE', reference: det.no, source: 'Sales Return Inspector' }) },
             ...(isPending ? [
-              { id: 'app', label: 'Approve Return', icon: 'approve' as const, roleVariant: 'approve' as const, disabled: !canApprove, onClick: () => actionMut.mutate({ url: `/api/returns/approve-by-no?no=${encodeURIComponent(det.no)}`, method: 'POST' }) },
+              { id: 'app', label: 'Approve Return', icon: 'approve' as const, roleVariant: 'approve' as const, disabled: !canApprove, onClick: () => setConfirmState({ title: 'Approve Sales Return', message: `Approve ${det.no}? This moves stock back into inventory and posts credit adjustments.`, onConfirm: () => actionMut.mutate({ url: `/api/returns/approve-by-no?no=${encodeURIComponent(det.no)}`, method: 'POST' }) }) },
               { id: 'rej', label: 'Reject Return', icon: 'reject' as const, roleVariant: 'reject' as const, disabled: !canApprove, onClick: () => setReasonTarget({ no: det.no, mode: 'REJECT', value: '', rowVersion: det.rowVersion }) },
             ] : []),
             { id: 'close', label: 'Close', icon: 'cancel' as const, roleVariant: 'ghost' as const, onClick: () => setInspectedNo(null) },

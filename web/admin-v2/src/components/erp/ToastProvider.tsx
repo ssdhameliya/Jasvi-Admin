@@ -42,11 +42,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             t.tone === 'success' ? 'approve' : t.tone === 'danger' ? 'reject' : t.tone === 'warning' ? 'warning' : 'notification';
           const Icon = getIconEntry(iconKey).icon;
           return (
-            <div key={t.id} className="erp-toast" style={{ borderLeft: `4px solid var(--tone-${t.tone})` }}>
-              <Icon size={16} className={`erp-fg-${t.tone}`} style={{ flexShrink: 0, marginTop: '0.1rem' }} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{t.title}</div>
-                {t.body ? <div style={{ color: 'var(--text-secondary)', marginTop: '0.15rem' }}>{t.body}</div> : null}
+            <div key={t.id} className={`erp-toast erp-toast-accent-${t.tone}`}>
+              <Icon size={16} className={`erp-fg-${t.tone} erp-toast-icon`} />
+              <div className="erp-toast-body">
+                <div className="erp-toast-title">{t.title}</div>
+                {t.body ? <div className="erp-toast-text">{t.body}</div> : null}
               </div>
               <button type="button" className="erp-chip-close" aria-label="Dismiss notification" onClick={() => remove(t.id)}>
                 <X size={14} />
@@ -59,6 +59,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useToast(): ToastContextValue {
   const ctx = useContext(ToastContext);
   if (!ctx) throw new Error('useToast must be used within ToastProvider');

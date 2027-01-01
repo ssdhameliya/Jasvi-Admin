@@ -38,7 +38,7 @@ import {
   type QuickDatePreset,
 } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerXlsxDownload } from '../../core/export/exportCsv';
 import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useSettings } from '../../core/settings/settingsStore';
 import {
@@ -413,25 +413,28 @@ export function SalesRegisterPage({
         totalPages = Math.max(1, res?.totalPages ?? 1);
         p += 1;
       }
-      triggerCsvDownload(
-        'sales-register.csv',
-        ['Invoice', 'Date', 'Due Date', 'Customer', 'GSTIN', 'Doc Status', 'Payment Status', 'Return Status', 'Email', 'Total', 'Paid', 'Balance'],
+      triggerXlsxDownload(
+        'sales-register.xlsx',
+        'Sales Register',
+        ['Invoice', 'Date', 'Due Date', 'Customer', 'Mobile', 'GSTIN', 'Doc Status', 'Payment Status', 'Return Status', 'Email', 'WhatsApp', 'Total', 'Paid', 'Balance'],
         collected.map((r) => [
           r.invoiceNo,
           r.invoiceDate,
           r.dueDate,
           partyNameOf(r.customer),
+          r.customer?.phone ?? '',
           partyGstinOf(r),
           docStatusOf(r),
           payStatusOf(r),
           settlementByInvoice.get(r.invoiceNo)?.returnStatus ?? 'N/A',
           r.emailSent ? 'Sent' : 'Not Sent',
-          r.totalAmount,
-          r.paidAmount,
-          saleDueAmount(r),
+          r.whatsappSent ? 'Sent' : 'Not Sent',
+          Number(r.totalAmount ?? 0),
+          Number(r.paidAmount ?? 0),
+          Number(saleDueAmount(r)),
         ])
       );
-      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'SALE', fileName: 'sales-register.csv', status: 'COMPLETED' });
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'SALE', fileName: 'sales-register.xlsx', status: 'COMPLETED' });
       pushToast({ tone: 'success', title: 'Exported Filtered Register', body: `${collected.length} rows exported.` });
     } catch (err) {
       pushToast({ tone: 'danger', title: 'Export Failed', body: err instanceof Error ? err.message : 'Error' });
@@ -1021,6 +1024,7 @@ export function SalesRegisterPage({
               { id: 'pdf', label: 'Tax Invoice PDF', icon: 'pdf', roleVariant: 'export', onClick: () => setPreviewDocNo(detail.invoiceNo) },
               { id: 'excel', label: 'Excel', icon: 'excel', roleVariant: 'export', onClick: () => void handleDownload(detail, 'XLSX') },
               { id: 'email', label: 'Email', icon: 'email', roleVariant: 'comms', disabled: !canEmail || inactive || appLocked, title: appLocked ? 'Awaiting approval' : undefined, onClick: () => setEmailSale(detail) },
+              { id: 'wa', label: 'WhatsApp', icon: 'whatsapp', roleVariant: 'save', disabled: !canWhatsapp || inactive || appLocked, title: appLocked ? 'Awaiting approval' : undefined, onClick: () => setWaSale(detail) },
               { id: 'bc', label: 'Barcode', icon: 'barcode', roleVariant: 'secondary', onClick: () => setBarcodeSale(detail) },
               { id: 'audit', label: 'Audit Trail', icon: 'audit', roleVariant: 'secondary', onClick: () => setAuditSale(detail) },
               { id: 'flow', label: 'View Posting Flow', icon: 'ledger', roleVariant: 'primary', onClick: () => setPostingSale(detail) },

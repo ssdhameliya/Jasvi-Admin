@@ -38,6 +38,7 @@ import {
 } from '../../core/api/superAdminTypes';
 import { useAuth, PERMISSION_MODULES } from '../../core/auth/permissions';
 import { formatBusinessDate, formatBusinessDateTime, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
+import { CompanyWorkstationsModal } from './CompanyWorkstationsModal';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import {
   ClientActionHubModal,
@@ -133,6 +134,7 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
   const [planReadOnly, setPlanReadOnly] = useState(false);
   const [planFeatures, setPlanFeatures] = useState<string[]>([]);
   const [commOpen, setCommOpen] = useState(false);
+  const [workstationsOpen, setWorkstationsOpen] = useState(false);
   const [commForm, setCommForm] = useState<CommercialSettingsDto & { signingPrivateKey?: string; pqcSigningPrivateKey?: string }>({});
   const [qrBlobUrl, setQrBlobUrl] = useState('');
 
@@ -708,6 +710,7 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
               </div>
               <div className="flex flex-wrap gap-2">
                 <ErpButton size="sm" roleVariant="secondary" icon="key" onClick={() => openDeepLink({ moduleKey: 'USER_ACCESS', reference: 'MATRIX', source: 'Client Registry' })}>Permissions</ErpButton>
+                <ErpButton size="sm" roleVariant="secondary" icon="company" onClick={() => setWorkstationsOpen(true)}>Workstations</ErpButton>
                 <ExportMenu
                   onExportExcel={() => {
                     if (tab === 'CLIENTS') {
@@ -1133,16 +1136,16 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
       {/* Session Breakdown Sub-Modal */}
       <ModalFrame open={Boolean(sessionUser)} size="lg" title={`Session Breakdown — ${sessionUser ?? ''}`} icon="clock" onClose={() => setSessionUser(null)}>
         <ErpDataTable
-          data={(userHistoryQ.data ?? []).map((s, i) => ({ ...s, id: s.id ?? i }))}
+          data={(userHistoryQ.data ?? []).map((s, i) => ({ ...s, id: `${s.work_date ?? 'd'}-${s.session_number ?? i}-${i}` }))}
           isLoading={userHistoryQ.isLoading}
           columns={[
-            { accessorKey: 'login_at', header: 'Login', cell: ({ row }) => formatBusinessDateTime(row.original.login_at) },
-            { accessorKey: 'logout_at', header: 'Logout', cell: ({ row }) => row.original.logout_at ? formatBusinessDateTime(row.original.logout_at) : 'Active' },
-            { accessorKey: 'duration_seconds', header: 'Duration', cell: ({ row }) => formatWorkDuration(row.original.duration_seconds), meta: { align: 'right' } },
-            { accessorKey: 'machine_id', header: 'Machine ID', cell: ({ row }) => <span className="erp-mono">{formatMachineId(row.original.machine_id)}</span> },
-            { accessorKey: 'connection_channel', header: 'Channel' },
-            { accessorKey: 'ip_address', header: 'IP' },
-            { accessorKey: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status ?? 'CLOSED'} />, meta: { align: 'center' } },
+            { accessorKey: 'work_date', header: 'Work Date', cell: ({ row }) => row.original.work_date ? formatBusinessDate(row.original.work_date) : '—' },
+            { accessorKey: 'session_number', header: 'Session #', cell: ({ row }) => `#${row.original.session_number ?? 1}`, meta: { align: 'center' } },
+            { id: 'start', header: 'Session Start', cell: ({ row }) => { const ts = row.original.session_start || row.original.first_login_today; return ts ? formatBusinessDateTime(ts) : '—'; } },
+            { id: 'end', header: 'Session End', cell: ({ row }) => { const ts = row.original.session_end || row.original.effective_end_time || row.original.last_logout_today || row.original.last_heartbeat; return row.original.is_active_now ? 'Active' : (ts ? formatBusinessDateTime(ts) : '—'); } },
+            { id: 'dur', header: 'Duration', cell: ({ row }) => formatWorkDuration(row.original.duration_seconds ?? row.original.total_seconds_today), meta: { align: 'right' } },
+            { accessorKey: 'day_total_seconds', header: 'Day Total', cell: ({ row }) => formatWorkDuration(row.original.day_total_seconds ?? row.original.total_seconds_today), meta: { align: 'right' } },
+            { accessorKey: 'is_active_now', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.is_active_now ? 'ACTIVE' : 'CLOSED'} tone={row.original.is_active_now ? 'success' : 'neutral'} />, meta: { align: 'center' } },
           ]}
         />
       </ModalFrame>
@@ -1150,14 +1153,16 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
       {/* Monthly Archive Sub-Modal */}
       <ModalFrame open={monthlyArchiveOpen} size="lg" title={`Monthly Telemetry Archive — ${usersTarget?.company_name ?? ''}`} icon="calendar" onClose={() => setMonthlyArchiveOpen(false)}>
         <ErpDataTable
-          data={(monthlyQ.data ?? []).map((mt, i) => ({ ...mt, id: mt.month_key ?? i }))}
+          data={(monthlyQ.data ?? []).map((mt, i) => ({ ...mt, id: mt.year_month ?? i }))}
           isLoading={monthlyQ.isLoading}
           columns={[
-            { accessorKey: 'month_key', header: 'Month' },
-            { accessorKey: 'active_users', header: 'Active Users', meta: { align: 'right' } },
-            { accessorKey: 'total_sessions', header: 'Sessions', meta: { align: 'right' } },
-            { accessorKey: 'total_seconds', header: 'Total Work', cell: ({ row }) => formatWorkDuration(row.original.total_seconds), meta: { align: 'right' } },
-            { accessorKey: 'avg_seconds_per_user', header: 'Avg / User', cell: ({ row }) => formatWorkDuration(row.original.avg_seconds_per_user), meta: { align: 'right' } },
+            { accessorKey: 'year_month', header: 'Month' },
+            { accessorKey: 'distinct_users', header: 'Distinct Users', meta: { align: 'right' } },
+            { accessorKey: 'active_days', header: 'Active Days', meta: { align: 'right' } },
+            { accessorKey: 'session_count', header: 'Sessions', meta: { align: 'right' } },
+            { accessorKey: 'peak_concurrent_users', header: 'Peak Users', meta: { align: 'right' } },
+            { accessorKey: 'total_work_seconds', header: 'Total Work', cell: ({ row }) => formatWorkDuration(row.original.total_work_seconds), meta: { align: 'right' } },
+            { accessorKey: 'archived_at', header: 'Archived', cell: ({ row }) => row.original.archived_at ? formatBusinessDateTime(row.original.archived_at) : '—' },
           ]}
         />
       </ModalFrame>
@@ -1238,6 +1243,7 @@ export function SuperAdminPage({ initialView = 'CLIENTS' }: { initialView?: SaVi
           <div className="flex justify-end gap-2"><ErpButton roleVariant="ghost" onClick={() => setCommOpen(false)}>Cancel</ErpButton><ErpButton type="submit" roleVariant="save">Save Commercial Settings</ErpButton></div>
         </form>
       </ModalFrame>
+      <CompanyWorkstationsModal open={workstationsOpen} onClose={() => setWorkstationsOpen(false)} />
     </div>
   );
 }

@@ -30,7 +30,7 @@ import type {
 } from '../../../core/api/bankingTypes';
 import { useAuth } from '../../../core/auth/permissions';
 import { formatBusinessDate, formatBusinessDateTime, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../../core/export/exportCsv';
+import { triggerXlsxDownload } from '../../../core/export/exportCsv';
 import { fetchAllFilteredPages, openPrintableRegisterPdf } from '../../../core/export/exportRegister';
 import { useLookupValues } from '../../../core/lookups/useLookups';
 import { useDeepLink } from '../../../core/navigation/deepLinkRouter';
@@ -173,9 +173,9 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
     if (!Number.isFinite(raw)) return 1.0;
     return Math.min(5, Math.max(0, raw));
   }, [getSetting]);
-  const promptRemittance = isFlagEnabled('bank.promptRemittanceOnMatch.enabled', false);
-  const remitEmailEnabled = isFlagEnabled('bank.paymentConfirmationEmail.enabled', false);
-  const remitWaEnabled = isFlagEnabled('whatsapp.paymentConfirmation.enabled', false);
+  const promptRemittance = isFlagEnabled('bank.promptRemittanceOnMatch.enabled', true);
+  const remitEmailEnabled = isFlagEnabled('bank.paymentConfirmationEmail.enabled', true);
+  const remitWaEnabled = isFlagEnabled('whatsapp.paymentConfirmation.enabled', true);
 
   // Authentic Master Lookups
   const expCatsQ = useLookupValues('EXPENSE_CATEGORY');
@@ -716,7 +716,7 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
           ...(b?.unclearedCredits ?? []).map((r) => ['UNCLEARED CREDIT', r.transactionDate, r.reference, r.description, 0, r.credit]),
           ...(b?.unclearedDebits ?? []).map((r) => ['UNCLEARED DEBIT', r.transactionDate, r.reference, r.description, r.debit, 0]),
         ];
-        triggerCsvDownload('bank-brs-workbook.csv', ['Type', 'Date', 'Reference', 'Narration', 'Debit', 'Credit / Value'], brsRows);
+        triggerXlsxDownload('bank-brs-workbook.xlsx', 'BRS Reconciliation', ['Type', 'Date', 'Reference', 'Narration', 'Debit', 'Credit / Value'], brsRows);
         pushToast({ tone: 'success', title: 'CA BRS Workbook Exported' });
       } else {
         const brsRows = [
@@ -747,10 +747,11 @@ export function BankStatementView({ mode }: { mode: 'STATEMENT' | 'BRS' }) {
     setExporting(true);
     try {
       const all = await fetchAllStatementRows();
-      triggerCsvDownload(
-        'bank-statements.csv',
+      triggerXlsxDownload(
+        'bank-statements.xlsx',
+        'Bank Statements',
         ['Line Ref', 'Date', 'Reference', 'Narration', 'Debit', 'Credit', 'Balance', 'Status', 'Link'],
-        all.map((r) => [r.statementReference || `#${r.sourceRowNumber ?? r.id}`, r.transactionDate, r.reference, r.description, r.debit, r.credit, r.balance, r.status, r.linkedDocumentNo ?? r.financeVoucherNo ?? ''])
+        all.map((r) => [r.statementReference || `#${r.sourceRowNumber ?? r.id}`, r.transactionDate, r.reference, r.description, Number(r.debit ?? 0), Number(r.credit ?? 0), Number(r.balance ?? 0), r.status, r.linkedDocumentNo ?? r.financeVoucherNo ?? ''])
       );
       pushToast({ tone: 'success', title: `Exported ${all.length} row(s)` });
     } catch (err) {

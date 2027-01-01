@@ -24,7 +24,7 @@ import {
   type QuickDatePreset,
 } from '../../core/clock/businessClock';
 import { buildDocumentRenderUrl, downloadOfficialDocument } from '../../core/documents/officialDocs';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerXlsxDownload } from '../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
@@ -231,10 +231,13 @@ export function DownloadsPage() {
   }, [listQ.data, effFrom, effTo]);
 
   const m = metricsQ.data;
+  const totalTx = Number(m?.totalTransfers ?? filtered.length);
+  const completedTx = Number(m?.completedCount ?? 0);
+  const successPct = totalTx > 0 ? `${Math.round((completedTx / totalTx) * 100)}% success` : 'No transfers yet';
   const kpis: KpiCardItem[] = [
-    { id: 'all', label: 'All Transfers', value: String(m?.totalTransfers ?? filtered.length), icon: 'export', tone: 'primary', sublabel: 'Exports, imports & sent files' },
-    { id: 'ok', label: 'Completed', value: String(m?.completedCount ?? 0), icon: 'approve', tone: 'success', sublabel: 'Generated & delivered files' },
-    { id: 'fail', label: 'Failed / Retry', value: String(m?.failedCount ?? 0), icon: 'warning', tone: 'danger', sublabel: 'Transfers needing attention' },
+    { id: 'all', label: 'All Transfers', value: String(totalTx), icon: 'export', tone: 'primary', sublabel: 'Exports, imports & sent files', onClick: () => setStatus('') },
+    { id: 'ok', label: 'Completed', value: String(completedTx), icon: 'approve', tone: 'success', sublabel: successPct, onClick: () => setStatus('COMPLETED') },
+    { id: 'fail', label: 'Failed / Retry', value: String(m?.failedCount ?? 0), icon: 'warning', tone: 'danger', sublabel: 'Click to filter attention items', onClick: () => setStatus('FAILED') },
     { id: 'exp', label: 'Exports & Imports', value: String(m?.exportImportCount ?? 0), icon: 'excel', tone: 'purple', sublabel: 'Excel, PDF, CSV & Templates' },
     { id: 'sent', label: 'Email & WhatsApp', value: String(m?.sentCopiesCount ?? 0), icon: 'send', tone: 'teal', sublabel: 'Dispatched PDFs & workbooks' },
   ];
@@ -297,8 +300,8 @@ export function DownloadsPage() {
                   { id: 'dl-xlsx', label: 'Download Excel', icon: 'excel' as const, onSelect: () => { void handleDownloadCopy(r, 'XLSX'); } },
                 ]
               : []),
-            ...(isServerFile && isFailed
-              ? [{ id: 'retry', label: 'Retry / Regenerate', icon: 'refresh' as const, onSelect: () => { void handleRetryRegenerate(r); } }]
+            ...(isServerFile
+              ? [{ id: 'retry', label: isFailed ? 'Retry / Regenerate' : 'Regenerate Copy', icon: 'refresh' as const, onSelect: () => { void handleRetryRegenerate(r); } }]
               : []),
             ...(r.documentRef || r.entityType
               ? [{
@@ -328,23 +331,24 @@ export function DownloadsPage() {
   );
 
   const exportLogCsv = () =>
-    triggerCsvDownload(
-      'downloads-transfer-log.csv',
+    triggerXlsxDownload(
+      'downloads-transfer-log.xlsx',
+      'Transfers',
       ['Date & Time', 'Category', 'Format', 'File Name', 'Document Ref', 'Module', 'Channel', 'Recipient', 'Size', 'Status', 'Retries', 'User', 'Error'],
       filtered.map((r) => [
         formatBusinessDateTime(r.createdAt),
-        r.category,
-        r.fileFormat,
-        r.fileName,
-        r.documentRef,
-        r.moduleName,
-        r.channel,
-        r.recipient,
+        r.category ?? '',
+        r.fileFormat ?? '',
+        r.fileName ?? '',
+        r.documentRef ?? '',
+        r.moduleName ?? '',
+        r.channel ?? '',
+        r.recipient ?? '',
         formatBytes(r.fileSizeBytes),
-        r.status,
+        r.status ?? '',
         r.retryCount ?? 0,
-        r.createdBy,
-        r.errorMessage,
+        r.createdBy ?? '',
+        r.errorMessage ?? '',
       ])
     );
 

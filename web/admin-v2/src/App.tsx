@@ -3,11 +3,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppShell, type NavItem } from './components/layout/AppShell';
 import { Classy3DTableSkeleton } from './components/erp/Classy3DLoading';
 import { ToastProvider, useToast } from './components/erp/ToastProvider';
+import { AppDialogProvider } from './components/erp/dialogs/AppDialogProvider';
 import { ErrorBoundary } from './components/erp/ErrorBoundary';
 import { AuthProvider, useAuth, type AuthSession } from './core/auth/permissions';
 import { GlobalSearchModal } from './components/erp/GlobalSearchModal';
 import { NotificationCenterModal } from './components/erp/NotificationCenterModal';
-import { ModalFrame } from './components/erp/dialogs/ErpModals';
+import { ModalFrame, ScreenGuidanceModal } from './components/erp/dialogs/ErpModals';
+import { getScreenGuide } from './core/help/screenGuides';
 import type { ActionMenuItem } from './components/erp/ActionMenu';
 import {
   fetchEffectiveSession,
@@ -56,12 +58,17 @@ const DataImportPage = lazy(() => import('./features/inventory/DataImportPage').
 const MakerCheckerPage = lazy(() => import('./features/governance/MakerCheckerPage').then((m) => ({ default: m.MakerCheckerPage })));
 const GovernancePage = lazy(() => import('./features/governance/GovernancePage').then((m) => ({ default: m.GovernancePage })));
 const DownloadsPage = lazy(() => import('./features/downloads/DownloadsPage').then((m) => ({ default: m.DownloadsPage })));
+const ReportsPage = lazy(() => import('./features/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const TemplateStudiosPage = lazy(() => import('./features/studios/TemplateStudiosPage').then((m) => ({ default: m.TemplateStudiosPage })));
 const FinancePage = lazy(() => import('./features/finance/FinancePage').then((m) => ({ default: m.FinancePage })));
 const BankingReconPage = lazy(() => import('./features/banking/BankingReconPage').then((m) => ({ default: m.BankingReconPage })));
 const ComplianceTallyPage = lazy(() => import('./features/compliance/ComplianceTallyPage').then((m) => ({ default: m.ComplianceTallyPage })));
+const ClientsDirectoryPage = lazy(() => import('./features/compliance/ClientsDirectoryPage').then((m) => ({ default: m.ClientsDirectoryPage })));
+const ClientTemplatesPage = lazy(() => import('./features/compliance/ClientTemplatesPage').then((m) => ({ default: m.ClientTemplatesPage })));
 const CollabAiPage = lazy(() => import('./features/collab/CollabAiPage').then((m) => ({ default: m.CollabAiPage })));
 const SuperAdminPage = lazy(() => import('./features/superadmin/SuperAdminPage').then((m) => ({ default: m.SuperAdminPage })));
 const RemindersPage = lazy(() => import('./features/reminders/RemindersPage').then((m) => ({ default: m.RemindersPage })));
+const CommunicationCenterPage = lazy(() => import('./features/communications/CommunicationCenterPage').then((m) => ({ default: m.CommunicationCenterPage })));
 
 type AppView =
   | 'dashboard'
@@ -97,6 +104,8 @@ type AppView =
   | 'gst-compliance'
   | 'eway-bill'
   | 'tally-batches'
+  | 'clients-directory'
+  | 'client-templates'
   | 'collab'
   | 'maker-checker'
   | 'governance'
@@ -105,7 +114,11 @@ type AppView =
   | 'backup-restore'
   | 'diagnostics'
   | 'downloads'
+  | 'reports'
+  | 'document-studio'
+  | 'excel-studio'
   | 'reminders'
+  | 'communications'
   | 'remote-access'
   | 'server-telemetry'
   | 'superadmin'
@@ -145,12 +158,15 @@ function AuthenticatedShell({
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [licenseOpen, setLicenseOpen] = useState(false);
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { hydrateFromServer } = useSettings();
+  const { hydrateFromServer, isFlagEnabled } = useSettings();
   const { tabs, activateTab } = useWorkspaceTabs();
   const { isSuperAdmin, isAdmin, hasPermission } = useAuth();
+  const glModuleEnabled = isFlagEnabled('module.gl.enabled', true);
+  const gstModuleEnabled = isFlagEnabled('module.gst.enabled', true);
   const hydratedRef = useRef(false);
 
   const navigateView = useCallback((v: AppView) => {
@@ -233,10 +249,44 @@ function AuthenticatedShell({
       if (id === 'server-telemetry') return canViewTelemetry;
       if (id === 'access') return canViewUsers;
       if (id === 'masters') return isAdmin || hasPermission('MASTERS.VIEW');
-      if (id === 'items') return isAdmin || hasPermission('INVENTORY.VIEW');
-      if (id === 'settings' || id === 'governance' || id === 'audit-trail' || id === 'automation' || id === 'backup-restore' || id === 'diagnostics' || id === 'maker-checker') {
-        return canViewSettings;
-      }
+      if (id === 'items') return isAdmin || hasPermission('ITEM_MASTER.VIEW') || hasPermission('INVENTORY.VIEW');
+      if (id === 'inventory') return isAdmin || hasPermission('INVENTORY.VIEW');
+      if (id === 'barcode') return isAdmin || hasPermission('BARCODE.VIEW') || hasPermission('BARCODE.PRINT');
+      if (id === 'import') return isAdmin || hasPermission('IMPORT.VIEW') || hasPermission('IMPORT.EXECUTE');
+      if (id === 'sales') return isAdmin || hasPermission('SALES.VIEW');
+      if (id === 'sale-editor') return isAdmin || hasPermission('SALES_CREATE.VIEW') || hasPermission('SALES.CREATE');
+      if (id === 'sales-returns') return isAdmin || hasPermission('SALES_RETURNS.VIEW') || hasPermission('SALES.VIEW');
+      if (id === 'credit-notes') return isAdmin || hasPermission('CREDIT_NOTE.VIEW') || hasPermission('SALES_RETURNS.VIEW');
+      if (id === 'quotations') return isAdmin || hasPermission('QUOTATION.VIEW');
+      if (id === 'enquiries') return isAdmin || hasPermission('QUOTATION.VIEW') || hasPermission('CUSTOMERS.VIEW');
+      if (id === 'customers') return isAdmin || hasPermission('CUSTOMERS.VIEW');
+      if (id === 'purchases') return isAdmin || hasPermission('PURCHASE.VIEW');
+      if (id === 'purchase-editor') return isAdmin || hasPermission('PURCHASE_CREATE.VIEW') || hasPermission('PURCHASE.CREATE');
+      if (id === 'purchase-returns') return isAdmin || hasPermission('PURCHASE_RETURNS.VIEW') || hasPermission('PURCHASE.VIEW');
+      if (id === 'debit-notes') return isAdmin || hasPermission('DEBIT_NOTE.VIEW') || hasPermission('PURCHASE_RETURNS.VIEW');
+      if (id === 'suppliers') return isAdmin || hasPermission('SUPPLIERS.VIEW');
+      if (id === 'reminders') return isAdmin || hasPermission('REMINDERS.VIEW');
+      if (id === 'communications') return isAdmin || hasPermission('COMMUNICATION.VIEW');
+      if (id === 'reports') return isAdmin || hasPermission('REPORTS.VIEW');
+      if (id === 'document-studio') return isAdmin || hasPermission('DOCUMENT_STUDIO.VIEW') || canViewSettings;
+      if (id === 'excel-studio') return isAdmin || hasPermission('EXCEL_STUDIO.VIEW') || canViewSettings;
+      if (id === 'downloads') return isAdmin || hasPermission('DOWNLOADS.VIEW');
+      if (id === 'bank-entry') return isAdmin || hasPermission('BANK_ENTRY.VIEW') || hasPermission('BANK_EXPENSE.VIEW');
+      if (id === 'expense-entry') return isAdmin || hasPermission('EXPENSE_ENTRY.VIEW') || hasPermission('BANK_EXPENSE.VIEW');
+      if (id === 'bank-statement' || id === 'bank-brs') return isAdmin || hasPermission('BANK_STATEMENT.VIEW') || hasPermission('BANK_EXPENSE.VIEW');
+      if (id === 'purchase-recon') return isAdmin || hasPermission('PURCHASE_RECON.VIEW') || hasPermission('BANK_EXPENSE.VIEW');
+      if (id === 'recon-supplier') return isAdmin || hasPermission('RECON_SUPPLIER.VIEW') || hasPermission('BANK_EXPENSE.VIEW');
+      if (id === 'tally-batches' || id === 'clients-directory' || id === 'client-templates') return isAdmin || hasPermission('TALLY.VIEW');
+      if (id === 'general-ledger') return glModuleEnabled && (isAdmin || hasPermission('GENERAL_LEDGER.VIEW'));
+      if (id === 'financial-statements') return glModuleEnabled && (isAdmin || hasPermission('FINANCIAL_STATEMENTS.VIEW'));
+      if (id === 'aging-analysis' || id === 'settlements') return glModuleEnabled && (isAdmin || hasPermission('AGING_ANALYSIS.VIEW') || hasPermission('GENERAL_LEDGER.VIEW'));
+      if (id === 'gst-compliance') return gstModuleEnabled && (isAdmin || hasPermission('GST_COMPLIANCE.VIEW'));
+      if (id === 'eway-bill') return gstModuleEnabled && (isAdmin || hasPermission('EWAY_BILL.VIEW'));
+      if (id === 'automation') return isAdmin || hasPermission('AUTOMATION.VIEW') || canViewSettings;
+      if (id === 'audit-trail') return isAdmin || hasPermission('AUDIT.VIEW') || canViewSettings;
+      if (id === 'backup-restore') return isAdmin || hasPermission('BACKUP.VIEW') || canViewSettings;
+      if (id === 'diagnostics') return isAdmin || hasPermission('SYSTEM.VIEW') || canViewSettings;
+      if (id === 'settings' || id === 'governance' || id === 'maker-checker') return canViewSettings;
       if (id === 'ui-kit') return isAdmin;
       return true;
     };
@@ -264,6 +314,8 @@ function AuthenticatedShell({
       { id: 'purchase-recon', label: 'Purchase Recon', group: 'Bank & Expense', icon: 'approve' },
       { id: 'recon-supplier', label: 'Recon Supplier', group: 'Bank & Expense', icon: 'supplier' },
       { id: 'tally-batches', label: 'Bill to Tally', group: 'Bill to Tally', icon: 'transfer' },
+      { id: 'clients-directory', label: 'Clients Directory', group: 'Bill to Tally', icon: 'supplier' },
+      { id: 'client-templates', label: 'Client Templates', group: 'Bill to Tally', icon: 'folder' },
       { id: 'general-ledger', label: 'General Ledger', group: 'Finance & Accounts', icon: 'ledger' },
       { id: 'financial-statements', label: 'Financial Statements', group: 'Finance & Accounts', icon: 'statement' },
       { id: 'aging-analysis', label: 'Aging Analysis', group: 'Finance & Accounts', icon: 'clock' },
@@ -276,7 +328,11 @@ function AuthenticatedShell({
       { id: 'barcode', label: 'Barcode Studio', icon: 'barcode' },
       { id: 'customers', label: 'CRM / Customers', icon: 'customer' },
       { id: 'suppliers', label: 'HRM / Suppliers', icon: 'supplier' },
+      { id: 'reports', label: 'Reports', icon: 'statement' },
       { id: 'downloads', label: 'Downloads', icon: 'export' },
+      { id: 'communications', label: 'Communication Center', icon: 'email' },
+      { id: 'document-studio', label: 'Document Studio', icon: 'pdf' },
+      { id: 'excel-studio', label: 'Excel Studio', icon: 'excel' },
       { id: 'maker-checker', label: 'Maker / Checker Queue', icon: 'makerChecker', badge: mcSummary.data?.totalPending },
       { id: 'access', label: 'User Access', icon: 'userCheck' },
       { id: 'audit-trail', label: 'Audit Trail', icon: 'audit' },
@@ -291,7 +347,7 @@ function AuthenticatedShell({
       { id: 'ui-kit', label: 'UI Kit Sandbox', icon: 'layers' },
     ];
     return all.filter((item) => canView(item.id as AppView));
-  }, [session.displayName, shellCounts.data, mcSummary.data?.totalPending, isSuperAdmin, isAdmin, hasPermission]);
+  }, [session.displayName, shellCounts.data, mcSummary.data?.totalPending, isSuperAdmin, isAdmin, hasPermission, glModuleEnabled, gstModuleEnabled, canViewRemote, canViewTelemetry, canViewUsers, canViewSettings]);
 
   const userMenuItems = useMemo<ActionMenuItem[]>(() => {
     const items: ActionMenuItem[] = [];
@@ -344,13 +400,14 @@ function AuthenticatedShell({
       onNewSale={() => { setEditingSale(undefined); navigateView('sale-editor'); }}
       onOpenReminders={() => navigateView('reminders')}
       onOpenNotifications={() => setNotifOpen(true)}
-      onOpenEmailCenter={() => navigateView('collab')}
+      onOpenEmailCenter={() => navigateView('communications')}
       onOpenDiagnostics={isAdmin || hasPermission('SETTINGS.VIEW') ? () => navigateView('diagnostics') : undefined}
       onOpenMakerChecker={isAdmin || hasPermission('SETTINGS.VIEW') ? () => navigateView('maker-checker') : undefined}
+      onOpenHelp={() => setHelpOpen(true)}
       onOpenShortcuts={() => setShortcutsOpen(true)}
       notificationCount={shellCounts.data?.notifications ?? 0}
       reminderCount={shellCounts.data?.reminders ?? 0}
-      emailCount={shellCounts.data?.emails ?? 0}
+      emailCount={shellCounts.data?.email ?? 0}
       makerCheckerCount={mcSummary.data?.totalPending ?? 0}
       userMenu={{
         displayName: session.displayName,
@@ -390,10 +447,16 @@ function AuthenticatedShell({
         {activeView === 'compliance' || activeView === 'gst-compliance' ? <ComplianceTallyPage key="GSTR2B" initialTab="GSTR2B" /> : null}
         {activeView === 'eway-bill' ? <ComplianceTallyPage key="EWAY" initialTab="EWAY" /> : null}
         {activeView === 'tally-batches' ? <ComplianceTallyPage key="TALLY" initialTab="TALLY" /> : null}
+        {activeView === 'clients-directory' ? <ClientsDirectoryPage /> : null}
+        {activeView === 'client-templates' ? <ClientTemplatesPage /> : null}
         {activeView === 'collab' ? <CollabAiPage /> : null}
         {activeView === 'maker-checker' ? <MakerCheckerPage /> : null}
+        {activeView === 'reports' ? <ReportsPage /> : null}
+        {activeView === 'document-studio' ? <TemplateStudiosPage key="DOCUMENT" mode="DOCUMENT" /> : null}
+        {activeView === 'excel-studio' ? <TemplateStudiosPage key="EXCEL" mode="EXCEL" /> : null}
         {activeView === 'downloads' ? <DownloadsPage /> : null}
         {activeView === 'reminders' ? <RemindersPage /> : null}
+        {activeView === 'communications' ? <CommunicationCenterPage /> : null}
         {activeView === 'governance' || activeView === 'audit-trail' ? <GovernancePage key="AUDIT" initialTab="AUDIT" /> : null}
         {activeView === 'automation' ? <GovernancePage key="AUTOMATION" initialTab="AUTOMATION" /> : null}
         {activeView === 'backup-restore' ? <GovernancePage key="BACKUPS" initialTab="BACKUPS" /> : null}
@@ -414,6 +477,11 @@ function AuthenticatedShell({
         license={licenseQuery.data ?? null}
         onRefreshed={() => void qc.invalidateQueries({ queryKey: ['license', 'status'] })}
         onClose={() => setLicenseOpen(false)}
+      />
+      <ScreenGuidanceModal
+        open={helpOpen}
+        {...getScreenGuide(activeView)}
+        onClose={() => setHelpOpen(false)}
       />
       <ModalFrame open={shortcutsOpen} title="Keyboard Shortcuts" icon="key" size="sm" onClose={() => setShortcutsOpen(false)}>
         <div className="space-y-2 text-xs">
@@ -565,7 +633,9 @@ export function App() {
       <ThemeProvider>
         <SettingsProvider>
           <ToastProvider>
-            <AppRoot />
+            <AppDialogProvider>
+              <AppRoot />
+            </AppDialogProvider>
           </ToastProvider>
         </SettingsProvider>
       </ThemeProvider>

@@ -80,6 +80,41 @@ export function DebitNotesPage() {
   const [postingNo, setPostingNo] = useState<string | null>(null);
   const [emailNote, setEmailNote] = useState<DebitNoteDto | null>(null);
   const [waNote, setWaNote] = useState<DebitNoteDto | null>(null);
+  const [loadingBill, setLoadingBill] = useState(false);
+
+  const handleSelectOriginalBill = async (invoiceNo: string) => {
+    setForm((p) => ({ ...p, originalBillNo: invoiceNo }));
+    if (!invoiceNo.trim()) return;
+    setLoadingBill(true);
+    try {
+      const res = await apiRequest<PurchaseDto>(`/api/operations/purchases/by-invoice?invoiceNo=${encodeURIComponent(invoiceNo.trim())}`);
+      const bill = res.data;
+      if (!bill) return;
+      const populatedLines = (bill.lines ?? []).map((ln) => ({
+        itemDescription: ln.itemDescription || ln.itemCode || '',
+        hsnSac: ln.itemHsn || '',
+        quantity: ln.quantity != null ? String(ln.quantity) : '1',
+        unitPrice: ln.rate != null ? String(ln.rate) : '',
+        gstRate: ln.gstPercent != null ? String(ln.gstPercent) : (gstRates[0] ?? '0'),
+      }));
+      if (populatedLines.length > 0) {
+        setDraftLines(populatedLines);
+      } else if (bill.subtotal != null && bill.subtotal > 0) {
+        setDraftLines([{
+          itemDescription: `Adjustment against ${bill.invoiceNo}`,
+          hsnSac: '',
+          quantity: '1',
+          unitPrice: String(bill.subtotal),
+          gstRate: gstRates[0] ?? '0',
+        }]);
+      }
+      pushToast({ tone: 'info', title: 'Bill Loaded', body: `Populated ${populatedLines.length || 1} line(s) from ${bill.invoiceNo}.` });
+    } catch (err) {
+      pushToast({ tone: 'warning', title: 'Could Not Load Bill Details', body: err instanceof Error ? err.message : 'Enter line amounts manually.' });
+    } finally {
+      setLoadingBill(false);
+    }
+  };
 
   const [form, setForm] = useState({
     noteDate: todayBusinessIso(),
@@ -517,8 +552,8 @@ export function DebitNotesPage() {
                 {(suppliersQ.data ?? []).map((s) => <option key={s.id} value={String(s.id)}>{s.partyCode} — {s.name}</option>)}
               </ErpSelect>
             </FormField>
-            <FormField label="Original Purchase Bill" icon="purchase" htmlFor="dn-bill">
-              <ErpSelect id="dn-bill" value={form.originalBillNo} onChange={(e) => setForm((p) => ({ ...p, originalBillNo: e.target.value }))}>
+            <FormField label={loadingBill ? 'Original Purchase Bill (Loading...)' : 'Original Purchase Bill'} icon="purchase" htmlFor="dn-bill">
+              <ErpSelect id="dn-bill" value={form.originalBillNo} disabled={loadingBill} onChange={(e) => void handleSelectOriginalBill(e.target.value)}>
                 <option value="">Optional...</option>
                 {(purchasesQ.data ?? []).filter((p) => String(p.supplier?.id ?? '') === form.supplierId).map((p) => <option key={p.id} value={p.invoiceNo}>{p.invoiceNo}</option>)}
               </ErpSelect>

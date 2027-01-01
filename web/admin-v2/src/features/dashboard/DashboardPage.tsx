@@ -96,6 +96,7 @@ export function DashboardPage() {
       icon: 'sales',
       tone: 'success',
       sublabel: `${snap?.invoices ?? 0} invoices`,
+      onClick: () => openDeepLink({ moduleKey: 'SALE', reference: '', source: 'Dashboard KPI' }),
     },
     {
       id: 'purchases',
@@ -104,6 +105,7 @@ export function DashboardPage() {
       icon: 'purchase',
       tone: 'orange',
       sublabel: `${snap?.purchases ?? 0} bills`,
+      onClick: () => openDeepLink({ moduleKey: 'PURCHASE', reference: '', source: 'Dashboard KPI' }),
     },
     {
       id: 'receivables',
@@ -112,6 +114,7 @@ export function DashboardPage() {
       icon: 'wallet',
       tone: 'primary',
       sublabel: `${snap?.openReceivables ?? 0} open`,
+      onClick: () => openDeepLink({ moduleKey: 'AGING_ANALYSIS', reference: '', source: 'Dashboard KPI' }),
     },
     {
       id: 'payables',
@@ -119,7 +122,17 @@ export function DashboardPage() {
       value: formatInr(snap?.payables ?? 0),
       icon: 'bank',
       tone: 'danger',
-      sublabel: `${snap?.openPayables ?? 0} open • ${snap?.lowStock ?? 0} low stock`,
+      sublabel: `${snap?.openPayables ?? 0} open`,
+      onClick: () => openDeepLink({ moduleKey: 'AGING_ANALYSIS', reference: '', source: 'Dashboard KPI' }),
+    },
+    {
+      id: 'cash',
+      label: 'Cash & Low Stock',
+      value: formatInr(snap?.cash ?? 0),
+      icon: 'amount',
+      tone: 'purple',
+      sublabel: `${snap?.customers ?? 0} customers • ${snap?.lowStock ?? 0} low stock`,
+      onClick: () => openDeepLink({ moduleKey: 'INVENTORY', reference: '', source: 'Dashboard KPI' }),
     },
   ];
 
@@ -159,6 +172,29 @@ export function DashboardPage() {
       }
       sections={
         <>
+          <section className="erp-card p-4 space-y-2.5 lg:col-span-2">
+            <div className="flex items-center gap-2 font-bold">
+              <ErpIcon name="dashboard" size={16} />
+              <span>Quick Actions</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {([
+                ['SALE_EDITOR', 'Create Sale', 'create'],
+                ['PURCHASE_EDITOR', 'Create Purchase', 'purchase'],
+                ['QUOTATION', 'Quotations', 'quotation'],
+                ['BANK_STATEMENT', 'Bank Statement', 'reconcile'],
+                ['FINANCE', 'General Ledger', 'ledger'],
+                ['GST', 'GST Compliance', 'tax'],
+                ['ITEM', 'Item Master', 'item'],
+                ['REMINDER', 'Reminders', 'clock'],
+              ] as const).map(([mod, label, icon]) => (
+                <ErpButton key={mod} size="sm" roleVariant="secondary" icon={icon} onClick={() => openDeepLink({ moduleKey: mod, reference: '', source: 'Dashboard Quick Action' })}>
+                  {label}
+                </ErpButton>
+              ))}
+            </div>
+          </section>
+
           <section className="erp-card p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-bold">
@@ -258,6 +294,31 @@ export function DashboardPage() {
               </div>
             )}
           </section>
+
+          {((dashboardQuery.data?.topCustomers?.length ?? 0) > 0 || (dashboardQuery.data?.ageing?.length ?? 0) > 0) ? (
+            <section className="erp-card p-4 grid grid-cols-1 md:grid-cols-2 gap-4 lg:col-span-2">
+              <div className="space-y-2">
+                <div className="font-bold text-sm">Top Customers</div>
+                {(dashboardQuery.data?.topCustomers ?? []).length === 0 ? (
+                  <p className="text-xs erp-fg-neutral m-0">No data returned.</p>
+                ) : (
+                  (dashboardQuery.data?.topCustomers ?? []).slice(0, 6).map((c, i) => (
+                    <div key={`${c}-${i}`} className="erp-card p-2 text-xs">{c}</div>
+                  ))
+                )}
+              </div>
+              <div className="space-y-2">
+                <div className="font-bold text-sm">Receivables Aging Summary</div>
+                {(dashboardQuery.data?.ageing ?? []).length === 0 ? (
+                  <p className="text-xs erp-fg-neutral m-0">No data returned.</p>
+                ) : (
+                  (dashboardQuery.data?.ageing ?? []).slice(0, 6).map((a, i) => (
+                    <div key={`${a}-${i}`} className="erp-card p-2 text-xs">{a}</div>
+                  ))
+                )}
+              </div>
+            </section>
+          ) : null}
         </>
       }
     />

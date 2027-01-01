@@ -135,8 +135,10 @@ export function EmailPanel({ values, draft, setField, saveImmediate }: SettingsP
   });
 
   const testDeptMut = useMutation({
-    mutationFn: async (recipient: string) => apiRequest('/api/authority/email/test', { method: 'POST', body: { recipient } }),
-    onSuccess: (_, recipient) => pushToast({ tone: 'success', title: 'Department Connection Test Sent', body: recipient }),
+    mutationFn: async (recipient: string) =>
+      apiRequest('/api/authority/email/test', { method: 'POST', body: { recipient, profile: activeDept } }),
+    onSuccess: (_, recipient) =>
+      pushToast({ tone: 'success', title: `${activeDeptMeta.label} Connection Test Sent`, body: recipient }),
     onError: (err) => pushToast({ tone: 'danger', title: 'Connection Test Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 

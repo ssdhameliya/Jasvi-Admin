@@ -341,7 +341,24 @@ export function LoginPage({
         }
         setOtpErr(res.message ?? 'Invalid or expired verification code.');
       } catch (ex) {
-        setOtpErr(ex instanceof ErpApiError ? ex.message : 'MFA verification failed.');
+        const detail = ex instanceof ErpApiError ? ex.message : 'MFA verification failed.';
+        const lower = detail.toLowerCase();
+        if (lower.includes('locked') || lower.includes('too many')) {
+          const ticketId = ex instanceof ErpApiError ? ex.outcome.incidentTicketId ?? null : null;
+          const token = ex instanceof ErpApiError ? ex.outcome.lockStatusToken ?? null : null;
+          setMfaChallengeId(null);
+          setLockout({
+            ticketId,
+            token,
+            unlocked: false,
+            forcePasswordChange: false,
+            statusText: ticketId
+              ? 'Live Sentinel: Checking unlock status every 10s…'
+              : 'Ready for Forgot Password recovery (also monitoring for administrator unlock)…',
+          });
+          setMessage({ text: detail, tone: 'error' });
+        }
+        setOtpErr(detail);
       } finally {
         setSubmitting(false);
       }
@@ -431,12 +448,16 @@ export function LoginPage({
       const detail = ex instanceof ErpApiError ? ex.message : 'Unable to reach backend server.';
       const lower = detail.toLowerCase();
       if (lower.includes('locked') || lower.includes('too many sign-in')) {
+        const ticketId = ex instanceof ErpApiError ? ex.outcome.incidentTicketId ?? null : null;
+        const token = ex instanceof ErpApiError ? ex.outcome.lockStatusToken ?? null : null;
         setLockout({
-          ticketId: null,
-          token: null,
+          ticketId,
+          token,
           unlocked: false,
           forcePasswordChange: false,
-          statusText: 'Ready for Forgot Password recovery (also monitoring for administrator unlock)…',
+          statusText: ticketId
+            ? 'Live Sentinel: Checking unlock status every 10s…'
+            : 'Ready for Forgot Password recovery (also monitoring for administrator unlock)…',
         });
       }
       setPasswordErr(lower.includes('password') || lower.includes('locked') || lower.includes('attempt') ? detail : null);
@@ -458,13 +479,13 @@ export function LoginPage({
               setView('login');
               setMessage({ text: 'Password updated successfully. Sign in with your new password.', tone: 'success' });
             }}
-            onLockout={(id, detail, ticketId) => {
+            onLockout={(id, detail, ticketId, token) => {
               setIdentity(id);
               setPassword('');
               setView('login');
               setLockout({
                 ticketId: ticketId ?? null,
-                token: null,
+                token: token ?? null,
                 unlocked: false,
                 forcePasswordChange: false,
                 statusText: 'Live Sentinel: Checking unlock status every 10s…',
