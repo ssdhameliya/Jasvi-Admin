@@ -15,7 +15,7 @@ import { useToast } from '../../../components/erp/ToastProvider';
 import { apiRequest } from '../../../core/api/httpClient';
 import { useAuth } from '../../../core/auth/permissions';
 import { useReferenceFormats } from '../../../core/lookups/useLookups';
-import { useWorkspaceTabs } from '../../../core/navigation/workspaceTabs';
+import { useDeepLink } from '../../../core/navigation/deepLinkRouter';
 import { MakerCheckerPanel } from './MakerCheckerPanel';
 import { formatBytes, getVal, isBool, type SettingsPanelProps } from './types';
 
@@ -134,7 +134,7 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
   const { pushToast } = useToast();
   const { isAdmin, isSuperAdmin } = useAuth();
   const qc = useQueryClient();
-  const { openTab } = useWorkspaceTabs();
+  const { openDeepLink } = useDeepLink();
   const refFormatsQ = useReferenceFormats();
   const [fullMatrixOpen, setFullMatrixOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
@@ -387,7 +387,7 @@ export function SecurityPanel({ values, draft, setField, saveImmediate }: Settin
               roleVariant="primary"
               size="sm"
               icon="makerChecker"
-              onClick={() => openTab({ id: 'maker-checker', title: 'Maker / Checker Inbox', icon: 'makerChecker', route: 'maker-checker' })}
+              onClick={() => openDeepLink({ moduleKey: 'APPROVAL', reference: '', source: 'Settings Security' })}
             >
               Approval Inbox
             </ErpButton>

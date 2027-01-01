@@ -88,6 +88,7 @@ export function resolveDeepLinkTarget(input: {
 
   let view: DeepLinkView | null = null;
   let canonical = rawMod;
+  let resolvedAction: 'VIEW' | 'EDIT' | 'APPROVE' | 'PAYMENT' = input.action ?? 'VIEW';
 
   if (rawMod === 'SALE_EDITOR') {
     view = 'sale-editor';
@@ -95,9 +96,31 @@ export function resolveDeepLinkTarget(input: {
   } else if (rawMod === 'PURCHASE_EDITOR') {
     view = 'purchase-editor';
     canonical = 'PURCHASE_EDITOR';
+  } else if (
+    rawMod === 'PAYMENT_RECEIPT' ||
+    rawMod === 'SALES_PAYMENT' ||
+    rawMod === 'PURCHASE_PAYMENT' ||
+    rawMod === 'PAYMENT' ||
+    rawMod === 'SETTLEMENT' ||
+    rawMod === 'RECEIPT' ||
+    fxml.includes('recordpayment') ||
+    fxml.includes('purchasepayment') ||
+    fxml.includes('paymenthistory') ||
+    upperRef.startsWith('PAY-') ||
+    upperRef.startsWith('PAY/') ||
+    upperRef.startsWith('RCP/') ||
+    upperRef.startsWith('REC/') ||
+    upperRef.startsWith('SPAY') ||
+    upperRef.startsWith('PPAY')
+  ) {
+    view = 'settlements';
+    const isPurchasePay = rawMod.includes('PURCH') || fxml.includes('purchasepayment') || upperRef.startsWith('PPAY');
+    canonical = isPurchasePay ? 'PURCHASE_PAYMENT' : 'PAYMENT_RECEIPT';
+    resolvedAction = 'PAYMENT';
   } else if (upperRef.startsWith('PRF')) {
     view = rawMod.includes('PURCH') || fxml.includes('purchase') ? 'purchases' : 'sales';
     canonical = view === 'purchases' ? 'PURCHASE' : 'SALE';
+    resolvedAction = 'PAYMENT';
   } else if (upperRef.startsWith('JV') || upperRef.startsWith('JRN') || rawMod === 'JOURNAL_ENTRY' || rawMod === 'JOURNAL') {
     view = 'finance';
     canonical = 'JOURNAL';
@@ -236,9 +259,6 @@ export function resolveDeepLinkTarget(input: {
   } else if (rawMod.includes('COMMUNICAT') || fxml.includes('communicationcenter')) {
     view = 'communications';
     canonical = 'COMMUNICATION';
-  } else if (rawMod.includes('REPORT') || fxml.includes('reports.fxml') || fxml.includes('reportviewer')) {
-    view = 'reports';
-    canonical = 'REPORT';
   } else if (rawMod.includes('MASTER') || fxml.includes('masterdata')) {
     view = 'masters';
     canonical = 'MASTER';
@@ -260,7 +280,7 @@ export function resolveDeepLinkTarget(input: {
     moduleKey: canonical || 'RECORD',
     reference: ref,
     recordId: input.recordId ?? null,
-    action: input.action ?? 'VIEW',
+    action: resolvedAction,
     source: input.source ?? 'DeepLink',
     nonce: Date.now() + Math.random(),
   };

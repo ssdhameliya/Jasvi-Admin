@@ -1067,4 +1067,41 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(dt).toContain('erp-th-inner');
     expect(dt).toContain('erp-th-icon');
   });
+
+  it('Workspace tab bar removed cleanly and all Payment / Record deep-links match Desktop', () => {
+    const shell = readSrc('components/layout/AppShell.tsx');
+    expect(shell).not.toContain('erp-tabbar');
+    expect(shell).not.toContain('useWorkspaceTabs');
+    const app = readSrc('App.tsx');
+    expect(app).not.toContain('WorkspaceTabsProvider');
+    const css = readSrc('styles/dialogs.css');
+    expect(css).toContain('grid-template-rows: 3.35rem 1fr 2rem;');
+    expect(css).not.toContain('.erp-tabbar');
+
+    expect(resolveDeepLinkTarget({ moduleKey: 'PAYMENT_RECEIPT', reference: 'PAY-101' })?.view).toBe('settlements');
+    expect(resolveDeepLinkTarget({ moduleKey: 'PURCHASE_PAYMENT', reference: 'PAY-202' })?.view).toBe('settlements');
+    expect(resolveDeepLinkTarget({ reference: 'PAY-303' })?.view).toBe('settlements');
+    expect(resolveDeepLinkTarget({ reference: 'RCP/2027/001' })?.view).toBe('settlements');
+    expect(resolveDeepLinkTarget({ reference: 'PPAY-9' })?.moduleKey).toBe('PURCHASE_PAYMENT');
+    expect(resolveDeepLinkTarget({ reference: 'PRF-100', moduleKey: 'SALE' })?.action).toBe('PAYMENT');
+    expect(resolveDeepLinkTarget({ reference: 'PRF-100', moduleKey: 'PURCHASE' })?.action).toBe('PAYMENT');
+    expect(resolveDeepLinkTarget({ reference: 'JV-0042' })?.view).toBe('finance');
+    expect(resolveDeepLinkTarget({ reference: 'IN/01-01-2027/0001' })?.view).toBe('sales');
+    expect(resolveDeepLinkTarget({ reference: 'PU/01-01-2027/0001' })?.view).toBe('purchases');
+    expect(resolveDeepLinkTarget({ reference: 'QT/01-01-2027/0001' })?.view).toBe('quotations');
+    expect(resolveDeepLinkTarget({ reference: 'SR/01-01-2027/0001' })?.view).toBe('sales-returns');
+    expect(resolveDeepLinkTarget({ reference: 'PR/01-01-2027/0001' })?.view).toBe('purchase-returns');
+    expect(resolveDeepLinkTarget({ reference: 'CN/01-01-2027/0001' })?.view).toBe('credit-notes');
+    expect(resolveDeepLinkTarget({ reference: 'DN/01-01-2027/0001' })?.view).toBe('debit-notes');
+    expect(resolveDeepLinkTarget({ reference: 'ENQ-001' })?.view).toBe('enquiries');
+
+    const sd = readSrc('features/sales/components/SalesDialogs.tsx');
+    expect(sd).not.toContain('else previewPaymentEmailHtml(p);');
+    expect(readSrc('features/settings/panels/SecurityPanel.tsx')).toContain("openDeepLink({ moduleKey: 'APPROVAL'");
+    expect(readSrc('features/finance/components/AgingSettlementsView.tsx')).toContain("consumeForView('settlements')");
+    expect(readSrc('features/governance/GovernancePage.tsx')).toContain("consumeForView('audit-trail')");
+    expect(readSrc('features/inventory/InventoryGodownPage.tsx')).toContain("consumeForView('inventory')");
+    expect(readSrc('features/masters/MasterDataPage.tsx')).toContain("consumeForView('masters')");
+    expect(readSrc('features/reports/ReportsPage.tsx')).toContain("consumeForView('reports')");
+  });
 });

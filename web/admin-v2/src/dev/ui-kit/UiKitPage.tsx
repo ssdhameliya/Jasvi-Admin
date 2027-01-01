@@ -42,7 +42,6 @@ import { triggerCsvDownload } from '../../core/export/exportCsv';
 import { handleWorkflowEnterKey, SHORTCUT_CATALOG } from '../../core/keyboard/shortcuts';
 import { indianRupeesInWords } from '../../core/math/amountInWords';
 import { calculateDocumentTotals } from '../../core/math/calculationEngine';
-import { useWorkspaceTabs } from '../../core/navigation/workspaceTabs';
 import { useTheme } from '../../core/ui/ThemeProvider';
 
 /** Showcase-only sandbox fixtures (isolated inside src/dev/ui-kit — NEVER imported in src/features/) */
@@ -75,7 +74,6 @@ export function UiKitPage({
 }) {
   const { theme, toggleTheme } = useTheme();
   const { pushToast } = useToast();
-  const { setTabDirty } = useWorkspaceTabs();
 
   const [preset, setPreset] = useState<QuickDatePreset>('30D');
   const [chips, setChips] = useState([
@@ -192,7 +190,6 @@ export function UiKitPage({
           <ErpButton roleVariant="comms" size="sm" icon="activity" onClick={() => { setLiveStage(1); setLiveOpOpen(true); }}>3-Stage Modal</ErpButton>
           <ErpButton roleVariant="secondary" size="sm" icon="audit" onClick={() => setAuditOpen(true)}>Audit Drawer</ErpButton>
           <ErpButton roleVariant="secondary" size="sm" icon="key" onClick={() => setShortcutOpen(true)}>Shortcuts (F1)</ErpButton>
-          <ErpButton roleVariant="warning" size="sm" icon="warning" onClick={() => setTabDirty('ui-kit', true)}>Mark Tab Dirty</ErpButton>
           <ErpButton roleVariant="primary" size="sm" onClick={toggleTheme}>Switch to {theme === 'light' ? 'Dark' : 'Light'}</ErpButton>
         </div>
       </div>

@@ -184,6 +184,10 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
   useEffect(() => {
     const target = consumeForView('purchases');
     if (!target) return;
+    if (target.reference && (target.action === 'PAYMENT' || target.reference.toUpperCase().startsWith('PRF'))) {
+      openDeepLink({ moduleKey: 'PURCHASE_PAYMENT', reference: target.reference, action: 'PAYMENT', source: target.source || 'Purchase Register' });
+      return;
+    }
     if (target.reference) {
       setPreset('ALL');
       setFromDate('');
@@ -871,8 +875,10 @@ export function PurchasesRegisterPage({ onOpenEditor }: { onOpenEditor: (purchas
                                         openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: ref, recordId: lk.statementTransactionId, source: 'Purchase Linkages' });
                                       } else if (lk.financeVoucherNo) {
                                         openDeepLink({ moduleKey: lk.financeVoucherNo.startsWith('JV') ? 'JOURNAL' : 'BANK_ENTRY', reference: lk.financeVoucherNo, source: 'Purchase Linkages' });
+                                      } else if (lk.paymentReference) {
+                                        openDeepLink({ moduleKey: 'PURCHASE_PAYMENT', reference: lk.paymentReference, action: 'PAYMENT', source: 'Purchase Linkages' });
                                       } else {
-                                        pushToast({ tone: 'info', title: 'Manual / Direct Entry', body: `${ref} is not tied to an imported bank statement line.` });
+                                        openDeepLink({ moduleKey: 'PURCHASE_PAYMENT', reference: ref, action: 'PAYMENT', source: 'Purchase Linkages' });
                                       }
                                     }}
                                   >

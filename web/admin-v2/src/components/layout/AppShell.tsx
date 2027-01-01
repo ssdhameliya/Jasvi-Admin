@@ -19,7 +19,6 @@ import {
   ShieldCheck,
   Sun,
   Wrench,
-  X,
 } from 'lucide-react';
 import { useTheme } from '../../core/ui/ThemeProvider';
 import { useSettings } from '../../core/settings/settingsStore';
@@ -29,7 +28,6 @@ import {
   clampBackgroundOpacity,
   loadCachedBrandSnapshot,
 } from '../../core/auth/authBranding';
-import { useWorkspaceTabs } from '../../core/navigation/workspaceTabs';
 import { formatBusinessDateTime } from '../../core/clock/businessClock';
 import { getIconEntry, type IconKey } from '../../core/ui/iconRegistry';
 import { ErpButton } from '../erp/ErpControls';
@@ -96,7 +94,6 @@ export function AppShell({
 }) {
   const { theme, toggleTheme } = useTheme();
   const { state: settings } = useSettings();
-  const { tabs, activeId, activateTab, closeTab } = useWorkspaceTabs();
 
   const [sidebarVisible, setSidebarVisible] = useState<boolean>(() => {
     try {
@@ -453,35 +450,6 @@ export function AppShell({
           ) : null}
         </div>
       </header>
-
-      <div className="erp-tabbar" role="tablist" aria-label="Workspace tabs">
-        {tabs.map((tab) => {
-          const Icon = getIconEntry(tab.icon).icon;
-          return (
-            <div key={tab.id} className="erp-workspace-tab" data-active={tab.id === activeId} role="tab" aria-selected={tab.id === activeId}>
-              <button
-                type="button"
-                className="erp-workspace-tab-btn"
-                onClick={() => activateTab(tab.id)}
-              >
-                <Icon size={13} aria-hidden="true" />
-                <span>{tab.title}</span>
-                {tab.dirty ? <span className="erp-fg-warning">●</span> : null}
-              </button>
-              {tab.closable !== false ? (
-                <button
-                  type="button"
-                  aria-label={`Close ${tab.title}`}
-                  className="erp-chip-close"
-                  onClick={() => closeTab(tab.id)}
-                >
-                  <X size={12} />
-                </button>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
 
       <main ref={mainRef} className="erp-main">
         {showWorkspaceBg ? (

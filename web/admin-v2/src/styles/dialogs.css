@@ -244,7 +244,7 @@
 /* App Shell */
 .erp-shell {
   display: grid;
-  grid-template-rows: 3.35rem auto 1fr 2rem;
+  grid-template-rows: 3.35rem 1fr 2rem;
   grid-template-columns: 15.5rem 1fr;
   height: 100vh;
   overflow: hidden;
@@ -391,39 +391,6 @@
   padding: 0 1rem;
   background: var(--bg-topbar);
   border-bottom: 1px solid var(--border-subtle);
-}
-
-.erp-tabbar {
-  grid-column: 2;
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.35rem 0.75rem 0;
-  background: var(--bg-surface-muted);
-  border-bottom: 1px solid var(--border-subtle);
-  overflow-x: auto;
-}
-
-.erp-workspace-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.38rem 0.7rem;
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
-  border: 1px solid transparent;
-  border-bottom: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 0.78rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.erp-workspace-tab[data-active='true'] {
-  background: var(--bg-app);
-  color: var(--text-primary);
-  border-color: var(--border-subtle);
 }
 
 .erp-main {
@@ -1041,18 +1008,6 @@
   align-items: center;
   gap: 0.35rem;
   flex-shrink: 0;
-}
-
-.erp-workspace-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  padding: 0;
 }
 
 /* KpiCardRow.tsx */

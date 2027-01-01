@@ -62,7 +62,15 @@ export function InventoryGodownPage() {
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { hasPermission } = useAuth();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
+
+  useEffect(() => {
+    const dl = consumeForView('inventory');
+    if (!dl?.reference) return;
+    setSearch(dl.reference);
+    setDebouncedSearch(dl.reference);
+    setPage(1);
+  }, [pending, consumeForView]);
 
   const canCreate = hasPermission('INVENTORY.CREATE');
   const canEdit = hasPermission('INVENTORY.EDIT');

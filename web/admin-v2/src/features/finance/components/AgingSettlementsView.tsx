@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../../components/erp/ActionMenu';
@@ -288,6 +288,21 @@ export function SettlementsView() {
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { state: settings } = useSettings();
+  const { pending, consumeForView } = useDeepLink();
+
+  useEffect(() => {
+    const dl = consumeForView('settlements');
+    if (!dl) return;
+    setSubTab('HISTORY');
+    const mod = (dl.moduleKey ?? '').toUpperCase();
+    const refUp = (dl.reference ?? '').toUpperCase();
+    if (mod.includes('PURCH') || refUp.startsWith('PPAY')) {
+      setSettleType('PURCHASE');
+    } else {
+      setSettleType('SALE');
+    }
+    if (dl.reference) setSearch(dl.reference);
+  }, [pending, consumeForView]);
   const modesQ = useLookupValues('PAYMENT_MODE');
   const bankLookupsQ = useQuery({
     queryKey: ['master', 'lookups', 'BANK_ACCOUNT'],

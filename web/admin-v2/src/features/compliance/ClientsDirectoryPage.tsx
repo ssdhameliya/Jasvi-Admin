@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ActionMenu } from '../../components/erp/ActionMenu';
 import {
@@ -132,11 +132,17 @@ export function ClientsDirectoryPage() {
   const { confirm } = useAppDialog();
   const qc = useQueryClient();
   const { isAdmin, hasPermission } = useAuth();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
   const canEdit = isAdmin || hasPermission('TALLY.CREATE') || hasPermission('TALLY.EDIT');
   const canDelete = isAdmin || hasPermission('TALLY.DELETE') || hasPermission('TALLY.EDIT');
 
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    const dl = consumeForView('clients-directory');
+    if (!dl?.reference) return;
+    setSearch(dl.reference);
+  }, [pending, consumeForView]);
   const [modalOpen, setModalOpen] = useState(false);
   const [draft, setDraft] = useState<ClientProfileDraft>(EMPTY_DRAFT);
   const [inspectRow, setInspectRow] = useState<ClientDirectoryRowDto | null>(null);
