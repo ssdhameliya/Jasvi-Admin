@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useDeepLink } from '../../../core/navigation/deepLinkRouter';
 import { useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ErpButton, ErpDatePicker, ErpInput, ErpSelect, StatusBadge } from '../../../components/erp/ErpControls';
@@ -44,7 +45,15 @@ export function FinancialStatementsView() {
   const [drillCategory, setDrillCategory] = useState<string | null>(null);
   const { state: settings } = useSettings();
   const { isAdmin, hasPermission } = useAuth();
+  const { pending, consumeForView } = useDeepLink();
   const canExport = isAdmin || hasPermission('FINANCIAL_STATEMENTS.EXPORT');
+
+  useEffect(() => {
+    const dl = consumeForView('financial-statements');
+    if (!dl?.reference) return;
+    setPnlSearch(dl.reference);
+    setBsSearch(dl.reference);
+  }, [pending, consumeForView]);
 
   const threeTierQ = useQuery({
     queryKey: ['fin', 'three-tier', fromDate, toDate, engine, comparePrior],

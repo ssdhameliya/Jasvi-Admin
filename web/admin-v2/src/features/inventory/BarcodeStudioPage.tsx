@@ -1,4 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu } from '../../components/erp/ActionMenu';
@@ -39,8 +40,15 @@ export function BarcodeStudioPage() {
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { isAdmin, hasPermission } = useAuth();
+  const { pending, consumeForView } = useDeepLink();
   const canPrint = isAdmin || hasPermission('BARCODE.PRINT') || hasPermission('BARCODE.VIEW');
   const canDesign = isAdmin || hasPermission('BARCODE.DESIGN') || hasPermission('BARCODE.EDIT');
+
+  useEffect(() => {
+    const dl = consumeForView('barcode');
+    if (!dl?.reference) return;
+    setSearch(dl.reference);
+  }, [pending, consumeForView]);
 
   const salesPickerQ = useQuery({
     queryKey: ['barcode', 'order-picker', 'sales'],
@@ -139,7 +147,7 @@ export function BarcodeStudioPage() {
       { id: 'match', header: 'Matched Item / Order', cell: ({ row }) => row.original.referenceNo || row.original.itemName || row.original.itemCode || '—' },
       { accessorKey: 'scannedBy', header: 'User', cell: ({ row }) => row.original.scannedBy || '—' },
     ],
-    [canPrint, canDesign]
+    []
   );
 
   return (

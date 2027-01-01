@@ -254,7 +254,7 @@ export function SalesRegisterPage({
     queryFn: async ({ signal }) => (await apiRequest<SalePageDto>(queryUrl, { signal })).data,
   });
 
-  const rows = salesQuery.data?.rows ?? [];
+  const rows = useMemo(() => salesQuery.data?.rows ?? [], [salesQuery.data?.rows]);
   const invoiceListCsv = useMemo(() => rows.map((r) => r.invoiceNo).filter(Boolean).join(','), [rows]);
 
   const pageSettlementsQ = useQuery({

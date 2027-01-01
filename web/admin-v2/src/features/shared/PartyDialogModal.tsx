@@ -27,6 +27,7 @@ interface GstPortalProfileDto {
   isValid?: boolean;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function normalizeAndValidatePhone(raw: string): { normalized: string; error: string | null } {
   const trimmed = raw.trim();
   if (!trimmed) return { normalized: '', error: 'Phone / Mobile is required.' };

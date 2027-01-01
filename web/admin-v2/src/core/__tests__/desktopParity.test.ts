@@ -1103,5 +1103,11 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(readSrc('features/inventory/InventoryGodownPage.tsx')).toContain("consumeForView('inventory')");
     expect(readSrc('features/masters/MasterDataPage.tsx')).toContain("consumeForView('masters')");
     expect(readSrc('features/reports/ReportsPage.tsx')).toContain("consumeForView('reports')");
+    expect(readSrc('features/superadmin/SuperAdminPage.tsx')).toContain("consumeForView('superadmin')");
+    expect(readSrc('features/banking/components/BankExpenseReconView.tsx')).toContain("consumeForView('recon-supplier')");
+    expect(readSrc('features/banking/components/BankStatementView.tsx')).toContain("consumeForView('bank-brs')");
+    expect(readSrc('features/finance/components/AgingSettlementsView.tsx')).toContain("consumeForView('aging-analysis')");
+    expect(readSrc('features/finance/components/FinancialStatementsView.tsx')).toContain("consumeForView('financial-statements')");
+    expect(readSrc('features/inventory/BarcodeStudioPage.tsx')).toContain("consumeForView('barcode')");
   });
 });

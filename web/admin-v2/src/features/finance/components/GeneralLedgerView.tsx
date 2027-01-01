@@ -659,7 +659,6 @@ export function GeneralLedgerView() {
       ),
       meta: { align: 'center' },
     },
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   ], [costCenters]);
 
   const totalAssets = Number(bsQ.data?.totalAssets ?? 0);

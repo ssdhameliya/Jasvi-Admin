@@ -108,7 +108,6 @@ export function EnquiriesPage() {
     setQ(target.reference);
     setDebouncedQ(target.reference);
     setPage(1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consumeForView]);
 
   const { pushToast } = useToast();

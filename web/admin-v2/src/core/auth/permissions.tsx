@@ -123,12 +123,14 @@ export function AuthProvider({ session, children }: { session: AuthSession | nul
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used within AuthProvider');
   return ctx;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAccess(options: { permission?: string; flag?: string }): boolean {
   const { hasPermission } = useAuth();
   const { isFlagEnabled } = useSettings();

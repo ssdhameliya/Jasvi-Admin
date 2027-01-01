@@ -631,7 +631,7 @@ export function SmartRulesManagerModal({
     onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const allRules = rulesQ.data ?? [];
+  const allRules = useMemo(() => rulesQ.data ?? [], [rulesQ.data]);
   const filteredRules = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return allRules;

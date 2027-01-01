@@ -73,6 +73,7 @@ export interface DeepLinkTarget {
  * Resolves moduleKey / targetFxml / reference prefix (PRF, JV, IN/, QT/, SR/, CN/, ENQ/, etc.)
  * into the exact target screen + filter reference.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function resolveDeepLinkTarget(input: {
   moduleKey?: string;
   targetFxml?: string;
@@ -286,6 +287,7 @@ export function resolveDeepLinkTarget(input: {
   };
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function writeHashRoute(view: DeepLinkView, ref?: string, id?: number | string | null): void {
   if (typeof window === 'undefined') return;
   const params = new URLSearchParams();
@@ -298,6 +300,7 @@ export function writeHashRoute(view: DeepLinkView, ref?: string, id?: number | s
   }
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function parseHashRoute(): { view: DeepLinkView | null; ref: string; id: string | null } {
   if (typeof window === 'undefined') return { view: null, ref: '', id: null };
   const raw = window.location.hash.replace(/^#/, '').trim();
@@ -381,6 +384,7 @@ export function DeepLinkProvider({
   return <DeepLinkContext.Provider value={value}>{children}</DeepLinkContext.Provider>;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useDeepLink(): DeepLinkContextValue {
   const ctx = useContext(DeepLinkContext);
   if (!ctx) {

@@ -1592,7 +1592,15 @@ export function ReconSupplierView() {
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { hasPermission } = useAuth();
+  const { pending, consumeForView } = useDeepLink();
   const { state: settings } = useSettings();
+
+  useEffect(() => {
+    const dl = consumeForView('recon-supplier');
+    if (!dl?.reference) return;
+    setSearchInput(dl.reference);
+    setPage(1);
+  }, [pending, consumeForView]);
 
   const canCreate = hasPermission('RECON_SUPPLIER.CREATE');
   const canEdit = hasPermission('RECON_SUPPLIER.EDIT');
@@ -1666,7 +1674,7 @@ export function ReconSupplierView() {
     onError: (err) => pushToast({ tone: 'danger', title: 'Delete Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
-  const rows = supQ.data ?? [];
+  const rows = useMemo(() => supQ.data ?? [], [supQ.data]);
   const totalRecs = rows.reduce((s, r) => s + Number(r.reconCount ?? 0), 0);
   const pagedRows = useMemo(() => rows.slice((page - 1) * pageSize, page * pageSize), [rows, page, pageSize]);
 
