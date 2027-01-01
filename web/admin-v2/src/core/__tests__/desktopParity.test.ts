@@ -5,6 +5,7 @@ import { resolveDeepLinkTarget } from '../navigation/deepLinkRouter';
 import { buildExecutiveEmailHtml } from '../comms/templateEngine';
 import { filterSelectOptions } from '../../components/erp/SearchableSelect';
 import { buildBrandedRegisterPdfHtml } from '../export/exportRegister';
+import { normalizeLicensePlans } from '../auth/authApi';
 
 const readSrc = (rel: string) => readFileSync(resolve(process.cwd(), 'src', rel), 'utf8');
 
@@ -1001,5 +1002,48 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(comp).toContain('Export GST Portal JSON');
     expect(comp).toContain('Export Tally Excel');
     expect(comp).not.toContain('window.confirm');
+  });
+
+  it('LicenseActivationModal & DashboardPage match 1:1 Jasvi-Desktop FXML/DTO parity', () => {
+    const plans = normalizeLicensePlans([
+      { plan_code: 'SILVER_1Y', display_name: 'Silver Starter', tier: 'SILVER', price_inr: 2500, validity_days: 365, is_active: true },
+      { plan_code: 'OLD', display_name: 'Hidden Plan', tier: 'GOLD', price_inr: 1000, validity_days: 365, is_active: false },
+      { code: 'GOLD_1Y', name: 'Gold Standard', tier: 'GOLD', annualFee: 3500, validityDays: 365 },
+    ]);
+    expect(plans).toHaveLength(2);
+    expect(plans[0]?.displayName).toBe('Silver Starter');
+    expect(plans[0]?.priceInr).toBe(2500);
+    expect(plans[1]?.displayName).toBe('Gold Standard');
+
+    const authDlg = readSrc('features/auth/AuthDialogs.tsx');
+    expect(authDlg).toContain('Subscription & Machine Activation');
+    expect(authDlg).toContain('Enterprise Licensing');
+    expect(authDlg).toContain('normalizeLicensePlans');
+    expect(authDlg).toContain('Register Online');
+    expect(authDlg).toContain('Standard Core ERP Modules');
+    expect(authDlg).toContain('Browse License File...');
+    expect(authDlg).toContain('Apply & Activate License');
+    expect(authDlg).toContain('totalWithGst');
+
+    const dash = readSrc('features/dashboard/DashboardPage.tsx');
+    expect(dash).toContain('Overview of your business at a glance');
+    expect(dash).toContain('erp-dashboard-kpi6');
+    expect(dash).toContain('erp-dashboard-kpi4');
+    expect(dash).toContain('Active Sales');
+    expect(dash).toContain('Active Purchases');
+    expect(dash).toContain('Cash Position');
+    expect(dash).toContain('Low Stock');
+    expect(dash).toContain('Catalog Items');
+    expect(dash).toContain('Sales Invoices');
+    expect(dash).toContain('Purchase Invoices');
+    expect(dash).toContain('New Sale F9');
+    expect(dash).toContain('New Quotation F3');
+    expect(dash).toContain('Bank Entry F7');
+    expect(dash).toContain('Expense Entry F8');
+    expect(dash).toContain('Open Reminder Center');
+    expect(dash).toContain('Receivables Ageing');
+    expect(dash).toContain('Top Customers');
+    expect(dash).toContain('Recent Activities');
+    expect(dash).toContain('?period=');
   });
 });

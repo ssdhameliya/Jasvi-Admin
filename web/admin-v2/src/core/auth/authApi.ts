@@ -171,7 +171,7 @@ export interface LicenseStatusDto {
   isWriteAllowed?: boolean;
   writeAllowed?: boolean;
   message?: string;
-  features?: string;
+  features?: string | string[];
 }
 
 /** Exact server shape: List<AuthDtos.EffectivePermission> */
@@ -583,13 +583,54 @@ export async function refreshLicenseFromCloud(): Promise<Record<string, unknown>
 
 export interface LicensePlanDto {
   code?: string;
+  plan_code?: string;
   tier?: string;
+  tier_code?: string;
   name?: string;
+  plan_name?: string;
   displayName?: string;
+  display_name?: string;
   annualFee?: number;
+  annual_fee?: number;
+  price_inr?: number;
   maxUsers?: number;
+  max_users?: number;
   validityDays?: number;
+  validity_days?: number;
+  is_active?: boolean | number;
   description?: string;
+}
+
+export interface NormalizedLicensePlan {
+  code: string;
+  tier: string;
+  displayName: string;
+  priceInr: number;
+  validityDays: number;
+  maxUsers?: number;
+}
+
+/** 1:1 parity with Jasvi-Desktop LicenseRenewalDialogController.parseCatalogPlans */
+export function normalizeLicensePlans(rawPlans?: readonly LicensePlanDto[] | null): NormalizedLicensePlan[] {
+  if (!Array.isArray(rawPlans)) return [];
+  const out: NormalizedLicensePlan[] = [];
+  for (const m of rawPlans) {
+    if (!m || typeof m !== 'object') continue;
+    if (m.is_active === false || m.is_active === 0) continue;
+    const tier = String(m.tier ?? m.tier_code ?? 'GOLD').trim() || 'GOLD';
+    const code = String(m.plan_code ?? m.code ?? tier).trim() || tier;
+    const displayName = String(m.display_name ?? m.displayName ?? m.plan_name ?? m.name ?? code).trim() || code;
+    const priceRaw = Number(m.price_inr ?? m.annual_fee ?? m.annualFee ?? 0);
+    const priceInr = Number.isFinite(priceRaw) && priceRaw > 0 ? priceRaw : 0;
+    const daysRaw = Math.round(Number(m.validity_days ?? m.validityDays ?? 365));
+    const validityDays = Number.isFinite(daysRaw) && daysRaw > 0 ? daysRaw : 365;
+    const seatsRaw = m.max_users ?? m.maxUsers;
+    const maxUsers = typeof seatsRaw === 'number' && Number.isFinite(seatsRaw) && seatsRaw > 0 ? seatsRaw : undefined;
+    if (priceInr > 0) {
+      out.push({ code, tier, displayName, priceInr, validityDays, maxUsers });
+    }
+  }
+  return out;
 }
 
 export interface LicenseCatalogDto {

@@ -1,5 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ErpButton, ErpInput, ErpSelect, ErpTextarea, FormField, StatusBadge } from '../../components/erp/ErpControls';
+import {
+  ErpButton,
+  ErpFileButton,
+  ErpIcon,
+  ErpInput,
+  ErpSelect,
+  ErpTextarea,
+  FormField,
+  StatusBadge,
+} from '../../components/erp/ErpControls';
 import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { ErpApiError } from '../../core/api/errorMapper';
@@ -11,6 +20,7 @@ import {
   completeLoginMfaRecovery,
   fetchLicenseCatalog,
   fetchLicenseUpiPayload,
+  normalizeLicensePlans,
   refreshLicenseFromCloud,
   requestLoginMfaRecovery,
   sendPreAuthAiChat,
@@ -22,7 +32,8 @@ import {
   type LoginResponseDto,
 } from '../../core/auth/authApi';
 import { loadCachedBrandSnapshot } from '../../core/auth/authBranding';
-import { formatBusinessDate, formatInr } from '../../core/clock/businessClock';
+import { formatBusinessDate } from '../../core/clock/businessClock';
+import { useSettings } from '../../core/settings/settingsStore';
 import { QrCodePreview } from './AuthShell';
 
 export function MfaEnrollmentModal({
@@ -438,6 +449,7 @@ export function LicenseActivationModal({
   onRefreshed: () => void;
   onClose: () => void;
 }) {
+  const { state: settingsState, getSetting } = useSettings();
   const [licenseKey, setLicenseKey] = useState('');
   const [selectedFileName, setSelectedFileName] = useState('No file selected');
   const [catalog, setCatalog] = useState<LicenseCatalogDto | null>(null);
@@ -453,22 +465,49 @@ export function LicenseActivationModal({
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const plans = catalog?.plans ?? [];
-  const activePlan =
-    plans.find((p, idx) => String(p.code ?? p.tier ?? idx) === selectedPlanKey) ?? plans[0] ?? null;
-  const planAmount = Number(activePlan?.annualFee ?? 0) > 0 ? Number(activePlan?.annualFee).toFixed(2) : '';
-  const machineId = license?.machineId ?? license?.currentMachineId ?? '';
-  const companyCode = license?.companyCode ?? '';
+  const plans = normalizeLicensePlans(catalog?.plans);
+  const activePlan = plans.find((p) => p.code === selectedPlanKey) ?? plans[0] ?? null;
+  const gstRateRaw = Number(catalog?.gstRate ?? 18);
+  const gstRatePercent = Number.isFinite(gstRateRaw) && gstRateRaw >= 0 ? gstRateRaw : 18;
+  const basePriceInr = activePlan?.priceInr ?? 0;
+  const totalWithGst = basePriceInr > 0 ? basePriceInr * (1 + gstRatePercent / 100) : 0;
+  const planAmount = totalWithGst > 0 ? totalWithGst.toFixed(2) : '';
+
+  const machineId = license?.machineId || license?.currentMachineId || '';
+  const companyCode = license?.companyCode || '';
+  const isRedacted = Boolean(license && !license.companyName && !machineId && !license.validUntil);
+  const licensedModulesText = Array.isArray(license?.features)
+    ? (license.features.length > 0 ? license.features.join(', ') : 'Standard Core ERP Modules')
+    : (license?.features?.trim() || 'Standard Core ERP Modules');
+  const daysText = license?.daysRemaining !== undefined ? `${license.daysRemaining} Days` : '—';
+  const seatsText =
+    license?.maxUsers && license.maxUsers > 0
+      ? `${license.maxUsers} ${license.maxUsers === 1 ? 'Seat' : 'Seats'}`
+      : isRedacted
+        ? '—'
+        : '—';
 
   useEffect(() => {
     if (!open) return;
     let active = true;
+    const brand = loadCachedBrandSnapshot();
+    const defName = getSetting('company.name', '').trim() || license?.companyName || brand.companyName || '';
+    const defPhone = getSetting('company.phone', '').trim();
+    const defEmail = getSetting('company.email', '').trim();
+    setUtrContactPerson((prev) => prev || defName);
+    setUtrPhone((prev) => prev || defPhone);
+    setUtrEmail((prev) => prev || defEmail);
+
     void fetchLicenseCatalog()
       .then((data) => {
         if (!active) return;
         setCatalog(data);
-        const first = data.plans?.[0];
-        if (first) setSelectedPlanKey(String(first.code ?? first.tier ?? 0));
+        const normalized = normalizeLicensePlans(data.plans);
+        if (normalized.length > 0) {
+          const activeTier = (license?.tier ?? '').trim().toUpperCase();
+          const preferred = normalized.find((p) => p.tier.toUpperCase() === activeTier) ?? normalized[0];
+          if (preferred) setSelectedPlanKey(preferred.code);
+        }
       })
       .catch(() => {
         if (active) setCatalog(null);
@@ -476,7 +515,8 @@ export function LicenseActivationModal({
     return () => {
       active = false;
     };
-  }, [open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, settingsState.hydrated, license?.companyName, license?.tier]);
 
   useEffect(() => {
     if (!open || !planAmount) {
@@ -526,8 +566,8 @@ export function LicenseActivationModal({
     return obj;
   };
 
-  const handleActivate = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleActivate = async (e?: FormEvent) => {
+    e?.preventDefault();
     setErr(null);
     setMsg(null);
     let payload: Record<string, unknown>;
@@ -546,6 +586,50 @@ export function LicenseActivationModal({
       onRefreshed();
     } catch (ex) {
       setErr(ex instanceof ErpApiError ? ex.message : 'License activation failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const validateLeadSelection = (): string | null => {
+    if (!activePlan) return 'Please select a commercial plan before submitting a request.';
+    if (!license || license.isWriteAllowed === false || (license.daysRemaining ?? 0) <= 30) return null;
+    const currentTier = (license.tier ?? '').trim().toUpperCase();
+    const requestedTier = activePlan.tier.trim().toUpperCase();
+    if (!currentTier || ['NONE', 'EVALUATION', 'UNLICENSED', 'ACTIVE'].includes(currentTier)) return null;
+    if (currentTier === requestedTier) {
+      return `This terminal already has an active ${currentTier} subscription (${license.daysRemaining} days remaining). Choose a higher tier to upgrade, or renew within 30 days of expiry.`;
+    }
+    const rank = (t: string) => (t === 'SILVER' ? 1 : t === 'GOLD' ? 2 : t === 'PLATINUM' ? 3 : t === 'ENTERPRISE' ? 4 : 0);
+    if (rank(currentTier) > 0 && rank(requestedTier) > 0 && rank(requestedTier) < rank(currentTier)) {
+      return `Downgrading from ${currentTier} to ${requestedTier} is not permitted mid-term.`;
+    }
+    return null;
+  };
+
+  const handleRegisterOnline = async () => {
+    setErr(null);
+    setMsg(null);
+    const guard = validateLeadSelection();
+    if (guard) {
+      setErr(guard);
+      return;
+    }
+    setBusy(true);
+    try {
+      const resp = await submitLicenseLead({
+        machineId,
+        companyName: license?.companyName || utrContactPerson.trim() || 'ERP Customer',
+        contactPerson: utrContactPerson.trim() || license?.companyName || '',
+        phone: utrPhone.trim(),
+        email: utrEmail.trim(),
+        requestedTier: activePlan?.tier ?? 'GOLD',
+        requestedDays: activePlan?.validityDays ?? 365,
+        paymentAmount: planAmount ? Number(planAmount) : undefined,
+      });
+      setMsg(resp.message || 'Online registration request submitted. Our team will review and issue your license shortly.');
+    } catch (ex) {
+      setErr(ex instanceof ErpApiError ? ex.message : 'Could not register online request.');
     } finally {
       setBusy(false);
     }
@@ -570,7 +654,7 @@ export function LicenseActivationModal({
         contactPerson: utrContactPerson.trim(),
         phone: utrPhone.trim(),
         email: utrEmail.trim(),
-        requestedTier: activePlan?.tier ?? activePlan?.code ?? 'STANDARD',
+        requestedTier: activePlan?.tier ?? 'STANDARD',
         utrReference: utrReference.trim(),
         paymentAmount: planAmount ? Number(planAmount) : undefined,
       });
@@ -599,33 +683,55 @@ export function LicenseActivationModal({
   };
 
   const leadSubject = encodeURIComponent(`License Renewal / Activation — ${license?.companyName ?? 'ERP Terminal'}`);
-  const leadBody = encodeURIComponent(`Hello Support,\n\nPlease issue/renew license for:\nCompany: ${license?.companyName ?? '—'}\nCompany Code: ${companyCode || '—'}\nTerminal Machine ID: ${machineId || '—'}\nRequested Plan: ${activePlan?.displayName ?? activePlan?.name ?? activePlan?.tier ?? '—'}\n`);
+  const leadBody = encodeURIComponent(
+    `Hello Support,\n\nPlease issue/renew license for:\nCompany: ${license?.companyName ?? '—'}\nCompany Code: ${companyCode || '—'}\nTerminal Machine ID: ${machineId || '—'}\nRequested Plan: ${activePlan?.displayName ?? '—'}\n`
+  );
   const supportEmail = catalog?.supportEmail ?? '';
   const supportPhone = (catalog?.supportPhone ?? '').replace(/\D/g, '');
   const formattedValidUntil = license?.validUntil ? formatBusinessDate(license.validUntil) : '—';
+  const effectiveVpa = upiPayload?.vpa || catalog?.upiVpa || '';
 
   return (
     <ModalFrame
       open={open}
-      title="Terminal License & Machine Activation"
-      subtitle="Verify active plan, seat allocation, renew via UPI QR, or apply a signed license key"
+      title="Subscription & Machine Activation"
+      subtitle="Enterprise Licensing • Security Authentication"
       icon="security"
       size="workspace"
       onClose={onClose}
+      footer={
+        <div className="flex flex-wrap justify-end gap-2 w-full">
+          <ErpButton roleVariant="primary" size="sm" icon="security" className="erp-btn-solid-indigo" disabled={busy} onClick={() => void handleActivate()}>
+            {busy ? 'Activating…' : 'Apply & Activate License'}
+          </ErpButton>
+          <ErpButton roleVariant="reject" size="sm" icon="cancel" onClick={onClose}>
+            Close
+          </ErpButton>
+        </div>
+      }
     >
-      <div className="space-y-3 text-xs">
+      <div className="space-y-2.5 text-xs">
         {err ? <div className="erp-card p-2.5 erp-tone-danger font-semibold">{err}</div> : null}
         {msg ? <div className="erp-card p-2.5 erp-tone-success font-semibold">{msg}</div> : null}
+        {isRedacted ? (
+          <div className="erp-card p-2 erp-tone-info flex items-center gap-2">
+            <ErpIcon name="security" size={14} tone="info" />
+            <span>Pre-login preview: sign in to view full Machine ID, Company Name, Valid Until, and Seat Quota.</span>
+          </div>
+        ) : null}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
           {/* Left Card: Guided 3-Step Direct UPI QR Renewal */}
-          <div className="lg:col-span-5 erp-card p-4 space-y-3">
-            <div className="text-center space-y-1">
-              <div className="font-extrabold text-sm erp-fg-primary">Step 1 · Instant Renewal via UPI</div>
+          <div className="lg:col-span-5 erp-card p-3.5 space-y-2.5">
+            <div className="text-center space-y-0.5">
+              <div className="flex items-center justify-center gap-1.5 font-extrabold text-sm erp-fg-info">
+                <ErpIcon name="refresh" size={14} tone="info" />
+                <span>Step 1 · Instant Renewal via UPI</span>
+              </div>
               <div className="erp-fg-neutral">Select plan, scan QR with any UPI app, and submit 12-digit UTR proof</div>
             </div>
 
-            <FormField label="Subscription Plan" icon="layers" htmlFor="lic-plan">
+            <FormField label="Subscription Plan" icon="security" tone="indigo" htmlFor="lic-plan">
               <ErpSelect
                 id="lic-plan"
                 value={selectedPlanKey}
@@ -635,26 +741,23 @@ export function LicenseActivationModal({
                 {plans.length === 0 ? (
                   <option value="">No plans published yet</option>
                 ) : (
-                  plans.map((p, idx) => {
-                    const key = String(p.code ?? p.tier ?? idx);
-                    const lbl = p.displayName ?? p.name ?? p.tier ?? key;
-                    return (
-                      <option key={key} value={key}>
-                        {lbl}{p.annualFee ? ` — ${formatInr(p.annualFee)}` : ''}
-                      </option>
-                    );
-                  })
+                  plans.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.displayName} — ₹{Math.round(p.priceInr)} / {p.validityDays}d
+                    </option>
+                  ))
                 )}
               </ErpSelect>
             </FormField>
             {activePlan ? (
               <div className="erp-field-hint text-center">
-                Seats: <strong>{activePlan.maxUsers ?? '—'}</strong> · Validity: <strong>{activePlan.validityDays ?? 365} days</strong>
+                Plan: <strong>{activePlan.tier}</strong> · Validity: <strong>{activePlan.validityDays} days</strong>
+                {activePlan.maxUsers ? <> · Seats: <strong>{activePlan.maxUsers}</strong></> : null}
               </div>
             ) : null}
 
             <div className="license-qr-box">
-              {planAmount && upiPayload?.upiUri && !qrFailed ? (
+              {planAmount && effectiveVpa && !qrFailed ? (
                 <img
                   src={`/api/license/upi-qr-image?amount=${encodeURIComponent(planAmount)}`}
                   alt="UPI Renewal QR"
@@ -663,46 +766,50 @@ export function LicenseActivationModal({
                 />
               ) : (
                 <span className="erp-fg-neutral text-center px-3">
-                  {upiPayload?.vpa ? 'QR unavailable — copy UPI string below' : 'UPI QR pending plan / VPA configuration'}
+                  {effectiveVpa ? 'QR unavailable — copy UPI string below' : 'UPI QR pending plan / VPA configuration'}
                 </span>
               )}
             </div>
 
             <div className="text-center space-y-0.5">
-              <div className="font-extrabold text-base erp-mono erp-fg-success">
-                {planAmount ? formatInr(Number(planAmount)) : '—'}
+              <div className="font-bold erp-mono">
+                {basePriceInr > 0
+                  ? `₹${Math.round(basePriceInr)} + ${gstRatePercent.toFixed(2)}% GST = ₹${Math.round(totalWithGst)} / Year`
+                  : 'Select a commercial plan'}
               </div>
               <div className="erp-fg-neutral erp-mono">
-                {upiPayload?.vpa ? `${upiPayload.payeeName ? `${upiPayload.payeeName} · ` : ''}${upiPayload.vpa}` : catalog?.upiVpa || 'UPI VPA not configured'}
+                {effectiveVpa ? `VPA: ${effectiveVpa}` : 'UPI VPA not configured'}
               </div>
             </div>
 
             <ErpButton
-              roleVariant="secondary"
               size="sm"
               icon="duplicate"
-              className="w-full"
+              className="erp-btn-solid-purple w-full justify-center"
               disabled={!upiPayload?.upiUri}
               onClick={() => copyValue('UPI', upiPayload?.upiUri ?? '')}
             >
               {copiedKey === 'UPI' ? 'Copied UPI String!' : 'Copy UPI Payment String'}
             </ErpButton>
 
-            <div className="pt-2 border-t space-y-2.5">
-              <div className="font-bold erp-fg-indigo">Step 2 · Billing &amp; Payment Proof Details</div>
-              <FormField label="Contact Person" icon="customer" required htmlFor="utr-contact">
+            <div className="pt-2 border-t space-y-2">
+              <div className="flex items-center gap-1.5 font-bold">
+                <ErpIcon name="payment" size={14} tone="primary" />
+                <span>Step 2 · Billing &amp; Payment Proof Details</span>
+              </div>
+              <FormField label="Contact Person" icon="customer" tone="teal" required htmlFor="utr-contact">
                 <ErpInput id="utr-contact" value={utrContactPerson} placeholder="Contact person name (for certificate)" onChange={(e) => setUtrContactPerson(e.target.value)} />
               </FormField>
-              <FormField label="WhatsApp Number (Optional)" icon="phone" htmlFor="utr-phone">
+              <FormField label="WhatsApp Number (Optional)" icon="phone" tone="success" htmlFor="utr-phone">
                 <ErpInput id="utr-phone" value={utrPhone} placeholder="10-digit WhatsApp number" onChange={(e) => setUtrPhone(e.target.value)} />
               </FormField>
-              <FormField label="Email for Certificate (.jlic) (Optional)" icon="email" htmlFor="utr-email">
+              <FormField label="Email for Certificate (.jlic) (Optional)" icon="email" tone="info" htmlFor="utr-email">
                 <ErpInput id="utr-email" type="email" value={utrEmail} placeholder="billing@company.com" onChange={(e) => setUtrEmail(e.target.value)} />
               </FormField>
-              <FormField label="12-Digit UTR / Transaction Ref No." icon="key" required htmlFor="utr-ref">
+              <FormField label="12-Digit UTR / Transaction Ref No." icon="key" tone="indigo" required htmlFor="utr-ref">
                 <div className="flex gap-2">
                   <ErpInput id="utr-ref" value={utrReference} placeholder="Enter 12-digit UPI UTR / Ref No." onChange={(e) => setUtrReference(e.target.value)} />
-                  <ErpButton roleVariant="primary" size="sm" icon="save" disabled={busy} onClick={() => void handleSubmitUtr()}>
+                  <ErpButton roleVariant="save" size="sm" icon="approve" disabled={busy} onClick={() => void handleSubmitUtr()}>
                     Submit UTR
                   </ErpButton>
                 </div>
@@ -714,123 +821,147 @@ export function LicenseActivationModal({
           </div>
 
           {/* Right Card: Workstation Telemetry, KPI Summary & 1-Click Activation */}
-          <div className="lg:col-span-7 erp-card p-4 space-y-3">
+          <div className="lg:col-span-7 erp-card p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-extrabold text-sm">Machine Hardware &amp; License Status</div>
+              <div className="flex items-center gap-1.5 font-extrabold text-sm erp-fg-indigo">
+                <ErpIcon name="security" size={15} tone="indigo" />
+                <span>Machine Hardware &amp; License Status</span>
+              </div>
               <StatusBadge status={license?.status ?? 'UNKNOWN'} tone={license?.status === 'ACTIVE' ? 'success' : 'warning'} />
             </div>
 
             <KpiCardRow
               items={[
                 { id: 'st', label: 'Subscription Status', value: license?.status ?? 'UNKNOWN', icon: 'security', tone: license?.status === 'ACTIVE' ? 'success' : 'warning' },
-                { id: 'vu', label: 'Valid Until', value: formattedValidUntil, icon: 'calendar', tone: 'primary' },
-                { id: 'dr', label: 'Days Remaining', value: license?.daysRemaining !== undefined ? String(license.daysRemaining) : '—', icon: 'clock', tone: 'purple' },
-                { id: 'qt', label: 'Workstation Quota', value: license?.maxUsers !== undefined ? String(license.maxUsers) : '—', icon: 'customer', tone: 'orange' },
+                { id: 'vu', label: 'Valid Until', value: formattedValidUntil, icon: 'calendar', tone: 'purple' },
+                { id: 'dr', label: 'Days Remaining', value: daysText, icon: 'clock', tone: 'indigo' },
+                { id: 'qt', label: 'Workstation Quota', value: seatsText, icon: 'customer', tone: 'orange' },
               ]}
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-              <div className="sm:col-span-8 erp-card p-2.5 space-y-1.5">
+              <div className="sm:col-span-8 erp-card p-2.5 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold erp-fg-primary">Local Workstation ID</span>
+                  <span className="flex items-center gap-1.5 font-semibold erp-fg-indigo">
+                    <ErpIcon name="dashboard" size={13} tone="indigo" />
+                    <span>Local Workstation ID</span>
+                  </span>
                   <ErpButton roleVariant="secondary" size="sm" icon="duplicate" disabled={!machineId} onClick={() => copyValue('MACHINE', machineId)}>
                     {copiedKey === 'MACHINE' ? 'Copied!' : 'Copy ID'}
                   </ErpButton>
                 </div>
-                <div className="erp-mono font-bold break-all">{machineId || '—'}</div>
+                <div className="erp-mono font-bold break-all">{machineId || '— (sign in to view)'}</div>
               </div>
-              <div className="sm:col-span-4 erp-card p-2.5 space-y-1.5">
+              <div className="sm:col-span-4 erp-card p-2.5 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold erp-fg-indigo">Company Code</span>
+                  <span className="flex items-center gap-1.5 font-semibold erp-fg-indigo">
+                    <ErpIcon name="company" size={13} tone="indigo" />
+                    <span>Company Code</span>
+                  </span>
                   <ErpButton roleVariant="secondary" size="sm" icon="duplicate" disabled={!companyCode} onClick={() => copyValue('COMPANY', companyCode)}>
                     {copiedKey === 'COMPANY' ? 'Copied!' : 'Copy'}
                   </ErpButton>
                 </div>
-                <div className="erp-mono font-bold break-all">{companyCode || 'Assigned on approval'}</div>
+                <div className="erp-mono font-bold erp-fg-indigo break-all">{companyCode || 'Assigned on approval'}</div>
               </div>
             </div>
 
-            <div className="erp-card p-3 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
-              <div><span className="erp-fg-neutral">Company Name: </span><strong>{license?.companyName ?? '—'}</strong></div>
-              <div><span className="erp-fg-neutral">Active Plan Tier: </span><strong>{license?.tier ?? '—'}</strong></div>
-              <div className="sm:col-span-2"><span className="erp-fg-neutral">License Key: </span><span className="erp-mono break-all">{license?.licenseKey ?? '—'}</span></div>
-              <div><span className="erp-fg-neutral">Connection &amp; Storage: </span><strong>Cloud Web Portal (HTTPS)</strong></div>
-              <div><span className="erp-fg-neutral">Server Host: </span><span className="erp-mono">{window.location.host}</span></div>
-              <div><span className="erp-fg-neutral">Valid Until: </span><strong className="erp-mono">{formattedValidUntil}</strong></div>
-              <div><span className="erp-fg-neutral">Days Remaining: </span><strong>{license?.daysRemaining !== undefined ? license.daysRemaining : '—'}</strong></div>
-              <div className="sm:col-span-2"><span className="erp-fg-neutral">Licensed Modules: </span><span>{license?.features || 'All subscribed modules active'}</span></div>
+            <div className="erp-card p-3 space-y-1.5">
+              {([
+                ['company', 'info', 'Company Name:', license?.companyName || '—'],
+                ['approve', 'success', 'Active Plan Tier:', license?.tier || '—'],
+                ['security', 'indigo', 'License Key:', license?.licenseKey || '—'],
+                ['database', 'primary', 'Connection & Storage:', 'Cloud Web Portal (HTTPS)'],
+                ['folder', 'info', 'Server Host:', window.location.host],
+                ['calendar', 'purple', 'Valid Until:', formattedValidUntil],
+                ['clock', 'indigo', 'Days Remaining:', daysText],
+                ['layers', 'teal', 'Licensed Modules:', licensedModulesText],
+              ] as const).map(([icon, tone, lbl, val]) => (
+                <div key={lbl} className="grid grid-cols-12 gap-2 items-center">
+                  <span className={`col-span-5 flex items-center gap-1.5 font-semibold erp-fg-${tone}`}>
+                    <ErpIcon name={icon} size={13} tone={tone} />
+                    <span>{lbl}</span>
+                  </span>
+                  <span className="col-span-7 font-bold erp-fg-info break-all">{val}</span>
+                </div>
+              ))}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <ErpButton
+                  roleVariant="secondary"
+                  size="sm"
+                  icon="email"
+                  onClick={() => window.open(`mailto:${supportEmail}?subject=${leadSubject}&body=${leadBody}`, '_blank', 'noopener')}
+                >
+                  Send Machine ID via Email
+                </ErpButton>
+                <ErpButton
+                  size="sm"
+                  icon="whatsapp"
+                  className="erp-btn-solid-emerald"
+                  disabled={!supportPhone}
+                  onClick={() => window.open(`https://wa.me/${supportPhone}?text=${leadBody}`, '_blank', 'noopener')}
+                >
+                  Send via WhatsApp
+                </ErpButton>
+                <ErpButton
+                  roleVariant="secondary"
+                  size="sm"
+                  icon="link"
+                  disabled={busy}
+                  onClick={() => void handleRegisterOnline()}
+                >
+                  Register Online
+                </ErpButton>
+                <ErpButton
+                  size="sm"
+                  icon="refresh"
+                  className="erp-btn-solid-indigo"
+                  disabled={busy}
+                  onClick={() => void handleCloudRefresh()}
+                >
+                  Sync Cloud License
+                </ErpButton>
+              </div>
               <ErpButton
-                roleVariant="primary"
-                size="sm"
-                icon="email"
-                onClick={() => window.open(`mailto:${supportEmail}?subject=${leadSubject}&body=${leadBody}`, '_blank', 'noopener')}
-              >
-                Send Machine ID via Email
-              </ErpButton>
-              <ErpButton
-                roleVariant="secondary"
-                size="sm"
-                icon="whatsapp"
-                disabled={!supportPhone}
-                onClick={() => window.open(`https://wa.me/${supportPhone}?text=${leadBody}`, '_blank', 'noopener')}
-              >
-                Send via WhatsApp
-              </ErpButton>
-              <ErpButton
-                roleVariant="secondary"
-                size="sm"
-                icon="refresh"
-                disabled={busy}
-                onClick={() => void handleCloudRefresh()}
-              >
-                Sync Cloud License
-              </ErpButton>
-              <ErpButton
-                roleVariant="secondary"
                 size="sm"
                 icon="security"
+                className="erp-btn-solid-indigo w-full justify-center"
                 disabled={busy}
-                onClick={() => setMsg('Use "Manual / Offline Activation" below to upload your signed .jlic / .json file.')}
+                onClick={() => setMsg('Use "Manual / Offline Activation" below to load your signed .jlic / .json file.')}
               >
                 Activate Locally
               </ErpButton>
             </div>
 
-            <form className="pt-2 border-t space-y-2.5" onSubmit={handleActivate}>
+            <form className="pt-2 border-t space-y-2" onSubmit={handleActivate}>
               <div className="font-bold">Manual / Offline Activation</div>
-              <FormField label="Load signed license file (.jlic, .lic, or .json)" icon="import" htmlFor="lic-file" hint={selectedFileName}>
-                <ErpInput
-                  id="lic-file"
-                  type="file"
+              <div className="erp-field-hint">Load your cryptographically signed license file (.jlic, .lic, or .json):</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <ErpFileButton
                   accept=".jlic,.lic,.json"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
+                  label="Browse License File..."
+                  icon="folder"
+                  roleVariant="primary"
+                  size="sm"
+                  onFile={(file) => {
                     setSelectedFileName(file.name);
                     file.text().then((txt) => setLicenseKey(txt)).catch(() => setErr('Could not read file.'));
                   }}
                 />
-              </FormField>
-              <FormField label="Or paste signed license JSON payload (licenseKey & signature)" icon="key" htmlFor="lic-key">
+                <span className="erp-fg-neutral">{selectedFileName}</span>
+              </div>
+              <FormField label="Or paste raw license activation token:" icon="key" tone="purple" htmlFor="lic-key">
                 <ErpTextarea
                   id="lic-key"
-                  rows={3}
+                  rows={2}
                   value={licenseKey}
                   onChange={(e) => setLicenseKey(e.target.value)}
-                  placeholder='{"licenseKey":"...","signature":"..."}'
+                  placeholder="Paste Base64 or JSON license payload here..."
                 />
               </FormField>
-              <div className="flex flex-wrap justify-end gap-2">
-                <ErpButton roleVariant="secondary" size="sm" onClick={onClose}>
-                  Close
-                </ErpButton>
-                <ErpButton type="submit" roleVariant="save" size="sm" icon="security" disabled={busy}>
-                  {busy ? 'Activating…' : 'Apply & Activate License'}
-                </ErpButton>
-              </div>
             </form>
           </div>
         </div>
