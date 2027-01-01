@@ -19,7 +19,8 @@ import { MasterCrudTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import { PERMISSION_MODULES, ROLE_TEMPLATES, useAuth } from '../../core/auth/permissions';
 import { formatBusinessDateTime } from '../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 
 const SALES_TPL_MODULES = new Set(['DASHBOARD', 'SALES', 'SALES_CREATE', 'SALES_RETURNS', 'QUOTATION', 'CUSTOMERS', 'COMMUNICATION', 'REMINDERS', 'REPORTS', 'INVENTORY', 'CREDIT_NOTE']);
@@ -550,22 +551,37 @@ export function UserAccessPage() {
     return n;
   }, [rawPerms, matrixDraft, matrixBaseline]);
 
-  const exportUsersCsv = () =>
-    triggerCsvDownload(
-      'users-access.csv',
-      ['Username', 'Full Name', 'Company', 'Email', 'Phone', 'Role', 'Department', 'Access Level', 'Branch', 'Last Login', 'MFA', 'Mobile', 'Status'],
-      filteredUsers.map((u) => [u.username, u.fullName, u.companyName ?? u.companyCode ?? '', u.email, u.phone, u.role, u.department, u.accessLevel, u.branch, u.lastLogin, u.mfaStatus ?? u.mfaEnabled, u.mobileAccessEnabled === false ? 'BLOCKED' : 'ON', u.locked ? 'LOCKED' : u.active === false ? 'INACTIVE' : 'ACTIVE'])
-    );
+  const exportUsers = (fmt: 'XLSX' | 'CSV' | 'PDF') => {
+    const headers = ['Username', 'Full Name', 'Company', 'Email', 'Phone', 'Role', 'Department', 'Access Level', 'Branch', 'Last Login', 'MFA', 'Mobile', 'Status'];
+    const rows = filteredUsers.map((u) => [u.username, u.fullName, u.companyName ?? u.companyCode ?? '', u.email, u.phone, u.role, u.department, u.accessLevel, u.branch, u.lastLogin, u.mfaStatus ?? u.mfaEnabled, u.mobileAccessEnabled === false ? 'BLOCKED' : 'ON', u.locked ? 'LOCKED' : u.active === false ? 'INACTIVE' : 'ACTIVE']);
+    if (fmt === 'XLSX') {
+      triggerXlsxDownload('users-access.xlsx', 'Users', headers, rows);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'USER_ACCESS', fileName: 'users-access.xlsx', status: 'COMPLETED' });
+    } else if (fmt === 'CSV') {
+      triggerCsvDownload('users-access.csv', headers, rows);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'USER_ACCESS', fileName: 'users-access.csv', status: 'COMPLETED' });
+    } else {
+      openPrintableRegisterPdf({ title: 'Users & Access Directory', subtitle: `${rows.length} user(s)`, headers: ['Username', 'Full Name', 'Company', 'Role', 'Department', 'Branch', 'MFA', 'Status'], rows: filteredUsers.map((u) => [u.username, u.fullName, u.companyName ?? u.companyCode ?? '', u.role, u.department, u.branch, u.mfaStatus ?? u.mfaEnabled, u.locked ? 'LOCKED' : u.active === false ? 'INACTIVE' : 'ACTIVE']), moduleName: 'USER_ACCESS' });
+    }
+  };
 
-  const exportMatrixCsv = () =>
-    triggerCsvDownload(
-      `permissions-${selectedRole}.csv`,
-      ['Module', 'Action', 'Key', 'Allowed', 'Description'],
-      rawPerms.map((p, i) => {
-        const k = permKeyOf(p, i);
-        return [p.module ?? '', p.action ?? '', k, matrixDraft[k] ? 'ALLOW' : 'DENY', p.description ?? ''];
-      })
-    );
+  const exportMatrix = (fmt: 'XLSX' | 'CSV' | 'PDF') => {
+    const headers = ['Module', 'Action', 'Key', 'Allowed', 'Description'];
+    const rows = rawPerms.map((p, i) => {
+      const k = permKeyOf(p, i);
+      return [p.module ?? '', p.action ?? '', k, matrixDraft[k] ? 'ALLOW' : 'DENY', p.description ?? ''];
+    });
+    const base = `permissions-${selectedRole}`;
+    if (fmt === 'XLSX') {
+      triggerXlsxDownload(`${base}.xlsx`, 'Permissions', headers, rows);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'RBAC', fileName: `${base}.xlsx`, status: 'COMPLETED' });
+    } else if (fmt === 'CSV') {
+      triggerCsvDownload(`${base}.csv`, headers, rows);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'RBAC', fileName: `${base}.csv`, status: 'COMPLETED' });
+    } else {
+      openPrintableRegisterPdf({ title: `RBAC Matrix — ${selectedRole}`, subtitle: `${rows.length} permission(s)`, headers, rows, moduleName: 'RBAC' });
+    }
+  };
 
   const setBulkAction = (actionName: string, nextVal: boolean) => {
     setMatrixDraft((prev) => {
@@ -599,7 +615,7 @@ export function UserAccessPage() {
           <div className="flex flex-wrap gap-2">
             {tab === 'USERS' ? (
               <>
-                <ExportMenu onExportExcel={exportUsersCsv} />
+                <ExportMenu onExportExcel={() => exportUsers('XLSX')} onExportCsv={() => exportUsers('CSV')} onExportPdf={() => exportUsers('PDF')} />
                 {canCreateUser ? (
                   <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => { setUserPassword(''); setUserModal({ active: true, role: 'USER', mobileAccessEnabled: true }); }}>
                     Add User
@@ -609,7 +625,7 @@ export function UserAccessPage() {
             ) : null}
             {tab === 'MATRIX' ? (
               <>
-                <ExportMenu onExportExcel={exportMatrixCsv} />
+                <ExportMenu onExportExcel={() => exportMatrix('XLSX')} onExportCsv={() => exportMatrix('CSV')} onExportPdf={() => exportMatrix('PDF')} />
                 <ErpButton roleVariant="save" size="sm" icon="save" disabled={!canManagePerms || saveMatrixMut.isPending} onClick={() => saveMatrixMut.mutate()}>
                   {dirtyCount > 0 ? `Save Matrix (${dirtyCount})` : 'Save Matrix'}
                 </ErpButton>

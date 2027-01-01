@@ -9,7 +9,8 @@ import { KpiCardRow, type KpiCardItem } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
 import { DocumentInspectionModal, ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { RegisterPageTemplate } from '../../components/templates/PageTemplates';
 import { apiRequest } from '../../core/api/httpClient';
 import type { QuotationPageDto, QuoteDto, QuoteLineDto, WarehouseDto } from '../../core/api/salesTypes';
@@ -278,8 +279,21 @@ export function QuotationsPage() {
             {canExport ? (
               <ExportMenu
                 onExportExcel={() => {
+                  const headers = ['Quotation No.', 'Date', 'Customer', 'Amount', 'Valid Upto', 'Status', 'Follow Up', 'Enquiry Ref', 'Converted To', 'Sales Person', 'Created By'];
+                  const rowsOut = (query.data?.rows ?? []).map((r) => [r.no, r.date ?? '', r.customer, Number(r.amount ?? 0), r.valid ?? '', r.status ?? '', r.followUp ?? '', r.sourceEnquiryNo ?? '', r.converted ?? '', r.salesperson ?? '', r.createdBy ?? '']);
+                  triggerXlsxDownload('quotations-register.xlsx', 'Quotations', headers, rowsOut);
+                  recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'QUOTATION', fileName: 'quotations-register.xlsx', status: 'COMPLETED' });
+                }}
+                onExportCsv={() => {
+                  const headers = ['Quotation No.', 'Date', 'Customer', 'Amount', 'Valid Upto', 'Status', 'Follow Up', 'Enquiry Ref', 'Converted To', 'Sales Person', 'Created By'];
                   const rowsOut = (query.data?.rows ?? []).map((r) => [r.no, r.date ?? '', r.customer, String(r.amount ?? 0), r.valid ?? '', r.status ?? '', r.followUp ?? '', r.sourceEnquiryNo ?? '', r.converted ?? '', r.salesperson ?? '', r.createdBy ?? '']);
-                  triggerCsvDownload('quotations-register.csv', ['Quotation No.', 'Date', 'Customer', 'Amount', 'Valid Upto', 'Status', 'Follow Up', 'Enquiry Ref', 'Converted To', 'Sales Person', 'Created By'], rowsOut);
+                  triggerCsvDownload('quotations-register.csv', headers, rowsOut);
+                  recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'QUOTATION', fileName: 'quotations-register.csv', status: 'COMPLETED' });
+                }}
+                onExportPdf={() => {
+                  const headers = ['Quotation No.', 'Date', 'Customer', 'Amount (₹)', 'Valid Upto', 'Status', 'Follow Up', 'Enquiry Ref', 'Converted To', 'Sales Person'];
+                  const rowsOut = (query.data?.rows ?? []).map((r) => [r.no, formatBusinessDate(r.date), r.customer, formatInr(r.amount ?? 0), formatBusinessDate(r.valid), r.status ?? '', formatBusinessDate(r.followUp), r.sourceEnquiryNo ?? '', r.converted ?? '', r.salesperson ?? '']);
+                  openPrintableRegisterPdf({ title: 'Quotation Register', subtitle: `${rowsOut.length} quotation(s)`, headers, rows: rowsOut, moduleName: 'QUOTATION' });
                 }}
               />
             ) : (

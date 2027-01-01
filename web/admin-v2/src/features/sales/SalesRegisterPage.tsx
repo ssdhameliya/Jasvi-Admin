@@ -38,7 +38,7 @@ import {
   type QuickDatePreset,
 } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
-import { triggerXlsxDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
 import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useSettings } from '../../core/settings/settingsStore';
 import {
@@ -401,7 +401,7 @@ export function SalesRegisterPage({
     }
   };
 
-  const exportAllFilteredCsv = async () => {
+  const exportAllFilteredFormat = async (fmt: 'XLSX' | 'CSV') => {
     setExporting(true);
     try {
       const collected: SaleDto[] = [];
@@ -413,29 +413,31 @@ export function SalesRegisterPage({
         totalPages = Math.max(1, res?.totalPages ?? 1);
         p += 1;
       }
-      triggerXlsxDownload(
-        'sales-register.xlsx',
-        'Sales Register',
-        ['Invoice', 'Date', 'Due Date', 'Customer', 'Mobile', 'GSTIN', 'Doc Status', 'Payment Status', 'Return Status', 'Email', 'WhatsApp', 'Total', 'Paid', 'Balance'],
-        collected.map((r) => [
-          r.invoiceNo,
-          r.invoiceDate,
-          r.dueDate,
-          partyNameOf(r.customer),
-          r.customer?.phone ?? '',
-          partyGstinOf(r),
-          docStatusOf(r),
-          payStatusOf(r),
-          settlementByInvoice.get(r.invoiceNo)?.returnStatus ?? 'N/A',
-          r.emailSent ? 'Sent' : 'Not Sent',
-          r.whatsappSent ? 'Sent' : 'Not Sent',
-          Number(r.totalAmount ?? 0),
-          Number(r.paidAmount ?? 0),
-          Number(saleDueAmount(r)),
-        ])
-      );
-      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'SALE', fileName: 'sales-register.xlsx', status: 'COMPLETED' });
-      pushToast({ tone: 'success', title: 'Exported Filtered Register', body: `${collected.length} rows exported.` });
+      const headers = ['Invoice', 'Date', 'Due Date', 'Customer', 'Mobile', 'GSTIN', 'Doc Status', 'Payment Status', 'Return Status', 'Email', 'WhatsApp', 'Total', 'Paid', 'Balance'];
+      const mapped = collected.map((r) => [
+        r.invoiceNo,
+        r.invoiceDate,
+        r.dueDate,
+        partyNameOf(r.customer),
+        r.customer?.phone ?? '',
+        partyGstinOf(r),
+        docStatusOf(r),
+        payStatusOf(r),
+        settlementByInvoice.get(r.invoiceNo)?.returnStatus ?? 'N/A',
+        r.emailSent ? 'Sent' : 'Not Sent',
+        r.whatsappSent ? 'Sent' : 'Not Sent',
+        Number(r.totalAmount ?? 0),
+        Number(r.paidAmount ?? 0),
+        Number(saleDueAmount(r)),
+      ]);
+      const fileName = fmt === 'XLSX' ? 'sales-register.xlsx' : 'sales-register.csv';
+      if (fmt === 'XLSX') {
+        triggerXlsxDownload(fileName, 'Sales Register', headers, mapped);
+      } else {
+        triggerCsvDownload(fileName, headers, mapped);
+      }
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: fmt, moduleName: 'SALE', fileName, status: 'COMPLETED' });
+      pushToast({ tone: 'success', title: `Exported ${fmt}`, body: `${collected.length} rows exported.` });
     } catch (err) {
       pushToast({ tone: 'danger', title: 'Export Failed', body: err instanceof Error ? err.message : 'Error' });
     } finally {
@@ -623,7 +625,8 @@ export function SalesRegisterPage({
             {canExport ? (
               <ExportMenu
                 exporting={exporting}
-                onExportExcel={() => void exportAllFilteredCsv()}
+                onExportExcel={() => void exportAllFilteredFormat('XLSX')}
+                onExportCsv={() => void exportAllFilteredFormat('CSV')}
                 onExportPdf={() => void exportAllFilteredPdf()}
               />
             ) : (

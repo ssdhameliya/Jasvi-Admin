@@ -23,8 +23,8 @@ import type {
 } from '../../core/api/inventoryTypes';
 import { useAuth } from '../../core/auth/permissions';
 import { formatInr } from '../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../core/export/exportCsv';
-import { recordDownloadTransfer } from '../../core/export/exportRegister';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { GodownBatchBomStudioModal } from './components/GodownBatchBomStudioModal';
 import { GodownInspectionModal } from './components/GodownInspectionModal';
@@ -245,24 +245,33 @@ export function InventoryGodownPage() {
     [godownSummaryByCode, canEdit, canAdjust, canDelete, canCreateSale, canCreatePurchase]
   );
 
-  const exportXlsx = () => {
+  const exportStock = (fmt: 'XLSX' | 'CSV' | 'PDF') => {
     if (!canExport) {
       pushToast({ tone: 'warning', title: 'Permission Required', body: 'You need INVENTORY.EXPORT to export.' });
       return;
     }
-    const fileName = 'Stock_Register.xlsx';
-    triggerXlsxDownload(
-      fileName,
-      'Stock Register',
-      ['Item Code', 'Item Name', 'Category', 'HSN/SAC', 'Unit', 'GST %', 'On Hand', 'Reserved', 'Available', 'Godown', 'Min Stock', 'Value', 'Status'],
-      filtered.map((r) => {
-        const onHand = Number(r.openingStock ?? 0);
-        const res = Number(r.reservedStock ?? 0);
-        const avail = Math.max(0, onHand - res);
-        return [r.itemCode, r.description, r.category, r.hsn, r.unit, Number(r.gst ?? 0), onHand, res, avail, godownSummaryByCode.get(r.itemCode) ?? 'Unassigned', Number(r.minimumStock ?? 0), avail * Number(r.purchasePrice ?? 0), stockStatusOf(r)];
-      })
-    );
-    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'EXCEL', moduleName: 'INVENTORY', fileName, status: 'COMPLETED' });
+    const headers = ['Item Code', 'Item Name', 'Category', 'HSN/SAC', 'Unit', 'GST %', 'On Hand', 'Reserved', 'Available', 'Godown', 'Min Stock', 'Value', 'Status'];
+    const mapped = filtered.map((r) => {
+      const onHand = Number(r.openingStock ?? 0);
+      const res = Number(r.reservedStock ?? 0);
+      const avail = Math.max(0, onHand - res);
+      return [r.itemCode, r.description, r.category, r.hsn, r.unit, Number(r.gst ?? 0), onHand, res, avail, godownSummaryByCode.get(r.itemCode) ?? 'Unassigned', Number(r.minimumStock ?? 0), avail * Number(r.purchasePrice ?? 0), stockStatusOf(r)];
+    });
+    if (fmt === 'XLSX') {
+      triggerXlsxDownload('Stock_Register.xlsx', 'Stock Register', headers, mapped);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'INVENTORY', fileName: 'Stock_Register.xlsx', status: 'COMPLETED' });
+    } else if (fmt === 'CSV') {
+      triggerCsvDownload('Stock_Register.csv', headers, mapped);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'INVENTORY', fileName: 'Stock_Register.csv', status: 'COMPLETED' });
+    } else {
+      openPrintableRegisterPdf({
+        title: 'Stock & Godown Register',
+        subtitle: `${filtered.length} item(s)`,
+        headers,
+        rows: mapped,
+        moduleName: 'INVENTORY',
+      });
+    }
   };
 
   return (
@@ -300,7 +309,7 @@ export function InventoryGodownPage() {
             </ErpSelect>
             <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setSearch(''); setCategoryFilter(''); setGodownFilter(''); setStatusFilter(''); setPage(1); }}>Reset</ErpButton>
             <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={invalidateInv}>Refresh</ErpButton>
-            {canExport ? <ExportMenu onExportExcel={exportXlsx} /> : null}
+            {canExport ? <ExportMenu onExportExcel={() => exportStock('XLSX')} onExportCsv={() => exportStock('CSV')} onExportPdf={() => exportStock('PDF')} /> : null}
           </div>
         }
         table={
@@ -317,7 +326,7 @@ export function InventoryGodownPage() {
             unitLabel="Records"
             onRowClick={(row) => setHistoryItem(row)}
             hideCsvButton
-            onExportCsv={exportXlsx}
+            onExportCsv={() => exportStock('CSV')}
             emptyMessage={itemsQ.isLoading ? 'Loading stock register...' : 'No stock records found.'}
           />
         }

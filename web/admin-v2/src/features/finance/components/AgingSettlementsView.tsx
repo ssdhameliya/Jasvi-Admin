@@ -28,7 +28,7 @@ import type {
   SettlementHistoryDto,
 } from '../../../core/api/financeTypes';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../../core/export/exportRegister';
 
 interface PartyOptionDto {
@@ -150,8 +150,10 @@ export function AgingAnalysisView() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportType, collectionsEnabled, canRemind]);
 
-  const exportCsv = () =>
+  const exportAgingXlsx = () =>
     triggerXlsxDownload(`aging-${reportType.toLowerCase()}.xlsx`, `Aging ${reportType}`, ['Party', 'Total', '0-30', '31-60', '61-90', '90+', 'Risk'], rows.map((r) => [r.partyName, Number(r.totalOutstanding ?? 0), Number(r.bucket0To30 ?? 0), Number(r.bucket31To60 ?? 0), Number(r.bucket61To90 ?? 0), Number(r.bucket90Plus ?? 0), r.riskLevel]));
+  const exportAgingCsv = () =>
+    triggerCsvDownload(`aging-${reportType.toLowerCase()}.csv`, ['Party', 'Total', '0-30', '31-60', '61-90', '90+', 'Risk'], rows.map((r) => [r.partyName, Number(r.totalOutstanding ?? 0), Number(r.bucket0To30 ?? 0), Number(r.bucket31To60 ?? 0), Number(r.bucket61To90 ?? 0), Number(r.bucket90Plus ?? 0), r.riskLevel]));
 
   const exportPdf = () =>
     openPrintableRegisterPdf({
@@ -196,7 +198,7 @@ export function AgingAnalysisView() {
               Log Overdue ({rows.filter((r) => (r.bucket31To60 ?? 0) + (r.bucket61To90 ?? 0) + (r.bucket90Plus ?? 0) > 0).length})
             </ErpButton>
           ) : null}
-          <ExportMenu onExportExcel={exportCsv} onExportPdf={exportPdf} />
+          <ExportMenu onExportExcel={exportAgingXlsx} onExportCsv={exportAgingCsv} onExportPdf={exportPdf} />
         </div>
       </div>
 
@@ -222,7 +224,7 @@ export function AgingAnalysisView() {
         </div>
       ) : null}
 
-      <ErpDataTable data={rows.map((r) => ({ ...r, id: r.partyId }))} columns={cols} isLoading={agingQ.isLoading} onRowClick={(r) => setDetailParty(r)} hideCsvButton onExportCsv={exportCsv} />
+      <ErpDataTable data={rows.map((r) => ({ ...r, id: r.partyId }))} columns={cols} isLoading={agingQ.isLoading} onRowClick={(r) => setDetailParty(r)} hideCsvButton onExportCsv={exportAgingCsv} />
 
       <ModalFrame open={Boolean(detailParty)} title={detailParty?.partyName ?? 'Aging Details'} icon="clock" size="md" onClose={() => setDetailParty(null)}>
         {detailParty ? (
@@ -453,7 +455,8 @@ export function SettlementsView() {
   const totalAlloc = rows.reduce((s, r) => s + Number(r.allocatedAmount ?? 0), 0);
   const totalAdv = rows.reduce((s, r) => s + Number(r.unallocatedAmount ?? 0), 0);
 
-  const exportHistoryCsv = () => triggerXlsxDownload(`settlements-${settleType.toLowerCase()}.xlsx`, 'Settlements', ['Ref', 'Date', 'Party', 'GSTIN', 'Scope', 'Mode', 'UTR', 'Total', 'Allocated', 'Advance'], rows.map((r) => [r.paymentReference, r.paymentDate, r.partyName, r.partyGstin, r.settlementScope, r.paymentMode, r.referenceNo, Number(r.totalAmount ?? 0), Number(r.allocatedAmount ?? 0), Number(r.unallocatedAmount ?? 0)]));
+  const exportHistoryXlsx = () => triggerXlsxDownload(`settlements-${settleType.toLowerCase()}.xlsx`, 'Settlements', ['Ref', 'Date', 'Party', 'GSTIN', 'Scope', 'Mode', 'UTR', 'Total', 'Allocated', 'Advance'], rows.map((r) => [r.paymentReference, r.paymentDate, r.partyName, r.partyGstin, r.settlementScope, r.paymentMode, r.referenceNo, Number(r.totalAmount ?? 0), Number(r.allocatedAmount ?? 0), Number(r.unallocatedAmount ?? 0)]));
+  const exportHistoryCsv = () => triggerCsvDownload(`settlements-${settleType.toLowerCase()}.csv`, ['Ref', 'Date', 'Party', 'GSTIN', 'Scope', 'Mode', 'UTR', 'Total', 'Allocated', 'Advance'], rows.map((r) => [r.paymentReference, r.paymentDate, r.partyName, r.partyGstin, r.settlementScope, r.paymentMode, r.referenceNo, Number(r.totalAmount ?? 0), Number(r.allocatedAmount ?? 0), Number(r.unallocatedAmount ?? 0)]));
   const exportHistoryPdf = () => openPrintableRegisterPdf({
     title: `Settlement History — ${settleType === 'SALE' ? 'Sales Receipts' : 'Purchase Payments'}`,
     companyName: settings.companyName,
@@ -480,7 +483,7 @@ export function SettlementsView() {
         {subTab === 'HISTORY' ? (
           <div className="flex gap-2">
             <div className="w-56"><ErpInput placeholder="Search payment ref, party, UTR..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
-            <ExportMenu onExportExcel={exportHistoryCsv} onExportPdf={exportHistoryPdf} />
+            <ExportMenu onExportExcel={exportHistoryXlsx} onExportCsv={exportHistoryCsv} onExportPdf={exportHistoryPdf} />
           </div>
         ) : null}
       </div>

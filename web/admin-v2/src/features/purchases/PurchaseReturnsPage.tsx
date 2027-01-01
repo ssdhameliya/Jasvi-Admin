@@ -30,7 +30,7 @@ import {
   type QuickDatePreset,
 } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
 import { fetchAllFilteredPages, openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
@@ -287,7 +287,7 @@ export function PurchaseReturnsPage({
     [canApprove, canEdit, canDelete, canEmail, canWhatsapp, canCancelPerm, onOpenLinkedNote]
   );
 
-  const exportAllCsv = async () => {
+  const exportAllFormat = async (fmt: 'XLSX' | 'CSV') => {
     try {
       const all = await fetchAllFilteredPages<ReturnSummaryDto>((idx, size) => {
         const p = new URLSearchParams({ type: 'PURCHASE RETURN', page: String(idx), size: String(size) });
@@ -298,14 +298,16 @@ export function PurchaseReturnsPage({
         if (toDate) p.set('to', toDate);
         return `/api/returns/page?${p.toString()}`;
       });
-      const fileName = `purchase-returns-${todayBusinessIso()}.csv`;
-      triggerCsvDownload(
-        fileName,
-        ['Return No.', 'Return Date', 'Purchase No.', 'Supplier', 'Total Amount (₹)', 'Refund Amount (₹)', 'Return Status', 'Refund Status'],
-        all.map((r) => [r.no, formatBusinessDate(r.date), r.invoice, r.party, r.total, r.refund, r.status, r.refundStatus])
-      );
-      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'PURCHASE_RETURN', fileName, status: 'COMPLETED' });
-      pushToast({ tone: 'success', title: 'Export All Complete', body: `${all.length} purchase return(s) exported.` });
+      const headers = ['Return No.', 'Return Date', 'Purchase No.', 'Supplier', 'Total Amount (₹)', 'Refund Amount (₹)', 'Return Status', 'Refund Status'];
+      const mapped = all.map((r) => [r.no, formatBusinessDate(r.date), r.invoice, r.party, Number(r.total ?? 0), Number(r.refund ?? 0), r.status, r.refundStatus]);
+      const fileName = `purchase-returns-${todayBusinessIso()}.${fmt === 'XLSX' ? 'xlsx' : 'csv'}`;
+      if (fmt === 'XLSX') {
+        triggerXlsxDownload(fileName, 'Purchase Returns', headers, mapped);
+      } else {
+        triggerCsvDownload(fileName, headers, mapped);
+      }
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: fmt, moduleName: 'PURCHASE_RETURN', fileName, status: 'COMPLETED' });
+      pushToast({ tone: 'success', title: `Export ${fmt} Complete`, body: `${all.length} purchase return(s) exported.` });
     } catch (err) {
       pushToast({ tone: 'danger', title: 'Export Failed', body: err instanceof Error ? err.message : 'Error' });
     }
@@ -357,7 +359,7 @@ export function PurchaseReturnsPage({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <QuickDatePresetsBar value={preset} onChange={(p) => { setPreset(p); setCustomFrom(''); setCustomTo(''); setPage(1); }} />
         <div className="flex gap-2">
-          {!embedded ? <ExportMenu disabled={!canExport} onExportExcel={canExport ? () => void exportAllCsv() : undefined} onExportPdf={canExport ? () => void exportAllPdf() : undefined} /> : null}
+          {!embedded ? <ExportMenu disabled={!canExport} onExportExcel={canExport ? () => void exportAllFormat('XLSX') : undefined} onExportCsv={canExport ? () => void exportAllFormat('CSV') : undefined} onExportPdf={canExport ? () => void exportAllPdf() : undefined} /> : null}
           <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => { setPreset('ALL'); setCustomFrom(''); setCustomTo(''); setQ(''); setPartyFilter(''); setStatusFilter(''); setPage(1); }}>Reset</ErpButton>
         </div>
       </div>
@@ -365,7 +367,7 @@ export function PurchaseReturnsPage({
   );
 
   const tableEl = (
-    <ErpDataTable data={rows} columns={columns} isLoading={query.isLoading} onRowClick={(r) => setInspectedNo(r.no)} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} hideCsvButton onExportCsv={() => void exportAllCsv()} emptyMessage="No purchase returns found." />
+    <ErpDataTable data={rows} columns={columns} isLoading={query.isLoading} onRowClick={(r) => setInspectedNo(r.no)} page={page} pageSize={25} totalRows={query.data?.totalRows ?? rows.length} onPageChange={setPage} hideCsvButton onExportCsv={() => void exportAllFormat('CSV')} emptyMessage="No purchase returns found." />
   );
 
   const reasonTitle =

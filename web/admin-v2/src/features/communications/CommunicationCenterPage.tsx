@@ -23,8 +23,8 @@ import {
   resolveDatePreset,
   type QuickDatePreset,
 } from '../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../core/export/exportCsv';
-import { openPrintableRegisterPdf } from '../../core/export/exportRegister';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
 import { EmailOutboxModal } from '../governance/components/EmailOutboxModal';
@@ -274,13 +274,24 @@ export function CommunicationCenterPage() {
     []
   );
 
-  const exportExcel = () =>
+  const exportExcel = () => {
     triggerXlsxDownload(
       'communication-center.xlsx',
       'Communications',
       ['ID', 'Timestamp', 'Channel', 'Document', 'Entity Type', 'Recipient', 'Subject', 'Status', 'Sent By', 'Error'],
       filtered.map((r) => [r.id, r.createdAt ?? '', r.channel ?? '', r.documentLabel ?? '', r.entityType ?? '', r.recipient ?? '', r.subject ?? '', r.status ?? '', r.createdBy ?? '', r.errorMessage ?? ''])
     );
+    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'COMMUNICATION', fileName: 'communication-center.xlsx', status: 'COMPLETED' });
+  };
+
+  const exportCsv = () => {
+    triggerCsvDownload(
+      'communication-center.csv',
+      ['ID', 'Timestamp', 'Channel', 'Document', 'Entity Type', 'Recipient', 'Subject', 'Status', 'Sent By', 'Error'],
+      filtered.map((r) => [r.id, r.createdAt ?? '', r.channel ?? '', r.documentLabel ?? '', r.entityType ?? '', r.recipient ?? '', r.subject ?? '', r.status ?? '', r.createdBy ?? '', r.errorMessage ?? ''])
+    );
+    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'COMMUNICATION', fileName: 'communication-center.csv', status: 'COMPLETED' });
+  };
 
   const exportPdf = () =>
     openPrintableRegisterPdf({
@@ -303,7 +314,7 @@ export function CommunicationCenterPage() {
             <ErpButton size="sm" roleVariant="secondary" icon="email" onClick={() => setOutboxOpen(true)}>
               Email Outbox
             </ErpButton>
-            {canExport ? <ExportMenu onExportExcel={exportExcel} onExportPdf={exportPdf} /> : null}
+            {canExport ? <ExportMenu onExportExcel={exportExcel} onExportCsv={exportCsv} onExportPdf={exportPdf} /> : null}
             <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void commsQ.refetch()}>
               Refresh
             </ErpButton>

@@ -28,8 +28,8 @@ import type {
   ThreeWayMatchDto,
 } from '../../core/api/governanceTypes';
 import { formatBusinessDateTime, formatInr } from '../../core/clock/businessClock';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
-import { openPrintableRegisterPdf } from '../../core/export/exportRegister';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useAuth } from '../../core/auth/permissions';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
@@ -552,12 +552,24 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
     []
   );
 
-  const exportAuditCsv = () =>
+  const exportAuditXlsx = () => {
+    triggerXlsxDownload(
+      'global-audit-trail.xlsx',
+      'Audit Trail',
+      ['Date / Time', 'Module', 'Reference', 'Action', 'Category', 'Changed Field', 'Old Value', 'New Value', 'User', 'Source'],
+      flattenedAuditRows.map((r) => [formatBusinessDateTime(r.createdAt), r.entityType, r.referenceNo, r.action, r.category, r.fieldName, r.oldValue, r.newValue, r.createdBy, r.source])
+    );
+    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'AUDIT', fileName: 'global-audit-trail.xlsx', status: 'COMPLETED' });
+  };
+
+  const exportAuditCsv = () => {
     triggerCsvDownload(
       'global-audit-trail.csv',
       ['Date / Time', 'Module', 'Reference', 'Action', 'Category', 'Changed Field', 'Old Value', 'New Value', 'User', 'Source'],
       flattenedAuditRows.map((r) => [formatBusinessDateTime(r.createdAt), r.entityType, r.referenceNo, r.action, r.category, r.fieldName, r.oldValue, r.newValue, r.createdBy, r.source])
     );
+    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'AUDIT', fileName: 'global-audit-trail.csv', status: 'COMPLETED' });
+  };
 
   const exportAuditPdf = () =>
     openPrintableRegisterPdf({
@@ -587,7 +599,7 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
             <div className="text-xs erp-fg-neutral">1:1 Jasvi-Desktop {tab === 'AUDIT' ? 'GlobalAudit' : tab === 'AUTOMATION' ? 'AutomationCenter' : tab === 'BACKUPS' ? 'BackupRestore' : tab === 'DIAGNOSTICS' ? 'SystemDiagnostics' : 'Downloads'} workspace</div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {tab === 'AUDIT' ? <ExportMenu onExportExcel={exportAuditCsv} onExportPdf={exportAuditPdf} /> : null}
+            {tab === 'AUDIT' ? <ExportMenu onExportExcel={exportAuditXlsx} onExportCsv={exportAuditCsv} onExportPdf={exportAuditPdf} /> : null}
             {tab === 'BACKUPS' ? (
               <>
                 <ErpButton roleVariant="secondary" size="sm" icon="export" onClick={() => { void downloadAuthenticatedFile('/api/authority/backups/recovery-package', 'jasvi-recovery-package.zip'); }}>

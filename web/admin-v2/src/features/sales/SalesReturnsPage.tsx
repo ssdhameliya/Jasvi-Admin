@@ -16,7 +16,7 @@ import type { ReturnDetailsDto, ReturnPageDto, ReturnRefundRowDto, ReturnSummary
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDate, formatInr, resolveDatePreset, todayBusinessIso, type QuickDatePreset } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
 import { fetchAllFilteredPages, openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useSettings } from '../../core/settings/settingsStore';
 import { CreateSalesReturnModal, EmailDispatchModal, OfficialDocPreviewModal, WhatsappDispatchModal } from './components/SalesDialogs';
@@ -181,7 +181,7 @@ export function SalesReturnsPage({
     setWaCtx({ row: r, docId, rowVersion, phone });
   };
 
-  const exportCsv = async () => {
+  const exportFormat = async (fmt: 'XLSX' | 'CSV') => {
     try {
       const all = await fetchAllFilteredPages<ReturnSummaryDto>((idx, size) => {
         const p = new URLSearchParams({ type: 'SALES RETURN', page: String(idx), size: String(size) });
@@ -192,14 +192,16 @@ export function SalesReturnsPage({
         if (toDate) p.set('to', toDate);
         return `/api/returns/page?${p.toString()}`;
       });
-      const fileName = `sales-returns-${todayBusinessIso()}.csv`;
-      triggerCsvDownload(
-        fileName,
-        ['Return #', 'Date', 'Invoice #', 'Customer', 'Reason', 'Status', 'Refund Status', 'Total', 'Refunded'],
-        all.map((r) => [r.no, formatBusinessDate(r.date), r.invoice, r.party, r.reason, r.status, r.refundStatus, r.total, r.refund])
-      );
-      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'SALES_RETURN', fileName, status: 'COMPLETED' });
-      pushToast({ tone: 'success', title: 'Export All Complete', body: `${all.length} sales return(s) exported.` });
+      const headers = ['Return #', 'Date', 'Invoice #', 'Customer', 'Reason', 'Status', 'Refund Status', 'Total', 'Refunded'];
+      const mapped = all.map((r) => [r.no, formatBusinessDate(r.date), r.invoice, r.party, r.reason, r.status, r.refundStatus, Number(r.total ?? 0), Number(r.refund ?? 0)]);
+      const fileName = `sales-returns-${todayBusinessIso()}.${fmt === 'XLSX' ? 'xlsx' : 'csv'}`;
+      if (fmt === 'XLSX') {
+        triggerXlsxDownload(fileName, 'Sales Returns', headers, mapped);
+      } else {
+        triggerCsvDownload(fileName, headers, mapped);
+      }
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: fmt, moduleName: 'SALES_RETURN', fileName, status: 'COMPLETED' });
+      pushToast({ tone: 'success', title: `Export ${fmt} Complete`, body: `${all.length} sales return(s) exported.` });
     } catch (err) {
       pushToast({ tone: 'danger', title: 'Export Failed', body: err instanceof Error ? err.message : 'Error' });
     }
@@ -383,7 +385,7 @@ export function SalesReturnsPage({
           actions={
             <div className="flex gap-2">
               {canEdit ? <ErpButton roleVariant="create" size="sm" icon="create" onClick={() => setPickSaleOpen(true)}>Add Sales Return</ErpButton> : null}
-              {canExport ? <ExportMenu onExportExcel={() => void exportCsv()} onExportPdf={() => void exportPdf()} /> : <ExportMenu />}
+              {canExport ? <ExportMenu onExportExcel={() => void exportFormat('XLSX')} onExportCsv={() => void exportFormat('CSV')} onExportPdf={() => void exportPdf()} /> : <ExportMenu />}
               <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
             </div>
           }

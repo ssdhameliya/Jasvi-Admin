@@ -24,8 +24,8 @@ import {
   type QuickDatePreset,
 } from '../../core/clock/businessClock';
 import { buildDocumentRenderUrl, downloadOfficialDocument } from '../../core/documents/officialDocs';
-import { triggerXlsxDownload } from '../../core/export/exportCsv';
-import { openPrintableRegisterPdf } from '../../core/export/exportRegister';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
 
@@ -250,12 +250,23 @@ export function DownloadsPage() {
       {
         id: 'file',
         header: 'File Name / Document',
-        cell: ({ row }) => (
-          <div className="space-y-0.5">
-            <div className="font-bold">{row.original.fileName || row.original.documentRef || '—'}</div>
-            {row.original.documentRef ? <div className="erp-mono erp-fg-primary text-xs">{row.original.documentRef}</div> : null}
-          </div>
-        ),
+        cell: ({ row }) => {
+          const r = row.original;
+          const label = r.fileName || r.documentRef || '—';
+          return (
+            <div className="space-y-0.5">
+              <ErpButton
+                roleVariant="ghost"
+                size="sm"
+                className="font-bold erp-fg-primary text-left p-0 h-auto justify-start hover:underline"
+                onClick={() => { void handleDownloadCopy(r); }}
+              >
+                {label}
+              </ErpButton>
+              {r.documentRef ? <div className="erp-mono erp-fg-neutral text-xs">{r.documentRef}</div> : null}
+            </div>
+          );
+        },
       },
       { accessorKey: 'moduleName', header: 'Module', cell: ({ row }) => row.original.moduleName || '—' },
       {
@@ -303,6 +314,22 @@ export function DownloadsPage() {
             ...(isServerFile
               ? [{ id: 'retry', label: isFailed ? 'Retry / Regenerate' : 'Regenerate Copy', icon: 'refresh' as const, onSelect: () => { void handleRetryRegenerate(r); } }]
               : []),
+            ...((r.channel ?? '').toUpperCase() === 'EMAIL' || (r.channel ?? '').toUpperCase() === 'WHATSAPP' || Boolean(renderType)
+              ? [{
+                  id: 'retry-comm',
+                  label: (r.channel ?? '').toUpperCase() === 'WHATSAPP' ? 'Retry Send WhatsApp' : 'Retry Send Email',
+                  icon: ((r.channel ?? '').toUpperCase() === 'WHATSAPP' ? 'whatsapp' : 'email') as 'whatsapp' | 'email',
+                  onSelect: () => {
+                    const ok = openDeepLink({
+                      moduleKey: renderType || r.entityType || 'COMMUNICATION',
+                      reference: r.documentRef || r.recipient || '',
+                      recordId: r.entityId ?? undefined,
+                      source: 'Downloads Center',
+                    });
+                    if (!ok) pushToast({ tone: 'info', title: 'Open Communication Center', body: r.recipient || r.documentRef || '' });
+                  },
+                }]
+              : []),
             ...(r.documentRef || r.entityType
               ? [{
                   id: 'open',
@@ -330,27 +357,33 @@ export function DownloadsPage() {
     []
   );
 
-  const exportLogCsv = () =>
-    triggerXlsxDownload(
-      'downloads-transfer-log.xlsx',
-      'Transfers',
-      ['Date & Time', 'Category', 'Format', 'File Name', 'Document Ref', 'Module', 'Channel', 'Recipient', 'Size', 'Status', 'Retries', 'User', 'Error'],
-      filtered.map((r) => [
-        formatBusinessDateTime(r.createdAt),
-        r.category ?? '',
-        r.fileFormat ?? '',
-        r.fileName ?? '',
-        r.documentRef ?? '',
-        r.moduleName ?? '',
-        r.channel ?? '',
-        r.recipient ?? '',
-        formatBytes(r.fileSizeBytes),
-        r.status ?? '',
-        r.retryCount ?? 0,
-        r.createdBy ?? '',
-        r.errorMessage ?? '',
-      ])
-    );
+  const exportHeaders = ['Date & Time', 'Category', 'Format', 'File Name', 'Document Ref', 'Module', 'Channel', 'Recipient', 'Size', 'Status', 'Retries', 'User', 'Error'];
+  const buildExportRows = () =>
+    filtered.map((r) => [
+      formatBusinessDateTime(r.createdAt),
+      r.category ?? '',
+      r.fileFormat ?? '',
+      r.fileName ?? '',
+      r.documentRef ?? '',
+      r.moduleName ?? '',
+      r.channel ?? '',
+      r.recipient ?? '',
+      formatBytes(r.fileSizeBytes),
+      r.status ?? '',
+      r.retryCount ?? 0,
+      r.createdBy ?? '',
+      r.errorMessage ?? '',
+    ]);
+
+  const exportLogXlsx = () => {
+    triggerXlsxDownload('downloads-transfer-log.xlsx', 'Transfers', exportHeaders, buildExportRows());
+    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'Downloads Center', fileName: 'downloads-transfer-log.xlsx', status: 'COMPLETED' });
+  };
+
+  const exportLogCsv = () => {
+    triggerCsvDownload('downloads-transfer-log.csv', exportHeaders, buildExportRows());
+    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'Downloads Center', fileName: 'downloads-transfer-log.csv', status: 'COMPLETED' });
+  };
 
   const exportLogPdf = () =>
     openPrintableRegisterPdf({
@@ -380,7 +413,7 @@ export function DownloadsPage() {
       icon="export"
       actions={
         <div className="flex flex-wrap gap-2">
-          <ExportMenu onExportExcel={exportLogCsv} onExportPdf={exportLogPdf} />
+          <ExportMenu onExportExcel={exportLogXlsx} onExportCsv={exportLogCsv} onExportPdf={exportLogPdf} />
           <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => { void listQ.refetch(); void metricsQ.refetch(); }}>Refresh</ErpButton>
         </div>
       }
@@ -454,7 +487,30 @@ export function DownloadsPage() {
               <pre className="whitespace-pre-wrap erp-mono m-0">{inspectItem.errorMessage}</pre>
             </div>
           ) : null}
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
+            {getRenderableType(inspectItem) || getTemplateModule(inspectItem) ? (
+              <ErpButton size="sm" roleVariant="secondary" icon="export" onClick={() => { void handleDownloadCopy(inspectItem); }}>
+                Download Copy
+              </ErpButton>
+            ) : null}
+            {(inspectItem.channel ?? '').toUpperCase() === 'EMAIL' || (inspectItem.channel ?? '').toUpperCase() === 'WHATSAPP' || Boolean(getRenderableType(inspectItem)) ? (
+              <ErpButton
+                size="sm"
+                roleVariant="comms"
+                icon={(inspectItem.channel ?? '').toUpperCase() === 'WHATSAPP' ? 'whatsapp' : 'email'}
+                onClick={() => {
+                  openDeepLink({
+                    moduleKey: getRenderableType(inspectItem) || inspectItem.entityType || 'COMMUNICATION',
+                    reference: inspectItem.documentRef || inspectItem.recipient || '',
+                    recordId: inspectItem.entityId ?? undefined,
+                    source: 'Downloads Center',
+                  });
+                  setInspectItem(null);
+                }}
+              >
+                {(inspectItem.channel ?? '').toUpperCase() === 'WHATSAPP' ? 'Retry Send WhatsApp' : 'Retry Send Email'}
+              </ErpButton>
+            ) : null}
             {inspectItem.documentRef ? (
               <ErpButton size="sm" roleVariant="primary" icon="link" onClick={() => { openDeepLink({ reference: inspectItem.documentRef, moduleKey: inspectItem.entityType || inspectItem.moduleName, source: 'Downloads Center' }); setInspectItem(null); }}>
                 Open Linked Record

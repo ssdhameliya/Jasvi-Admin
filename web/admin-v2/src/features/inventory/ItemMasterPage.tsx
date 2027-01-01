@@ -20,8 +20,8 @@ import { apiRequest } from '../../core/api/httpClient';
 import type { MasterItemDto, StockHistoryDto } from '../../core/api/inventoryTypes';
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDate, formatInr } from '../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../core/export/exportCsv';
-import { recordDownloadTransfer } from '../../core/export/exportRegister';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useLookupValues } from '../../core/lookups/useLookups';
 import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { RecordAuditDrawer } from '../shared/PartyAuditDrawer';
@@ -325,19 +325,28 @@ export function ItemMasterPage() {
     [selectedCodes, paged, allPagedSelected, canCreate, canEdit, canDelete, canCreateSale, canCreatePurchase]
   );
 
-  const exportXlsx = () => {
+  const exportItems = (fmt: 'XLSX' | 'CSV' | 'PDF') => {
     if (!canExport) {
       pushToast({ tone: 'warning', title: 'Permission Required', body: 'You need INVENTORY.EXPORT to export.' });
       return;
     }
-    const fileName = 'Item_Master.xlsx';
-    triggerXlsxDownload(
-      fileName,
-      'Items',
-      ['Item Code', 'Item Name', 'Category', 'Brand', 'Material', 'Size', 'Unit', 'HSN/SAC', 'GST %', 'Discount %', 'Purchase Price', 'Selling Price', 'In Stock', 'Min Stock', 'Location', 'Remarks'],
-      filtered.map((r) => [r.itemCode, r.description, r.category, r.brand, r.material, r.size, r.unit, r.hsn, Number(r.gst ?? 0), Number(r.discountPercent ?? 0), Number(r.purchasePrice ?? 0), Number(r.sellingPrice ?? 0), Number(r.openingStock ?? 0), Number(r.minimumStock ?? 0), r.location, r.remarks])
-    );
-    recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'EXCEL', moduleName: 'ITEM', fileName, status: 'COMPLETED' });
+    const headers = ['Item Code', 'Item Name', 'Category', 'Brand', 'Material', 'Size', 'Unit', 'HSN/SAC', 'GST %', 'Discount %', 'Purchase Price', 'Selling Price', 'In Stock', 'Min Stock', 'Location', 'Remarks'];
+    const mapped = filtered.map((r) => [r.itemCode, r.description, r.category, r.brand, r.material, r.size, r.unit, r.hsn, Number(r.gst ?? 0), Number(r.discountPercent ?? 0), Number(r.purchasePrice ?? 0), Number(r.sellingPrice ?? 0), Number(r.openingStock ?? 0), Number(r.minimumStock ?? 0), r.location, r.remarks]);
+    if (fmt === 'XLSX') {
+      triggerXlsxDownload('Item_Master.xlsx', 'Items', headers, mapped);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'ITEM', fileName: 'Item_Master.xlsx', status: 'COMPLETED' });
+    } else if (fmt === 'CSV') {
+      triggerCsvDownload('Item_Master.csv', headers, mapped);
+      recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'ITEM', fileName: 'Item_Master.csv', status: 'COMPLETED' });
+    } else {
+      openPrintableRegisterPdf({
+        title: 'Items Master Catalog',
+        subtitle: `${filtered.length} item(s)`,
+        headers: ['Item Code', 'Item Name', 'Category', 'Unit', 'HSN', 'GST %', 'Purchase ₹', 'Selling ₹', 'In Stock', 'Min Stock'],
+        rows: filtered.map((r) => [r.itemCode, r.description, r.category ?? '', r.unit ?? '', r.hsn ?? '', `${Number(r.gst ?? 0)}%`, Number(r.purchasePrice ?? 0).toFixed(2), Number(r.sellingPrice ?? 0).toFixed(2), Number(r.openingStock ?? 0), Number(r.minimumStock ?? 0)]),
+        moduleName: 'ITEM',
+      });
+    }
   };
 
   const marginPct = editItem && Number(editItem.purchasePrice ?? 0) > 0
@@ -363,7 +372,7 @@ export function ItemMasterPage() {
               <ErpButton roleVariant="secondary" size="sm" icon="filter" onClick={() => { setSearch(''); setPage(1); }}>Reset</ErpButton>
               <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
               {canImport ? <ErpButton roleVariant="secondary" size="sm" icon="import" onClick={() => openDeepLink({ moduleKey: 'IMPORT', reference: 'items', source: 'Item Master' })}>Import Excel</ErpButton> : null}
-              {canExport ? <ExportMenu onExportExcel={exportXlsx} /> : null}
+              {canExport ? <ExportMenu onExportExcel={() => exportItems('XLSX')} onExportCsv={() => exportItems('CSV')} onExportPdf={() => exportItems('PDF')} /> : null}
             </div>
             {canDelete && selectedCodes.length > 0 ? (
               <div className="flex items-center gap-2 text-xs">
@@ -391,7 +400,7 @@ export function ItemMasterPage() {
             highlightedRowId={selectedRow?.id ?? null}
             onRowClick={(r) => setSelectedRow(r)}
             hideCsvButton
-            onExportCsv={exportXlsx}
+            onExportCsv={() => exportItems('CSV')}
             emptyMessage={query.isLoading ? 'Loading items...' : 'No items found.'}
           />
         }

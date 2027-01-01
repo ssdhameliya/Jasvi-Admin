@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveDeepLinkTarget } from '../navigation/deepLinkRouter';
 import { buildExecutiveEmailHtml } from '../comms/templateEngine';
 import { filterSelectOptions } from '../../components/erp/SearchableSelect';
+import { buildBrandedRegisterPdfHtml } from '../export/exportRegister';
 
 const readSrc = (rel: string) => readFileSync(resolve(process.cwd(), 'src', rel), 'utf8');
 
@@ -921,5 +922,51 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(shell).toContain("settings.values['company.phone']");
     expect(shell).toContain("settings.values['company.email']");
     expect(shell).toContain("settings.values['company.website']");
+    expect(shell).toContain("settings.values['company.gstin']");
+  });
+
+  it('Universal ExportMenu offers XLSX, CSV & Branded PDF matching EnterpriseBrandedPdfService', () => {
+    const menu = readSrc('components/erp/ExportMenu.tsx');
+    expect(menu).toContain('Export Excel (All Filtered)');
+    expect(menu).toContain('Export CSV (All Filtered)');
+    expect(menu).toContain('Export PDF (All Filtered)');
+    expect(menu).toContain('onExportCsv');
+
+    const pdfHtml = buildBrandedRegisterPdfHtml({
+      title: 'Sales Register',
+      moduleName: 'SALE',
+      subtitle: '2 filtered invoice(s)',
+      headers: ['Invoice No.', 'Date', 'Customer', 'GSTIN', 'Total (₹)', 'Paid (₹)', 'Pending (₹)'],
+      rows: [['IN/01', '01 Jan 2027', 'Apex Valves', '24AAACA0000A1Z5', '₹10,000.00', '₹4,000.00', '₹6,000.00']],
+      kpis: [{ label: 'Total Sales', value: '₹10,000.00' }],
+      brandingOverride: {
+        companyName: 'JASVI INDUSTRIES',
+        tagline: 'Industrial Automation',
+        address: 'Ahmedabad, Gujarat',
+        phone: '+91 9876543210',
+        email: 'info@jasvi.in',
+        website: 'https://jasvi.in',
+        gstin: '24AAAAA0000A1Z5',
+        pan: 'AAAAA0000A',
+        logoUrl: '/api/authority/resources/BUSINESS_ASSET/company.logoPath',
+        signatureUrl: '/api/authority/resources/BUSINESS_ASSET/company.signaturePath',
+      },
+    });
+    expect(pdfHtml).toContain('JASVI INDUSTRIES');
+    expect(pdfHtml).toContain('Industrial Automation');
+    expect(pdfHtml).toContain('Ahmedabad, Gujarat');
+    expect(pdfHtml).toContain('GSTIN: 24AAAAA0000A1Z5');
+    expect(pdfHtml).toContain('PAN: AAAAA0000A');
+    expect(pdfHtml).toContain('Authorized Signatory');
+    expect(pdfHtml).toContain('A4 landscape');
+    expect(pdfHtml).toContain('brand-logo');
+    expect(pdfHtml).toContain('Total Sales');
+    expect(pdfHtml).toContain('Page ');
+
+    const dl = readSrc('features/downloads/DownloadsPage.tsx');
+    expect(dl).toContain('onExportCsv={exportLogCsv}');
+    expect(dl).toContain('onExportExcel={exportLogXlsx}');
+    expect(dl).toContain('Retry Send WhatsApp');
+    expect(dl).toContain('Retry Send Email');
   });
 });

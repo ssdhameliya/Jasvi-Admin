@@ -531,6 +531,11 @@ export function AppShell({
             <span>{settings.values['company.website'].trim()}</span>
           </span>
         ) : null}
+        {settings.values['company.gstin']?.trim() ? (
+          <span className="erp-footer-item erp-footer-detail erp-mono">
+            <span>GSTIN: {settings.values['company.gstin'].trim()}</span>
+          </span>
+        ) : null}
         <span className="erp-footer-item erp-footer-clock erp-mono">
           <Calendar size={13} aria-hidden="true" />
           <span>{formatBusinessDateTime(now)}</span>

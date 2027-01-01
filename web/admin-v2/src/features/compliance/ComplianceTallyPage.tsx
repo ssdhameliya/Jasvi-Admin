@@ -22,7 +22,8 @@ import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { apiRequest, downloadAuthenticatedFile } from '../../core/api/httpClient';
 import type { Gstr2bMetricsDto, Gstr2bRecordDto, Gstr3bSummaryDto } from '../../core/api/bankingTypes';
 import { formatBusinessDate, formatBusinessDateTime, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 
 type CompTab = 'GSTR2B' | 'GSTR3B' | 'GSTR1' | 'EINVOICE' | 'TDS' | 'EWAY' | 'TALLY';
 type Gstr1Sub = 'B2B' | 'B2CS' | 'CDNR' | 'HSN' | 'DOCS';
@@ -515,53 +516,39 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
             <ExportMenu
               onExportExcel={() => {
                 if (tab === 'GSTR2B') {
-                  triggerXlsxDownload(
-                    `gstr2b-${period}.xlsx`,
-                    'GSTR-2B',
-                    ['GSTIN', 'Supplier', 'Invoice', 'Date', 'Taxable', 'IGST', 'CGST', 'SGST', 'Status'],
-                    (gstr2bQ.data ?? []).map((r) => [
-                      r.supplierGstin,
-                      r.supplierTradeName ?? '',
-                      r.invoiceNumber,
-                      r.invoiceDate ?? '',
-                      Number(r.taxableValue ?? 0),
-                      Number(r.igstAmount ?? 0),
-                      Number(r.cgstAmount ?? 0),
-                      Number(r.sgstAmount ?? 0),
-                      r.matchStatus ?? '',
-                    ])
-                  );
+                  triggerXlsxDownload(`gstr2b-${period}.xlsx`, 'GSTR-2B', ['GSTIN', 'Supplier', 'Invoice', 'Date', 'Taxable', 'IGST', 'CGST', 'SGST', 'Status'], (gstr2bQ.data ?? []).map((r) => [r.supplierGstin, r.supplierTradeName ?? '', r.invoiceNumber, r.invoiceDate ?? '', Number(r.taxableValue ?? 0), Number(r.igstAmount ?? 0), Number(r.cgstAmount ?? 0), Number(r.sgstAmount ?? 0), r.matchStatus ?? '']));
+                  recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'GST', fileName: `gstr2b-${period}.xlsx`, status: 'COMPLETED' });
                 } else if (tab === 'EWAY') {
-                  triggerXlsxDownload(
-                    'eway-bills.xlsx',
-                    'E-Way Bills',
-                    ['ID', 'E-Way No', 'Doc No', 'Party', 'Vehicle', 'Distance', 'Value', 'Status'],
-                    (ewayQ.data ?? []).map((r) => [
-                      String(r.id ?? ''),
-                      String(r.ewayBillNo ?? ''),
-                      String(r.docNo ?? ''),
-                      String(r.toPartyName ?? ''),
-                      String(r.vehicleNo ?? ''),
-                      Number(r.actualDistKm ?? 0),
-                      Number(r.totalValue ?? 0),
-                      String(r.status ?? ''),
-                    ])
-                  );
+                  triggerXlsxDownload('eway-bills.xlsx', 'E-Way Bills', ['ID', 'E-Way No', 'Doc No', 'Party', 'Vehicle', 'Distance', 'Value', 'Status'], (ewayQ.data ?? []).map((r) => [String(r.id ?? ''), String(r.ewayBillNo ?? ''), String(r.docNo ?? ''), String(r.toPartyName ?? ''), String(r.vehicleNo ?? ''), Number(r.actualDistKm ?? 0), Number(r.totalValue ?? 0), String(r.status ?? '')]));
+                  recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'EWAY', fileName: 'eway-bills.xlsx', status: 'COMPLETED' });
                 } else if (tab === 'TALLY') {
-                  triggerXlsxDownload(
-                    'tally-batches.xlsx',
-                    'Tally Batches',
-                    ['Batch Ref', 'Client', 'Files', 'Processed', 'Status'],
-                    (tallyQ.data ?? []).map((r) => [
-                      String(r.batchReference ?? ''),
-                      String(r.clientName ?? ''),
-                      Number(r.totalFiles ?? 0),
-                      Number(r.processedCount ?? 0),
-                      String(r.status ?? ''),
-                    ])
-                  );
+                  triggerXlsxDownload('tally-batches.xlsx', 'Tally Batches', ['Batch Ref', 'Client', 'Files', 'Processed', 'Status'], (tallyQ.data ?? []).map((r) => [String(r.batchReference ?? ''), String(r.clientName ?? ''), Number(r.totalFiles ?? 0), Number(r.processedCount ?? 0), String(r.status ?? '')]));
+                  recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'TALLY', fileName: 'tally-batches.xlsx', status: 'COMPLETED' });
                 } else {
                   void downloadAuthenticatedFile(`/api/gst/gstr1/${encodeURIComponent(period)}/json`, `gstr1-${period}.json`);
+                }
+              }}
+              onExportCsv={() => {
+                if (tab === 'GSTR2B') {
+                  triggerCsvDownload(`gstr2b-${period}.csv`, ['GSTIN', 'Supplier', 'Invoice', 'Date', 'Taxable', 'IGST', 'CGST', 'SGST', 'Status'], (gstr2bQ.data ?? []).map((r) => [r.supplierGstin, r.supplierTradeName ?? '', r.invoiceNumber, r.invoiceDate ?? '', Number(r.taxableValue ?? 0), Number(r.igstAmount ?? 0), Number(r.cgstAmount ?? 0), Number(r.sgstAmount ?? 0), r.matchStatus ?? '']));
+                  recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'GST', fileName: `gstr2b-${period}.csv`, status: 'COMPLETED' });
+                } else if (tab === 'EWAY') {
+                  triggerCsvDownload('eway-bills.csv', ['ID', 'E-Way No', 'Doc No', 'Party', 'Vehicle', 'Distance', 'Value', 'Status'], (ewayQ.data ?? []).map((r) => [String(r.id ?? ''), String(r.ewayBillNo ?? ''), String(r.docNo ?? ''), String(r.toPartyName ?? ''), String(r.vehicleNo ?? ''), Number(r.actualDistKm ?? 0), Number(r.totalValue ?? 0), String(r.status ?? '')]));
+                  recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'EWAY', fileName: 'eway-bills.csv', status: 'COMPLETED' });
+                } else if (tab === 'TALLY') {
+                  triggerCsvDownload('tally-batches.csv', ['Batch Ref', 'Client', 'Files', 'Processed', 'Status'], (tallyQ.data ?? []).map((r) => [String(r.batchReference ?? ''), String(r.clientName ?? ''), Number(r.totalFiles ?? 0), Number(r.processedCount ?? 0), String(r.status ?? '')]));
+                  recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'TALLY', fileName: 'tally-batches.csv', status: 'COMPLETED' });
+                } else {
+                  void downloadAuthenticatedFile(`/api/gst/gstr1/${encodeURIComponent(period)}/json`, `gstr1-${period}.json`);
+                }
+              }}
+              onExportPdf={() => {
+                if (tab === 'GSTR2B') {
+                  openPrintableRegisterPdf({ title: `GSTR-2B Reconciliation (${period})`, headers: ['GSTIN', 'Supplier', 'Invoice', 'Date', 'Taxable', 'IGST', 'CGST', 'SGST', 'Status'], rows: (gstr2bQ.data ?? []).map((r) => [r.supplierGstin, r.supplierTradeName ?? '', r.invoiceNumber, r.invoiceDate ?? '', Number(r.taxableValue ?? 0), Number(r.igstAmount ?? 0), Number(r.cgstAmount ?? 0), Number(r.sgstAmount ?? 0), r.matchStatus ?? '']), moduleName: 'GST' });
+                } else if (tab === 'EWAY') {
+                  openPrintableRegisterPdf({ title: 'E-Way Bill Register', headers: ['ID', 'E-Way No', 'Doc No', 'Party', 'Vehicle', 'Distance', 'Value', 'Status'], rows: (ewayQ.data ?? []).map((r) => [String(r.id ?? ''), String(r.ewayBillNo ?? ''), String(r.docNo ?? ''), String(r.toPartyName ?? ''), String(r.vehicleNo ?? ''), Number(r.actualDistKm ?? 0), Number(r.totalValue ?? 0), String(r.status ?? '')]), moduleName: 'EWAY' });
+                } else {
+                  openPrintableRegisterPdf({ title: tab === 'TALLY' ? 'Tally Batches' : `GST Return (${period})`, headers: ['Batch Ref', 'Client', 'Files', 'Processed', 'Status'], rows: (tallyQ.data ?? []).map((r) => [String(r.batchReference ?? ''), String(r.clientName ?? ''), Number(r.totalFiles ?? 0), Number(r.processedCount ?? 0), String(r.status ?? '')]), moduleName: 'TALLY' });
                 }
               }}
             />

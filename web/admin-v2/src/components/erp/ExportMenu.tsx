@@ -2,17 +2,19 @@ import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { ActionMenu, type ActionMenuItem } from './ActionMenu';
 
 /**
- * Single Unified 4-Option Export Menu across ALL registers and masters:
- * 1. Export Excel (All Filtered)
- * 2. Export PDF (All Filtered)
- * 3. Print Register
- * 4. Downloads & Transfer Center
+ * Single Unified Export Menu across ALL registers and masters:
+ * 1. Export Excel (All Filtered)  — real .xlsx workbook
+ * 2. Export CSV (All Filtered)    — formula-safe .csv
+ * 3. Export PDF (All Filtered)    — Desktop-parity branded executive PDF
+ * 4. Print Register
+ * 5. Downloads & Transfer Center
  */
 export function ExportMenu({
   label = 'Export',
   disabled = false,
   exporting = false,
   onExportExcel,
+  onExportCsv,
   onExportPdf,
   onPrint,
 }: {
@@ -20,6 +22,7 @@ export function ExportMenu({
   disabled?: boolean;
   exporting?: boolean;
   onExportExcel?: () => void;
+  onExportCsv?: () => void;
   onExportPdf?: () => void;
   onPrint?: () => void;
 }) {
@@ -28,6 +31,9 @@ export function ExportMenu({
   const items: ActionMenuItem[] = [
     ...(onExportExcel
       ? [{ id: 'excel', label: exporting ? 'Exporting Excel...' : 'Export Excel (All Filtered)', icon: 'excel' as const, disabled: disabled || exporting, onSelect: onExportExcel }]
+      : []),
+    ...(onExportCsv
+      ? [{ id: 'csv', label: exporting ? 'Exporting CSV...' : 'Export CSV (All Filtered)', icon: 'ledger' as const, disabled: disabled || exporting, onSelect: onExportCsv }]
       : []),
     ...(onExportPdf
       ? [{ id: 'pdf', label: exporting ? 'Generating PDF...' : 'Export PDF (All Filtered)', icon: 'pdf' as const, disabled: disabled || exporting, onSelect: onExportPdf }]

@@ -19,7 +19,8 @@ import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { useAuth } from '../../../core/auth/permissions';
 import { apiRequest } from '../../../core/api/httpClient';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../../core/clock/businessClock';
-import { triggerXlsxDownload } from '../../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../../core/export/exportRegister';
 
 export interface EInvoiceRowDto {
   saleId: number;
@@ -410,26 +411,23 @@ export function EInvoiceTab() {
           ) : null}
           {canExport ? (
             <ExportMenu
-              onExportExcel={() =>
-                triggerXlsxDownload(
-                  `einvoice-register-${todayBusinessIso()}.xlsx`,
-                  'e-Invoice',
-                  ['Invoice No', 'Date', 'Customer', 'Buyer GSTIN', 'Taxable', 'Tax', 'Total', 'Status', 'IRN', 'Ack No', 'Ack Date'],
-                  rows.map((r) => [
-                    r.invoiceNo,
-                    r.invoiceDate,
-                    r.customerName,
-                    r.buyerGstin,
-                    Number(r.taxableValue ?? 0),
-                    Number(r.taxAmount ?? 0),
-                    Number(r.invoiceTotal ?? 0),
-                    r.einvoiceStatus,
-                    r.irn ?? '',
-                    r.irnAckNo ?? '',
-                    r.irnAckDate ?? '',
-                  ])
-                )
-              }
+              onExportExcel={() => {
+                const headers = ['Invoice No', 'Date', 'Customer', 'Buyer GSTIN', 'Taxable', 'Tax', 'Total', 'Status', 'IRN', 'Ack No', 'Ack Date'];
+                const out = rows.map((r) => [r.invoiceNo, r.invoiceDate, r.customerName, r.buyerGstin, Number(r.taxableValue ?? 0), Number(r.taxAmount ?? 0), Number(r.invoiceTotal ?? 0), r.einvoiceStatus, r.irn ?? '', r.irnAckNo ?? '', r.irnAckDate ?? '']);
+                triggerXlsxDownload(`einvoice-register-${todayBusinessIso()}.xlsx`, 'e-Invoice', headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'EINVOICE', fileName: `einvoice-register-${todayBusinessIso()}.xlsx`, status: 'COMPLETED' });
+              }}
+              onExportCsv={() => {
+                const headers = ['Invoice No', 'Date', 'Customer', 'Buyer GSTIN', 'Taxable', 'Tax', 'Total', 'Status', 'IRN', 'Ack No', 'Ack Date'];
+                const out = rows.map((r) => [r.invoiceNo, r.invoiceDate, r.customerName, r.buyerGstin, Number(r.taxableValue ?? 0), Number(r.taxAmount ?? 0), Number(r.invoiceTotal ?? 0), r.einvoiceStatus, r.irn ?? '', r.irnAckNo ?? '', r.irnAckDate ?? '']);
+                triggerCsvDownload(`einvoice-register-${todayBusinessIso()}.csv`, headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'EINVOICE', fileName: `einvoice-register-${todayBusinessIso()}.csv`, status: 'COMPLETED' });
+              }}
+              onExportPdf={() => {
+                const headers = ['Invoice No', 'Date', 'Customer', 'Buyer GSTIN', 'Taxable', 'Tax', 'Total', 'Status', 'IRN'];
+                const out = rows.map((r) => [r.invoiceNo, r.invoiceDate, r.customerName, r.buyerGstin, Number(r.taxableValue ?? 0), Number(r.taxAmount ?? 0), Number(r.invoiceTotal ?? 0), r.einvoiceStatus, r.irn ?? '']);
+                openPrintableRegisterPdf({ title: 'e-Invoice Register', subtitle: `${out.length} invoice(s)`, headers, rows: out, moduleName: 'EINVOICE' });
+              }}
             />
           ) : null}
         </div>

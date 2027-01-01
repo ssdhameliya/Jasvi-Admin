@@ -24,7 +24,8 @@ import type { CreditNoteDto, MasterPartyDto, SaleDto } from '../../core/api/sale
 import { useAuth } from '../../core/auth/permissions';
 import { formatBusinessDate, formatInr, todayBusinessIso } from '../../core/clock/businessClock';
 import { downloadOfficialDocument } from '../../core/documents/officialDocs';
-import { triggerCsvDownload } from '../../core/export/exportCsv';
+import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
+import { openPrintableRegisterPdf, recordDownloadTransfer } from '../../core/export/exportRegister';
 import { useLookupValues } from '../../core/lookups/useLookups';
 import { SalesReturnsPage } from './SalesReturnsPage';
 import { DispatchBarcodeModal, EmailDispatchModal, OfficialDocPreviewModal, WhatsappDispatchModal } from './components/SalesDialogs';
@@ -444,7 +445,25 @@ export function CreditNotesPage() {
                 New Credit Note
               </ErpButton>
             ) : null}
-            <ExportMenu onExportExcel={() => triggerCsvDownload('credit-notes.csv', ['Credit Note #', 'Date', 'Customer', 'Invoice Ref', 'Reason', 'Total'], filtered.map((c) => [c.creditNoteNo, c.noteDate ?? '', c.partyName ?? '', c.originalInvoiceNo ?? '', c.reasonCode ?? '', c.totalAmount ?? 0]))} />
+            <ExportMenu
+              onExportExcel={() => {
+                const headers = ['Credit Note #', 'Date', 'Customer', 'Invoice Ref', 'Reason', 'Total'];
+                const out = filtered.map((c) => [c.creditNoteNo, c.noteDate ?? '', c.partyName ?? '', c.originalInvoiceNo ?? '', c.reasonCode ?? '', Number(c.totalAmount ?? 0)]);
+                triggerXlsxDownload('credit-notes.xlsx', 'Credit Notes', headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'XLSX', moduleName: 'CREDIT_NOTE', fileName: 'credit-notes.xlsx', status: 'COMPLETED' });
+              }}
+              onExportCsv={() => {
+                const headers = ['Credit Note #', 'Date', 'Customer', 'Invoice Ref', 'Reason', 'Total'];
+                const out = filtered.map((c) => [c.creditNoteNo, c.noteDate ?? '', c.partyName ?? '', c.originalInvoiceNo ?? '', c.reasonCode ?? '', c.totalAmount ?? 0]);
+                triggerCsvDownload('credit-notes.csv', headers, out);
+                recordDownloadTransfer({ category: 'EXPORT', fileFormat: 'CSV', moduleName: 'CREDIT_NOTE', fileName: 'credit-notes.csv', status: 'COMPLETED' });
+              }}
+              onExportPdf={() => {
+                const headers = ['Credit Note #', 'Date', 'Customer', 'Invoice Ref', 'Reason', 'Total (₹)'];
+                const out = filtered.map((c) => [c.creditNoteNo, formatBusinessDate(c.noteDate), c.partyName ?? '', c.originalInvoiceNo ?? '', formatReason(c.reasonCode), formatInr(c.totalAmount ?? 0)]);
+                openPrintableRegisterPdf({ title: 'Credit Notes Register', subtitle: `${out.length} credit note(s)`, headers, rows: out, moduleName: 'CREDIT_NOTE' });
+              }}
+            />
             <ErpButton roleVariant="secondary" size="sm" icon="refresh" onClick={() => void query.refetch()}>Refresh</ErpButton>
           </div>
         }

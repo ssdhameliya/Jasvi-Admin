@@ -9,7 +9,7 @@ import { ModalFrame } from '../../../components/erp/dialogs/ErpModals';
 import { apiRequest } from '../../../core/api/httpClient';
 import type { ColumnarStatementDto, DrillDownResponseDto, ThreeTierStatementDto } from '../../../core/api/financeTypes';
 import { formatBusinessDate, formatInr, resolveDatePreset, todayBusinessIso } from '../../../core/clock/businessClock';
-import { triggerMultiSheetXlsxDownload, triggerXlsxDownload } from '../../../core/export/exportCsv';
+import { triggerCsvDownload, triggerMultiSheetXlsxDownload, triggerXlsxDownload } from '../../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../../core/export/exportRegister';
 import { useAuth } from '../../../core/auth/permissions';
 import { useSettings } from '../../../core/settings/settingsStore';
@@ -199,6 +199,7 @@ export function FinancialStatementsView() {
   const isGlDrill = drillCategory ? GL_DRILL_CATEGORIES.has(drillCategory) : false;
 
   const exportPnl = () => triggerXlsxDownload('financial-statements-pnl.xlsx', 'Profit & Loss', ['Classification', 'Code', 'Group', 'Amount'], pnlRows.map((r) => [r.name, r.code, r.group, Number(r.amount ?? 0)]));
+  const exportPnlCsv = () => triggerCsvDownload('financial-statements-pnl.csv', ['Classification', 'Code', 'Group', 'Amount'], pnlRows.map((r) => [r.name, r.code, r.group, Number(r.amount ?? 0)]));
   const exportWorkbookXlsx = () =>
     triggerMultiSheetXlsxDownload('financial-statements-pack.xlsx', [
       { sheetName: 'Profit & Loss', headers: ['Classification', 'Code', 'Group', 'Amount'], rows: pnlRows.map((r) => [r.name, r.code, r.group, r.amount]) },
@@ -240,7 +241,7 @@ export function FinancialStatementsView() {
           {canExport ? (
             <>
               <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportWorkbookXlsx}>4-Sheet Excel</ErpButton>
-              <ExportMenu onExportExcel={exportPnl} onExportPdf={exportPdf} />
+              <ExportMenu onExportExcel={exportPnl} onExportCsv={exportPnlCsv} onExportPdf={exportPdf} />
             </>
           ) : null}
         </div>
@@ -364,6 +365,22 @@ export function FinancialStatementsView() {
                   ['Code', 'Account', 'Type', ...colLabels, 'Total', 'Change %'],
                   (columnarQ.data?.rows ?? []).map((r) => [r.accountCode, r.accountName, r.accountType, ...(r.periodValues ?? []), r.totalAmount, r.variancePct])
                 )
+              }
+              onExportCsv={() =>
+                triggerCsvDownload(
+                  `columnar-${colStmt.toLowerCase()}-${colGran.toLowerCase()}.csv`,
+                  ['Code', 'Account', 'Type', ...colLabels, 'Total', 'Change %'],
+                  (columnarQ.data?.rows ?? []).map((r) => [r.accountCode, r.accountName, r.accountType, ...(r.periodValues ?? []), r.totalAmount, r.variancePct])
+                )
+              }
+              onExportPdf={() =>
+                openPrintableRegisterPdf({
+                  title: `Columnar ${colStmt} (${colGran})`,
+                  companyName: settings.companyName,
+                  headers: ['Code', 'Account', 'Type', ...colLabels, 'Total', 'Change %'],
+                  rows: (columnarQ.data?.rows ?? []).map((r) => [r.accountCode, r.accountName, r.accountType, ...(r.periodValues ?? []), r.totalAmount, r.variancePct]),
+                  moduleName: 'FINANCIAL_STATEMENTS',
+                })
               }
             />
           </div>
