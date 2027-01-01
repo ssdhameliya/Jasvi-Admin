@@ -22,6 +22,7 @@ import type { MasterCategoryDto, MasterLookupDto } from '../../core/api/governan
 import { useAuth } from '../../core/auth/permissions';
 import { triggerCsvDownload, triggerXlsxDownload } from '../../core/export/exportCsv';
 import { openPrintableRegisterPdf } from '../../core/export/exportRegister';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import { useSettings } from '../../core/settings/settingsStore';
 import type { IconKey } from '../../core/ui/iconRegistry';
 
@@ -80,6 +81,14 @@ export function MasterDataPage() {
   const { isAdmin, hasPermission } = useAuth();
   const qc = useQueryClient();
   const { state: settings } = useSettings();
+  const { pending, consumeForView } = useDeepLink();
+
+  useEffect(() => {
+    const dl = consumeForView('masters');
+    if (!dl?.reference) return;
+    setValueSearch(dl.reference);
+    setPage(1);
+  }, [pending, consumeForView]);
 
   const canCreate = isAdmin || hasPermission('MASTERS.CREATE_LOOKUP');
   const canEdit = isAdmin || hasPermission('MASTERS.EDIT_LOOKUP');

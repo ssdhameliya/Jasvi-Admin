@@ -112,7 +112,26 @@ export function GovernancePage({ initialTab = 'AUDIT' }: { initialTab?: GovTab }
 
   const { pushToast } = useToast();
   const qc = useQueryClient();
-  const { openDeepLink } = useDeepLink();
+  const { pending, consumeForView, openDeepLink } = useDeepLink();
+
+  useEffect(() => {
+    const dl =
+      consumeForView('audit-trail') ??
+      consumeForView('governance') ??
+      consumeForView('automation') ??
+      consumeForView('backup-restore') ??
+      consumeForView('diagnostics');
+    if (!dl?.reference) return;
+    if (tab === 'AUDIT') {
+      setAuditRef(dl.reference);
+      setAuditSearch(dl.reference);
+      setAuditPage(1);
+    } else if (tab === 'AUTOMATION') {
+      setMatchSearch(dl.reference);
+    } else if (tab === 'DIAGNOSTICS') {
+      setDiagSearch(dl.reference);
+    }
+  }, [pending, consumeForView, tab]);
   const { isAdmin, hasPermission } = useAuth();
   const canBackupCreate = isAdmin || hasPermission('BACKUP.CREATE');
   const canBackupRestore = isAdmin || hasPermission('BACKUP.RESTORE');

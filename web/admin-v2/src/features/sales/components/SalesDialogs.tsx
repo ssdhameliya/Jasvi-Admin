@@ -1645,17 +1645,26 @@ export function PaymentHistoryList({
           const p = row.original;
           const refText = p.reference || p.paymentReference || `PAY-${p.id}`;
           const isBank = (p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION';
-          return isBank && (p.statementReference || refText) ? (
+          return (
             <ErpButton
               size="sm"
               roleVariant="ghost"
               icon="link"
-              onClick={() => openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: p.statementReference || refText, source: 'Payment History' })}
+              onClick={() => {
+                if (isBank && (p.statementReference || refText)) {
+                  openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: p.statementReference || refText, source: 'Payment History' });
+                } else {
+                  openDeepLink({
+                    moduleKey: isSale ? 'PAYMENT_RECEIPT' : 'PURCHASE_PAYMENT',
+                    reference: p.paymentReference || refText,
+                    action: 'PAYMENT',
+                    source: 'Payment History',
+                  });
+                }
+              }}
             >
               <span className="erp-mono erp-fg-primary font-bold">{refText}</span>
             </ErpButton>
-          ) : (
-            <span className="erp-mono erp-fg-primary">{refText}</span>
           );
         },
       },
@@ -1732,8 +1741,18 @@ export function PaymentHistoryList({
         columns={columns}
         unitLabel="payments"
         onRowClick={(p) => {
-          if (p.attachment) void openProof(p);
-          else previewPaymentEmailHtml(p);
+          const refText = p.paymentReference || p.reference || `PAY-${p.id}`;
+          const isBank = (p.paymentType ?? '').toUpperCase() === 'BANK_RECONCILIATION';
+          if (isBank && p.statementReference) {
+            openDeepLink({ moduleKey: 'BANK_STATEMENT', reference: p.statementReference, source: 'Payment History' });
+          } else {
+            openDeepLink({
+              moduleKey: isSale ? 'PAYMENT_RECEIPT' : 'PURCHASE_PAYMENT',
+              reference: refText,
+              action: 'PAYMENT',
+              source: 'Payment History',
+            });
+          }
         }}
         emptyMessage="No payments recorded yet."
       />

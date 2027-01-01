@@ -22,7 +22,6 @@ import {
 import { apiRequest, configureHttpClient } from './core/api/httpClient';
 import { SettingsProvider, useSettings } from './core/settings/settingsStore';
 import { ThemeProvider } from './core/ui/ThemeProvider';
-import { WorkspaceTabsProvider, useWorkspaceTabs } from './core/navigation/workspaceTabs';
 import { DeepLinkProvider, parseHashRoute, writeHashRoute, type DeepLinkView } from './core/navigation/deepLinkRouter';
 import { useGlobalShortcuts } from './core/keyboard/shortcuts';
 import { LoginPage } from './features/auth/LoginPage';
@@ -163,7 +162,6 @@ function AuthenticatedShell({
   const { pushToast } = useToast();
   const qc = useQueryClient();
   const { hydrateFromServer, isFlagEnabled } = useSettings();
-  const { tabs, activateTab } = useWorkspaceTabs();
   const { isSuperAdmin, isAdmin, hasPermission } = useAuth();
   const glModuleEnabled = isFlagEnabled('module.gl.enabled', true);
   const gstModuleEnabled = isFlagEnabled('module.gst.enabled', true);
@@ -381,12 +379,9 @@ function AuthenticatedShell({
     () => ({
       onSearch: () => setSearchOpen(true),
       onSettings: () => setActiveView('settings'),
-      onSwitchTabIndex: (idx: number) => {
-        const t = tabs[idx];
-        if (t) activateTab(t.id);
-      },
+      onSwitchTabIndex: () => undefined,
     }),
-    [tabs, activateTab]
+    [setActiveView]
   );
 
   useGlobalShortcuts(shortcuts);
@@ -499,18 +494,14 @@ function AuthenticatedShell({
 function StandaloneUiKit({ onBackToLogin }: { onBackToLogin: () => void }) {
   const [activeSubView, setActiveSubView] = useState('register');
   const { pushToast } = useToast();
-  const { tabs, activateTab } = useWorkspaceTabs();
 
   const shortcuts = useMemo(
     () => ({
       onSearch: () => pushToast({ tone: 'info', title: 'Global Search (Ctrl+K)', body: 'Sign in for live search.' }),
       onSettings: onBackToLogin,
-      onSwitchTabIndex: (idx: number) => {
-        const t = tabs[idx];
-        if (t) activateTab(t.id);
-      },
+      onSwitchTabIndex: () => undefined,
     }),
-    [pushToast, onBackToLogin, tabs, activateTab]
+    [pushToast, onBackToLogin]
   );
 
   useGlobalShortcuts(shortcuts);
@@ -577,18 +568,16 @@ function AppRoot() {
   if (session) {
     return (
       <AuthProvider session={session}>
-        <WorkspaceTabsProvider initialTabs={[{ id: 'home', title: 'Workspace', icon: 'dashboard', route: '/', closable: false }]}>
-          <DeepLinkProvider onNavigateView={(v: DeepLinkView) => setActiveView(v as AppView)}>
-            <AuthenticatedShell
-              session={session}
-              onLogout={() => void handleLogout()}
-              onReauthRequired={handleReauthRequired}
-              activeView={activeView}
-              setActiveView={setActiveView}
-            />
-            <ReauthModal open={reauthOpen} username={session.username} onSuccess={() => { setReauthOpen(false); void qc.invalidateQueries(); }} onClose={() => setReauthOpen(false)} />
-          </DeepLinkProvider>
-        </WorkspaceTabsProvider>
+        <DeepLinkProvider onNavigateView={(v: DeepLinkView) => setActiveView(v as AppView)}>
+          <AuthenticatedShell
+            session={session}
+            onLogout={() => void handleLogout()}
+            onReauthRequired={handleReauthRequired}
+            activeView={activeView}
+            setActiveView={setActiveView}
+          />
+          <ReauthModal open={reauthOpen} username={session.username} onSuccess={() => { setReauthOpen(false); void qc.invalidateQueries(); }} onClose={() => setReauthOpen(false)} />
+        </DeepLinkProvider>
       </AuthProvider>
     );
   }
@@ -596,9 +585,7 @@ function AppRoot() {
   if (mode === 'uikit') {
     return (
       <AuthProvider session={null}>
-        <WorkspaceTabsProvider initialTabs={[{ id: 'ui-kit', title: '/dev/ui-kit', icon: 'layers', route: '/dev/ui-kit', closable: false }]}>
-          <StandaloneUiKit onBackToLogin={() => setMode('login')} />
-        </WorkspaceTabsProvider>
+        <StandaloneUiKit onBackToLogin={() => setMode('login')} />
       </AuthProvider>
     );
   }

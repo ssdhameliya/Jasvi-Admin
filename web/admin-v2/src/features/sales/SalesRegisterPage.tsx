@@ -177,6 +177,10 @@ export function SalesRegisterPage({
   useEffect(() => {
     const target = consumeForView('sales');
     if (!target) return;
+    if (target.reference && (target.action === 'PAYMENT' || target.reference.toUpperCase().startsWith('PRF'))) {
+      openDeepLink({ moduleKey: 'PAYMENT_RECEIPT', reference: target.reference, action: 'PAYMENT', source: target.source || 'Sales Register' });
+      return;
+    }
     setPreset('ALL');
     setFromDate('');
     setToDate('');
@@ -994,7 +998,16 @@ export function SalesRegisterPage({
                                   <StatusBadge status={lk.financeVoucherNo} tone="indigo" />
                                 </ErpButton>
                               ) : null}
-                              {lk.paymentReference ? <span className="erp-mono">{lk.paymentReference}</span> : null}
+                              {lk.paymentReference ? (
+                                <ErpButton
+                                  size="sm"
+                                  roleVariant="ghost"
+                                  icon="payment"
+                                  onClick={() => openDeepLink({ moduleKey: 'PAYMENT_RECEIPT', reference: lk.paymentReference, action: 'PAYMENT', source: 'Sale Linkages' })}
+                                >
+                                  <span className="erp-mono erp-fg-primary font-bold">{lk.paymentReference}</span>
+                                </ErpButton>
+                              ) : null}
                             </div>
                             <strong className="erp-mono erp-fg-success">{formatInr(lk.allocatedAmount ?? 0)}</strong>
                           </div>

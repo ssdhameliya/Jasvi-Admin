@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useDeepLink } from '../../core/navigation/deepLinkRouter';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ActionMenu, type ActionMenuItem } from '../../components/erp/ActionMenu';
 import { ErpButton, ErpInput, ErpSelect, StatusBadge } from '../../components/erp/ErpControls';
@@ -72,6 +73,14 @@ export function ReportsPage() {
   const appDialog = useAppDialog();
   const qc = useQueryClient();
   const { isAdmin, hasPermission } = useAuth();
+  const { pending, consumeForView } = useDeepLink();
+
+  useEffect(() => {
+    const dl = consumeForView('reports');
+    if (!dl?.reference) return;
+    setTab('CATALOG');
+    setSearch(dl.reference);
+  }, [pending, consumeForView]);
   const canEdit = isAdmin || hasPermission('REPORTS.EDIT');
   const canCreate = isAdmin || hasPermission('REPORTS.CREATE');
   const canDelete = isAdmin || hasPermission('REPORTS.DELETE');
