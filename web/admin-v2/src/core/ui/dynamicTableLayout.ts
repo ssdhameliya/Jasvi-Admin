@@ -161,14 +161,15 @@ export function computeDynamicColumnWidths(
   const available = Math.max(0, Math.floor(availableWidth));
   const profiles = columns.map((col) => {
     const heading = (col.header ?? '').trim();
-    const minWord = heading ? longestWordWidth(heading.toUpperCase()) + 20 : 0;
+    // Reserve ~16px for the semantic header icon + gap so icons never cause header clipping.
+    const minWord = heading ? longestWordWidth(heading.toUpperCase()) + 34 : 0;
     const isAct = isActionColumn(col.id, heading);
     const isSel = isSelectionColumn(col.id, heading);
     const floor = isAct
       ? ACTION_CONTROL_MIN_WIDTH
       : isSel
         ? readableMinimum(col.id, heading)
-        : Math.max(readableMinimum(col.id, heading), heading.includes(' ') ? Math.min(minWord + 16, 130) : Math.min(minWord + 8, 128));
+        : Math.max(readableMinimum(col.id, heading), heading.includes(' ') ? Math.min(minWord + 12, 138) : Math.min(minWord + 4, 136));
     const dense = isAct
       ? ACTION_CONTROL_COMPACT_WIDTH
       : isSel

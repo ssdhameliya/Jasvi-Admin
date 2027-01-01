@@ -60,6 +60,31 @@
   overflow-wrap: break-word;
 }
 
+.erp-th-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.erp-th-inner-right {
+  justify-content: flex-end;
+}
+
+.erp-th-inner-center {
+  justify-content: center;
+}
+
+.erp-th-icon {
+  flex-shrink: 0;
+}
+
+.erp-th-label {
+  min-width: 0;
+}
+
 .erp-table td {
   padding: 0.6rem 0.55rem;
   border-bottom: 1px solid var(--border-subtle);
