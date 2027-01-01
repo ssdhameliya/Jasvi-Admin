@@ -1170,3 +1170,72 @@
   align-items: center;
   gap: 0.45rem;
 }
+
+/* === DashboardHome.fxml 1:1 Layout & Solid Semantic Actions (Light/Dark token parity) === */
+.erp-dashboard-kpi6 {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.erp-dashboard-kpi4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 1280px) {
+  .erp-dashboard-kpi6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .erp-dashboard-kpi6,
+  .erp-dashboard-kpi4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .erp-dashboard-kpi6,
+  .erp-dashboard-kpi4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.erp-qa-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+@media (max-width: 960px) {
+  .erp-qa-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.erp-btn.erp-btn-solid-emerald { background: var(--btn-success-bg); color: var(--btn-success-fg); border-color: var(--btn-success-bg); }
+.erp-btn.erp-btn-solid-blue    { background: var(--btn-info-bg); color: var(--btn-info-fg); border-color: var(--btn-info-bg); }
+.erp-btn.erp-btn-solid-sky     { background: var(--tone-primary); color: var(--btn-primary-fg); border-color: var(--tone-primary); }
+.erp-btn.erp-btn-solid-amber   { background: var(--btn-warning-bg); color: var(--btn-warning-fg); border-color: var(--btn-warning-bg); }
+.erp-btn.erp-btn-solid-orange  { background: var(--tone-orange); color: var(--btn-warning-fg); border-color: var(--tone-orange); }
+.erp-btn.erp-btn-solid-teal    { background: var(--tone-teal); color: var(--btn-primary-fg); border-color: var(--tone-teal); }
+.erp-btn.erp-btn-solid-cyan    { background: var(--tone-info); color: var(--btn-info-fg); border-color: var(--tone-info); }
+.erp-btn.erp-btn-solid-rose    { background: var(--tone-pink); color: var(--btn-danger-fg); border-color: var(--tone-pink); }
+.erp-btn.erp-btn-solid-purple  { background: var(--tone-purple); color: var(--btn-primary-fg); border-color: var(--tone-purple); }
+.erp-btn.erp-btn-solid-indigo  { background: var(--tone-indigo); color: var(--btn-primary-fg); border-color: var(--tone-indigo); }
+
+.erp-btn.erp-btn-solid-emerald:hover,
+.erp-btn.erp-btn-solid-blue:hover,
+.erp-btn.erp-btn-solid-sky:hover,
+.erp-btn.erp-btn-solid-amber:hover,
+.erp-btn.erp-btn-solid-orange:hover,
+.erp-btn.erp-btn-solid-teal:hover,
+.erp-btn.erp-btn-solid-cyan:hover,
+.erp-btn.erp-btn-solid-rose:hover,
+.erp-btn.erp-btn-solid-purple:hover,
+.erp-btn.erp-btn-solid-indigo:hover {
+  filter: brightness(1.06);
+}
