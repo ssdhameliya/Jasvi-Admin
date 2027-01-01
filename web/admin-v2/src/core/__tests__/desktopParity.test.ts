@@ -969,4 +969,37 @@ describe('Desktop Parity Contract Locks (Jasvi-Desktop v12.0.24)', () => {
     expect(dl).toContain('Retry Send WhatsApp');
     expect(dl).toContain('Retry Send Email');
   });
+
+  it('One-shot 1:1 FXML parity locks: Footer colors, EmailTransmissionDialog, CommunicationCenter, GST, E-Way & Bill-to-Tally', () => {
+    const css = readSrc('styles/dialogs.css');
+    for (const cls of ['.erp-footer-phone', '.erp-footer-email', '.erp-footer-website', '.erp-footer-clock']) {
+      expect(css).toContain(cls);
+    }
+
+    const dialogs = readSrc('features/sales/components/SalesDialogs.tsx');
+    expect(dialogs).toContain('EMAIL DELIVERY');
+    expect(dialogs).toContain('HTML Card View');
+    expect(dialogs).toContain('/api/operations/sales/by-invoice');
+    expect(dialogs).toContain('/api/operations/purchases/by-invoice');
+    expect(dialogs).toContain('Preview Real HTML');
+
+    const comms = readSrc('features/communications/CommunicationCenterPage.tsx');
+    expect(comms).toContain('Email Settings');
+    expect(comms).toContain("pill: 'WAHA'");
+    expect(comms).toContain("header: 'Attempt'");
+    expect(comms).toContain('Export Excel');
+    expect(comms).toContain('Export PDF');
+
+    const comp = readSrc('features/compliance/ComplianceTallyPage.tsx');
+    expect(comp).toContain('Net Cash Tax');
+    expect(comp).toContain('Challan PMT-06');
+    expect(comp).toContain('Reconciliation Details');
+    expect(comp).toContain('Active E-Way Bills');
+    expect(comp).toContain('Filtered Bills');
+    expect(comp).toContain('Line Items (Inventory Mode)');
+    expect(comp).toContain('/api/tally-automation/profiles');
+    expect(comp).toContain('Export GST Portal JSON');
+    expect(comp).toContain('Export Tally Excel');
+    expect(comp).not.toContain('window.confirm');
+  });
 });

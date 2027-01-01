@@ -514,19 +514,19 @@ export function AppShell({
           <span>{settings.companyName}</span>
         </span>
         {settings.values['company.phone']?.trim() ? (
-          <span className="erp-footer-item erp-footer-detail">
+          <span className="erp-footer-item erp-footer-phone">
             <Phone size={13} aria-hidden="true" />
             <span>{settings.values['company.phone'].trim()}</span>
           </span>
         ) : null}
         {settings.values['company.email']?.trim() ? (
-          <span className="erp-footer-item erp-footer-detail">
+          <span className="erp-footer-item erp-footer-email">
             <Mail size={13} aria-hidden="true" />
             <span>{settings.values['company.email'].trim()}</span>
           </span>
         ) : null}
         {settings.values['company.website']?.trim() ? (
-          <span className="erp-footer-item erp-footer-detail">
+          <span className="erp-footer-item erp-footer-website">
             <Link2 size={13} aria-hidden="true" />
             <span>{settings.values['company.website'].trim()}</span>
           </span>

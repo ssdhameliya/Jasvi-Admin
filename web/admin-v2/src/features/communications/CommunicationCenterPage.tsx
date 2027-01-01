@@ -126,23 +126,39 @@ export function CommunicationCenterPage() {
   const waCount = allRows.filter((r) => (r.channel ?? '').toUpperCase() === 'WHATSAPP').length;
   const deliveryRate = allRows.length > 0 ? ((sentCount / allRows.length) * 100).toFixed(1) : '0.0';
 
+  const uniqueEmailRecipients = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of allRows) {
+      if ((r.channel ?? '').toUpperCase() !== 'EMAIL') continue;
+      for (const tok of (r.recipient ?? '').split(/[;,]/)) {
+        const clean = tok.trim().toLowerCase();
+        if (clean) set.add(clean);
+      }
+    }
+    return set.size;
+  }, [allRows]);
+
   const kpis: KpiCardItem[] = [
     {
       id: 'all',
-      label: 'Total Activity',
+      label: 'Logged Activity',
       value: String(allRows.length),
       icon: 'email',
       tone: 'primary',
-      sublabel: `${filtered.length} shown`,
+      pill: 'All',
+      pillTone: 'neutral',
+      sublabel: 'All communication events',
       onClick: () => { setChannelFilter('ALL'); setStatusFilter('ALL'); },
     },
     {
       id: 'ok',
-      label: 'Successful',
+      label: 'Delivered',
       value: String(sentCount),
       icon: 'approve',
       tone: 'success',
-      sublabel: `${deliveryRate}% delivery rate`,
+      pill: `${deliveryRate}%`,
+      pillTone: 'success',
+      sublabel: 'Delivered successfully',
       onClick: () => setStatusFilter('SENT'),
     },
     {
@@ -151,7 +167,9 @@ export function CommunicationCenterPage() {
       value: String(failedCount),
       icon: 'warning',
       tone: 'danger',
-      sublabel: 'Click to inspect errors',
+      pill: 'Filter',
+      pillTone: 'danger',
+      sublabel: 'Needs retry / attention',
       onClick: () => setStatusFilter('FAILED'),
     },
     {
@@ -159,17 +177,21 @@ export function CommunicationCenterPage() {
       label: 'Email Dispatches',
       value: String(emailCount),
       icon: 'email',
-      tone: 'indigo',
-      sublabel: 'SMTP outbound log',
+      tone: 'purple',
+      pill: 'SMTP',
+      pillTone: 'info',
+      sublabel: `${uniqueEmailRecipients} recipients reached`,
       onClick: () => setChannelFilter('EMAIL'),
     },
     {
       id: 'wa',
-      label: 'WhatsApp Dispatches',
+      label: 'WhatsApp',
       value: String(waCount),
       icon: 'whatsapp',
       tone: 'teal',
-      sublabel: 'WAHA gateway log',
+      pill: 'WAHA',
+      pillTone: 'success',
+      sublabel: 'Direct & document sends',
       onClick: () => setChannelFilter('WHATSAPP'),
     },
   ];
@@ -192,17 +214,8 @@ export function CommunicationCenterPage() {
     () => [
       {
         accessorKey: 'createdAt',
-        header: 'Timestamp',
+        header: 'Date & Time',
         cell: ({ row }) => (row.original.createdAt ? formatBusinessDateTime(row.original.createdAt) : '—'),
-      },
-      {
-        accessorKey: 'channel',
-        header: 'Channel',
-        cell: ({ row }) => {
-          const ch = (row.original.channel ?? 'EMAIL').toUpperCase();
-          return <StatusBadge status={ch} tone={ch === 'WHATSAPP' ? 'success' : 'indigo'} />;
-        },
-        meta: { align: 'center' },
       },
       {
         accessorKey: 'documentLabel',
@@ -220,13 +233,22 @@ export function CommunicationCenterPage() {
         },
       },
       {
+        accessorKey: 'channel',
+        header: 'Channel',
+        cell: ({ row }) => {
+          const ch = (row.original.channel ?? 'EMAIL').toUpperCase();
+          return <StatusBadge status={ch} tone={ch === 'WHATSAPP' ? 'success' : 'indigo'} />;
+        },
+        meta: { align: 'center' },
+      },
+      {
         accessorKey: 'recipient',
-        header: 'Recipient(s)',
+        header: 'Recipients',
         cell: ({ row }) => row.original.recipient || '—',
       },
       {
         accessorKey: 'subject',
-        header: 'Subject / Message',
+        header: 'Subject',
         cell: ({ row }) => row.original.subject || '—',
       },
       {
@@ -240,8 +262,22 @@ export function CommunicationCenterPage() {
         meta: { align: 'center' },
       },
       {
+        id: 'attempt',
+        header: 'Attempt',
+        meta: { align: 'center' },
+        cell: ({ row }) => {
+          const raw = (row.original as { attemptCount?: number; retryCount?: number }).attemptCount ?? (row.original as { retryCount?: number }).retryCount ?? 1;
+          return <span className="erp-mono">{raw}</span>;
+        },
+      },
+      {
+        accessorKey: 'errorMessage',
+        header: 'Result / Error',
+        cell: ({ row }) => row.original.errorMessage ? <span className="erp-fg-danger text-xs">{row.original.errorMessage}</span> : <span className="erp-fg-success text-xs">OK</span>,
+      },
+      {
         accessorKey: 'createdBy',
-        header: 'Sent By',
+        header: 'Created By',
         cell: ({ row }) => row.original.createdBy || 'System',
       },
       {
@@ -311,6 +347,9 @@ export function CommunicationCenterPage() {
         icon="email"
         actions={
           <div className="flex flex-wrap gap-2">
+            <ErpButton size="sm" roleVariant="secondary" icon="settings" onClick={() => openDeepLink({ moduleKey: 'SETTINGS', reference: '', source: 'Communication Center' })}>
+              Email Settings
+            </ErpButton>
             <ErpButton size="sm" roleVariant="secondary" icon="email" onClick={() => setOutboxOpen(true)}>
               Email Outbox
             </ErpButton>
@@ -323,25 +362,10 @@ export function CommunicationCenterPage() {
         kpis={<KpiCardRow items={kpis} />}
         filters={
           <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <QuickDatePresetsBar
-                value={preset}
-                onChange={(p) => {
-                  const r = resolveDatePreset(p);
-                  setPreset(p);
-                  setFromDate(r.from ?? '');
-                  setToDate(r.to ?? '');
-                }}
-              />
-              <div className="flex flex-wrap gap-2">
-                <ErpDatePicker value={fromDate} onChange={setFromDate} />
-                <ErpDatePicker value={toDate} onChange={setToDate} />
-              </div>
-            </div>
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex-1 min-w-56">
                 <ErpInput
-                  placeholder="Search document, recipient, subject, user or error..."
+                  placeholder="Search document #, recipient, subject, error or user..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
@@ -353,10 +377,14 @@ export function CommunicationCenterPage() {
               </ErpSelect>
               <ErpSelect value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <option value="ALL">All Statuses</option>
-                <option value="SENT">Successful / Sent</option>
+                <option value="SENT">Delivered / Sent</option>
                 <option value="FAILED">Failed / Error</option>
                 <option value="PENDING">Pending / Other</option>
               </ErpSelect>
+              <span className="text-xs font-semibold erp-fg-neutral">From</span>
+              <ErpDatePicker value={fromDate} onChange={setFromDate} />
+              <span className="text-xs font-semibold erp-fg-neutral">To</span>
+              <ErpDatePicker value={toDate} onChange={setToDate} />
               <ErpButton
                 size="sm"
                 roleVariant="secondary"
@@ -372,6 +400,23 @@ export function CommunicationCenterPage() {
               >
                 Reset
               </ErpButton>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <QuickDatePresetsBar
+                value={preset}
+                onChange={(p) => {
+                  const r = resolveDatePreset(p);
+                  setPreset(p);
+                  setFromDate(r.from ?? '');
+                  setToDate(r.to ?? '');
+                }}
+              />
+              {canExport ? (
+                <div className="flex flex-wrap gap-2">
+                  <ErpButton size="sm" roleVariant="export" icon="excel" onClick={exportExcel}>Export Excel</ErpButton>
+                  <ErpButton size="sm" roleVariant="secondary" icon="pdf" onClick={exportPdf}>Export PDF</ErpButton>
+                </div>
+              ) : null}
             </div>
           </div>
         }
