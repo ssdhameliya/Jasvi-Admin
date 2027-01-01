@@ -1,8 +1,9 @@
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ActionMenu } from '../../components/erp/ActionMenu';
 import {
   ErpButton,
+  ErpDatePicker,
   ErpInput,
   ErpSelect,
   ErpToggleSwitch,
@@ -13,6 +14,7 @@ import { ErpDataTable } from '../../components/erp/ErpDataTable';
 import { ExportMenu } from '../../components/erp/ExportMenu';
 import { KpiCardRow } from '../../components/erp/KpiCardRow';
 import { useToast } from '../../components/erp/ToastProvider';
+import { useAppDialog } from '../../components/erp/dialogs/AppDialogProvider';
 import { ModalFrame } from '../../components/erp/dialogs/ErpModals';
 import { PostingFlowModal } from '../sales/components/PostingFlowModal';
 import { EInvoiceTab } from './components/EInvoiceTab';
@@ -63,6 +65,37 @@ interface EwbImportResponse {
   messages?: string[];
 }
 
+interface TallyClientProfileDto {
+  id: number;
+  clientName: string;
+  tallyCompanyName?: string;
+  gstin?: string;
+}
+
+interface TallyTemplateVersionDto {
+  id: number;
+  clientProfileId: number;
+  templateName: string;
+  versionCode?: string;
+  isActive?: boolean;
+  isLocked?: boolean;
+}
+
+interface TallyLineItemDto {
+  id: number;
+  billRecordId: number;
+  lineNumber: number;
+  extractedItemName: string;
+  mappedTallyStockItem: string;
+  hsnSac: string;
+  quantity: number;
+  uom: string;
+  rate: number;
+  taxableAmount: number;
+  lineAccuracyPercentage: number;
+  lineErrorNotes?: string;
+}
+
 interface TallyBillDto {
   id: number;
   batchId: number;
@@ -79,6 +112,7 @@ interface TallyBillDto {
   grandTotal: number;
   accuracyPercentage: number;
   status: string;
+  lineItems?: TallyLineItemDto[];
 }
 
 interface TallyBatchMetricsDto {
@@ -126,13 +160,21 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
   const [inspected2b, setInspected2b] = useState<Gstr2bRecordDto | null>(null);
   const [postingDoc, setPostingDoc] = useState<{ type: string; no: string } | null>(null);
 
-  // GSTR-2B modals
+  // GSTR-2B filters & modals (GstComplianceCenter.fxml)
+  const [gstr2bFrom, setGstr2bFrom] = useState('');
+  const [gstr2bTo, setGstr2bTo] = useState('');
+  const [gstr2bSearch, setGstr2bSearch] = useState('');
+  const [gstr2bStatus, setGstr2bStatus] = useState('ALL');
+  const [gstr1Search, setGstr1Search] = useState('');
   const [import2bOpen, setImport2bOpen] = useState(false);
   const [import2bFile, setImport2bFile] = useState<File | null>(null);
   const [noticeData, setNoticeData] = useState<SupplierNoticeDto | null>(null);
 
-  // E-Way Bill modals
+  // E-Way Bill filters & modals (EWayBillCenter.fxml)
   const [ewayView, setEwayView] = useState<'EXISTING' | 'ELIGIBLE'>('EXISTING');
+  const [ewaySearch, setEwaySearch] = useState('');
+  const [ewayStatusFilter, setEwayStatusFilter] = useState('ALL');
+  const [ewaySalesSearch, setEwaySalesSearch] = useState('');
   const [genEwbSale, setGenEwbSale] = useState<EligibleSaleDto | null>(null);
   const [vehTarget, setVehTarget] = useState<Record<string, unknown> | null>(null);
   const [ewbTransId, setEwbTransId] = useState('');
@@ -145,8 +187,12 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
   const [importEwbFile, setImportEwbFile] = useState<File | null>(null);
   const [importEwbSummary, setImportEwbSummary] = useState<EwbImportResponse | null>(null);
 
-  // Tally modals
-  const [selectedBatch, setSelectedBatch] = useState<Record<string, unknown> | null>(null);
+  // Bill-to-Tally workspace state & modals (BillToTally.fxml)
+  const [tallyProfileId, setTallyProfileId] = useState('');
+  const [tallyTemplateId, setTallyTemplateId] = useState('');
+  const [tallyBatchId, setTallyBatchId] = useState('');
+  const [selectedBillId, setSelectedBillId] = useState<number | null>(null);
+  const [tallyUrl, setTallyUrl] = useState('http://localhost:9000');
   const [xmlModalOpen, setXmlModalOpen] = useState(false);
   const [xmlFrom, setXmlFrom] = useState('');
   const [xmlTo, setXmlTo] = useState(todayBusinessIso());
@@ -155,6 +201,7 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
   const [xmlIncludeMasters, setXmlIncludeMasters] = useState(true);
 
   const { pushToast } = useToast();
+  const dialog = useAppDialog();
   const qc = useQueryClient();
   const { isAdmin, hasPermission } = useAuth();
   const canGstEdit = isAdmin || hasPermission('GST_COMPLIANCE.RECONCILE');
@@ -198,7 +245,7 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
 
   const gstr3bQ = useQuery({
     queryKey: ['gst', 'gstr3b', period],
-    enabled: tab === 'GSTR3B' && Boolean(period),
+    enabled: (tab === 'GSTR3B' || tab === 'GSTR2B') && Boolean(period),
     queryFn: async ({ signal }) =>
       (await apiRequest<Gstr3bSummaryDto>(`/api/gst/gstr3b/${encodeURIComponent(period)}`, { signal })).data,
   });
@@ -220,9 +267,30 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
 
   const ewayEligibleQ = useQuery({
     queryKey: ['eway-bill', 'eligible'],
-    enabled: tab === 'EWAY' && ewayView === 'ELIGIBLE',
+    enabled: tab === 'EWAY',
     queryFn: async ({ signal }) => {
       const res = await apiRequest<EligibleSaleDto[]>('/api/eway-bill/eligible-sales', { signal });
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const tallyProfilesQ = useQuery({
+    queryKey: ['tally', 'profiles'],
+    enabled: tab === 'TALLY',
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest<TallyClientProfileDto[]>('/api/tally-automation/profiles', { signal });
+      return Array.isArray(res.data) ? res.data : [];
+    },
+  });
+
+  const tallyTemplatesQ = useQuery({
+    queryKey: ['tally', 'templates', tallyProfileId],
+    enabled: tab === 'TALLY' && Boolean(tallyProfileId),
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest<TallyTemplateVersionDto[]>(
+        `/api/tally-automation/clients/${encodeURIComponent(tallyProfileId)}/templates`,
+        { signal }
+      );
       return Array.isArray(res.data) ? res.data : [];
     },
   });
@@ -241,11 +309,24 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
     },
   });
 
-  const selectedBatchId = selectedBatch ? Number(selectedBatch.id ?? 0) : 0;
+  useEffect(() => {
+    if (tab !== 'TALLY') return;
+    const first = tallyQ.data?.[0];
+    if (!tallyBatchId && first) {
+      setTallyBatchId(String(first.id ?? ''));
+    }
+  }, [tab, tallyBatchId, tallyQ.data]);
+
+  const selectedBatch = useMemo(
+    () => (tallyQ.data ?? []).find((b) => String(b.id ?? '') === tallyBatchId) ?? null,
+    [tallyQ.data, tallyBatchId]
+  );
+
+  const selectedBatchId = Number(tallyBatchId || 0);
 
   const batchBillsQ = useQuery({
     queryKey: ['tally', 'batch-bills', selectedBatchId],
-    enabled: selectedBatchId > 0,
+    enabled: tab === 'TALLY' && selectedBatchId > 0,
     queryFn: async ({ signal }) => {
       const res = await apiRequest<TallyBillDto[]>(`/api/tally-automation/batches/${selectedBatchId}/bills`, { signal });
       return Array.isArray(res.data) ? res.data : [];
@@ -254,10 +335,15 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
 
   const batchMetricsQ = useQuery({
     queryKey: ['tally', 'batch-metrics', selectedBatchId],
-    enabled: selectedBatchId > 0,
+    enabled: tab === 'TALLY' && selectedBatchId > 0,
     queryFn: async ({ signal }) =>
       (await apiRequest<TallyBatchMetricsDto>(`/api/tally-automation/batches/${selectedBatchId}/metrics`, { signal })).data,
   });
+
+  const selectedBill = useMemo(
+    () => (batchBillsQ.data ?? []).find((b) => b.id === selectedBillId) ?? (batchBillsQ.data ?? [])[0] ?? null,
+    [batchBillsQ.data, selectedBillId]
+  );
 
   const postOffsetMut = useMutation({
     mutationFn: async () => apiRequest(`/api/gst/gstr3b/${encodeURIComponent(period)}/post-utilization`, { method: 'POST' }),
@@ -383,22 +469,38 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
   });
 
   const tallyExportMut = useMutation({
-    mutationFn: async (format: 'XML' | 'JSON' | 'EXCEL') => {
+    mutationFn: async (format: 'XML' | 'JSON' | 'GST_PORTAL' | 'EXCEL') => {
       const billIds = (batchBillsQ.data ?? []).map((b) => b.id);
       return (await apiRequest<{ success: boolean; exportedCount: number; message: string; payloadContent?: string }>(
         '/api/tally-automation/export',
-        { method: 'POST', body: { batchId: selectedBatchId, billIds, exportFormat: format, tallyUrl: '' } }
+        { method: 'POST', body: { batchId: selectedBatchId, billIds, exportFormat: format, tallyUrl: tallyUrl.trim() } }
       )).data;
     },
     onSuccess: (d, format) => {
       if (d?.payloadContent) {
-        const ext = format === 'XML' ? 'xml' : format === 'JSON' ? 'json' : 'csv';
-        downloadTextFile(`tally-batch-${selectedBatchId}.${ext}`, d.payloadContent, format === 'XML' ? 'application/xml' : 'text/plain');
+        const ext = format === 'XML' ? 'xml' : format === 'EXCEL' ? 'csv' : 'json';
+        const suffix = format === 'GST_PORTAL' ? '-gst-portal' : '';
+        downloadTextFile(
+          `tally-batch-${selectedBatchId}${suffix}.${ext}`,
+          d.payloadContent,
+          format === 'XML' ? 'application/xml' : format === 'EXCEL' ? 'text/csv' : 'application/json'
+        );
       }
-      pushToast({ tone: d?.success ? 'success' : 'warning', title: `Tally ${format} Export`, body: d?.message ?? 'Done' });
+      pushToast({ tone: d?.success ? 'success' : 'warning', title: `Tally ${format.replace('_', ' ')} Export`, body: d?.message ?? 'Done' });
       void qc.invalidateQueries({ queryKey: ['tally'] });
     },
     onError: (err) => pushToast({ tone: 'danger', title: 'Tally Export Failed', body: err instanceof Error ? err.message : 'Error' }),
+  });
+
+  const deleteBillMut = useMutation({
+    mutationFn: async (billId: number) => apiRequest(`/api/tally-automation/bills/${billId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      pushToast({ tone: 'success', title: 'Bill Removed from Batch' });
+      setSelectedBillId(null);
+      void qc.invalidateQueries({ queryKey: ['tally', 'batch-bills', selectedBatchId] });
+      void qc.invalidateQueries({ queryKey: ['tally', 'batch-metrics', selectedBatchId] });
+    },
+    onError: (err) => pushToast({ tone: 'danger', title: 'Delete Bill Failed', body: err instanceof Error ? err.message : 'Error' }),
   });
 
   const markExportedMut = useMutation({
@@ -406,7 +508,7 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
       const billIds = (batchBillsQ.data ?? []).map((b) => b.id);
       return apiRequest('/api/tally-automation/export/mark-exported', {
         method: 'POST',
-        body: { batchId: selectedBatchId, billIds, tallyUrl: '' },
+        body: { batchId: selectedBatchId, billIds, tallyUrl: tallyUrl.trim() },
       });
     },
     onSuccess: () => {
@@ -446,14 +548,71 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
   });
 
   const m2b = gstr2bMetricsQ.data;
+  const filtered2b = useMemo(() => {
+    const q = gstr2bSearch.trim().toLowerCase();
+    return (gstr2bQ.data ?? []).filter((r) => {
+      if (gstr2bStatus !== 'ALL' && String(r.matchStatus ?? '').toUpperCase() !== gstr2bStatus) return false;
+      const dt = String(r.invoiceDate ?? '').slice(0, 10);
+      if (gstr2bFrom && dt && dt < gstr2bFrom) return false;
+      if (gstr2bTo && dt && dt > gstr2bTo) return false;
+      if (q) {
+        const hay = `${r.supplierGstin ?? ''} ${r.supplierTradeName ?? ''} ${r.invoiceNumber ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [gstr2bQ.data, gstr2bSearch, gstr2bStatus, gstr2bFrom, gstr2bTo]);
+
+  const filteredEway = useMemo(() => {
+    const q = ewaySearch.trim().toLowerCase();
+    return (ewayQ.data ?? []).filter((r) => {
+      const st = String(r.status ?? '').toUpperCase();
+      if (ewayStatusFilter !== 'ALL' && !st.includes(ewayStatusFilter)) return false;
+      if (q) {
+        const hay = `${r.ewayBillNo ?? ''} ${r.docNo ?? r.invoiceNo ?? ''} ${r.vehicleNo ?? ''} ${r.toPartyName ?? r.partyName ?? r.customerName ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [ewayQ.data, ewaySearch, ewayStatusFilter]);
+
+  const filteredEwayTotalValue = useMemo(
+    () => filteredEway.reduce((s, r) => s + Number(r.totalValue ?? 0), 0),
+    [filteredEway]
+  );
+
+  const filteredEligibleSales = useMemo(() => {
+    const q = ewaySalesSearch.trim().toLowerCase();
+    return (ewayEligibleQ.data ?? []).filter((s) => {
+      if (!q) return true;
+      return `${s.invoiceNumber ?? ''} ${s.customerName ?? ''} ${s.customerGstin ?? ''} ${s.destinationCity ?? ''}`.toLowerCase().includes(q);
+    });
+  }, [ewayEligibleQ.data, ewaySalesSearch]);
+
+  const filteredEligibleTotal = useMemo(
+    () => filteredEligibleSales.reduce((s, r) => s + Number(r.totalAmount ?? 0), 0),
+    [filteredEligibleSales]
+  );
+
+  const handleDeleteBill = async (bill: TallyBillDto) => {
+    const ok = await dialog.confirm({
+      title: 'Delete Extracted Bill',
+      message: `Remove invoice "${bill.invoiceNumber || `#${bill.id}`}" from batch ${String(selectedBatch?.batchReference ?? selectedBatchId)}?`,
+      tone: 'delete',
+      confirmLabel: 'Delete Bill',
+      confirmRole: 'delete',
+    });
+    if (ok) deleteBillMut.mutate(bill.id);
+  };
+
   const pageTitle =
-    tab === 'GSTR2B' ? 'GSTR-2B ITC Reconciliation'
+    tab === 'GSTR2B' ? 'GST Compliance & 2B Reconciliation Center'
       : tab === 'GSTR3B' ? 'GSTR-3B Tax Set-Off'
-      : tab === 'GSTR1' ? 'GSTR-1 Return'
+      : tab === 'GSTR1' ? 'GSTR-1 Statutory Return Center'
       : tab === 'EINVOICE' ? 'e-Invoice (IRN & Signed QR)'
       : tab === 'TDS' ? 'TDS Register & Form 26Q'
-      : tab === 'EWAY' ? 'E-Way Bill & Dispatch'
-      : 'Bill to Tally Batches';
+      : tab === 'EWAY' ? 'E-Way Bill & E-Invoice Center'
+      : 'Multi-Format Bill-to-Tally Automation';
 
   return (
     <div className="erp-page-fullwidth">
@@ -579,50 +738,142 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
           <TdsTab />
         ) : tab === 'GSTR2B' ? (
           <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold erp-fg-neutral">From:</span>
+              <div className="w-36"><ErpDatePicker id="g2b-from" value={gstr2bFrom} onChange={setGstr2bFrom} /></div>
+              <span className="text-xs font-semibold erp-fg-neutral">To:</span>
+              <div className="w-36"><ErpDatePicker id="g2b-to" value={gstr2bTo} onChange={setGstr2bTo} /></div>
+              <div className="flex-1 min-w-52">
+                <ErpInput
+                  id="g2b-search"
+                  value={gstr2bSearch}
+                  placeholder="Search GSTIN, supplier, invoice number..."
+                  onChange={(e) => setGstr2bSearch(e.target.value)}
+                />
+              </div>
+              <div className="erp-w-filter-md">
+                <ErpSelect id="g2b-status" aria-label="Filter by Status" value={gstr2bStatus} onChange={(e) => setGstr2bStatus(e.target.value)}>
+                  <option value="ALL">All Statuses</option>
+                  <option value="MATCHED">Matched</option>
+                  <option value="VALUE_DIFF">Value Diff</option>
+                  <option value="MISSING_IN_BOOKS">Missing in Books</option>
+                  <option value="MISSING_IN_2B">Missing in 2B</option>
+                </ErpSelect>
+              </div>
+              <ErpButton size="sm" roleVariant="secondary" icon="filter" onClick={() => void gstr2bQ.refetch()}>
+                Filter
+              </ErpButton>
+              <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { void gstr2bQ.refetch(); void gstr2bMetricsQ.refetch(); void gstr3bQ.refetch(); }}>
+                Refresh
+              </ErpButton>
+            </div>
             <KpiCardRow
               items={[
-                { id: 'el', label: 'Eligible ITC', value: formatInr(m2b?.eligibleItcAmount ?? 0), icon: 'approve', tone: 'success' },
-                { id: 'rk', label: 'ITC at Risk', value: formatInr(m2b?.itcAtRiskAmount ?? 0), icon: 'warning', tone: 'danger' },
-                { id: 'df', label: 'Discrepancies', value: String(m2b?.valueDiffCount ?? 0), icon: 'reconcile', tone: 'orange' },
-                { id: 'mb', label: 'Missing in Books', value: String(m2b?.missingInBooksCount ?? 0), icon: 'purchase', tone: 'purple' },
-                { id: 'mt', label: 'Matched', value: String(m2b?.matchedCount ?? 0), icon: 'tax', tone: 'primary' },
+                { id: 'el', label: 'Eligible ITC', value: formatInr(m2b?.eligibleItcAmount ?? 0), icon: 'approve', tone: 'success', pill: 'Eligible', pillTone: 'success', sublabel: 'Input Tax Credit' },
+                { id: 'rk', label: 'ITC at Risk', value: formatInr(m2b?.itcAtRiskAmount ?? 0), icon: 'warning', tone: 'danger', pill: 'Risk', pillTone: 'danger', sublabel: 'GSTIN Unverified' },
+                { id: 'df', label: 'Discrepancies', value: String(m2b?.valueDiffCount ?? 0), icon: 'reconcile', tone: 'orange', pill: 'Diff', pillTone: 'warning', sublabel: 'Roundoff / Rate Diff' },
+                { id: 'mb', label: 'Pending Bills', value: String(m2b?.missingInBooksCount ?? 0), icon: 'purchase', tone: 'purple', pill: 'Pending', pillTone: 'neutral', sublabel: 'Missing in Books' },
+                { id: 'nt', label: 'Net Cash Tax', value: formatInr(gstr3bQ.data?.totalNetCashPayable ?? 0), icon: 'wallet', tone: 'teal', pill: 'Tax', pillTone: 'info', sublabel: 'Challan PMT-06' },
               ]}
             />
-            <ErpDataTable
-              data={gstr2bQ.data ?? []}
-              isLoading={gstr2bQ.isLoading}
-              onRowClick={(r) => setInspected2b(r)}
-              columns={[
-                { accessorKey: 'supplierGstin', header: 'Supplier GSTIN', cell: ({ row }) => <span className="erp-mono font-bold">{row.original.supplierGstin}</span> },
-                { accessorKey: 'supplierTradeName', header: 'Supplier Name' },
-                { accessorKey: 'invoiceNumber', header: 'Invoice No.' },
-                { accessorKey: 'invoiceDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.invoiceDate) },
-                { accessorKey: 'taxableValue', header: 'Taxable (₹)', cell: ({ row }) => formatInr(row.original.taxableValue ?? 0), meta: { align: 'right' } },
-                { accessorKey: 'igstAmount', header: 'IGST (₹)', cell: ({ row }) => formatInr(row.original.igstAmount ?? 0), meta: { align: 'right' } },
-                { accessorKey: 'cgstAmount', header: 'CGST (₹)', cell: ({ row }) => formatInr(row.original.cgstAmount ?? 0), meta: { align: 'right' } },
-                { accessorKey: 'sgstAmount', header: 'SGST (₹)', cell: ({ row }) => formatInr(row.original.sgstAmount ?? 0), meta: { align: 'right' } },
-                { accessorKey: 'matchStatus', header: 'Recon Status', cell: ({ row }) => <StatusBadge status={row.original.matchStatus ?? 'PENDING'} />, meta: { align: 'center' } },
-                {
-                  id: 'notice',
-                  header: 'Actions',
-                  meta: { align: 'center' },
-                  cell: ({ row }) => (
-                    <ActionMenu
-                      items={[
-                        { id: 'view', label: 'Inspect Record', icon: 'view', onSelect: () => setInspected2b(row.original) },
-                        {
-                          id: 'notice',
-                          label: 'Rule 36(4) Notice',
-                          icon: 'warning',
-                          onSelect: () => noticeMut.mutate(Number(row.original.id)),
-                        },
-                      ]}
-                    />
-                  ),
-                },
-              ]}
-              emptyMessage="No GSTR-2B records for this period."
-            />
+            <div className={inspected2b ? 'grid grid-cols-1 lg:grid-cols-3 gap-3 items-start' : ''}>
+              <div className={inspected2b ? 'lg:col-span-2 min-w-0' : ''}>
+                <ErpDataTable
+                  data={filtered2b}
+                  isLoading={gstr2bQ.isLoading}
+                  highlightedRowId={inspected2b?.id ?? null}
+                  onRowClick={(r) => setInspected2b(r)}
+                  columns={[
+                    { accessorKey: 'supplierGstin', header: 'Supplier GSTIN', cell: ({ row }) => <span className="erp-mono font-bold">{row.original.supplierGstin}</span> },
+                    { accessorKey: 'supplierTradeName', header: 'Supplier Name' },
+                    { accessorKey: 'invoiceNumber', header: 'Invoice No.' },
+                    { accessorKey: 'invoiceDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.invoiceDate) },
+                    { accessorKey: 'taxableValue', header: 'Taxable (₹)', cell: ({ row }) => formatInr(row.original.taxableValue ?? 0), meta: { align: 'right' } },
+                    { accessorKey: 'igstAmount', header: 'IGST (₹)', cell: ({ row }) => formatInr(row.original.igstAmount ?? 0), meta: { align: 'right' } },
+                    { accessorKey: 'cgstAmount', header: 'CGST (₹)', cell: ({ row }) => formatInr(row.original.cgstAmount ?? 0), meta: { align: 'right' } },
+                    { accessorKey: 'sgstAmount', header: 'SGST (₹)', cell: ({ row }) => formatInr(row.original.sgstAmount ?? 0), meta: { align: 'right' } },
+                    { accessorKey: 'matchStatus', header: 'Recon Status', cell: ({ row }) => <StatusBadge status={row.original.matchStatus ?? 'PENDING'} />, meta: { align: 'center' } },
+                    {
+                      id: 'notice',
+                      header: 'Actions',
+                      meta: { align: 'center' },
+                      cell: ({ row }) => (
+                        <ActionMenu
+                          items={[
+                            { id: 'view', label: 'Inspect Record', icon: 'view', onSelect: () => setInspected2b(row.original) },
+                            {
+                              id: 'notice',
+                              label: 'Rule 36(4) Notice',
+                              icon: 'warning',
+                              onSelect: () => noticeMut.mutate(Number(row.original.id)),
+                            },
+                          ]}
+                        />
+                      ),
+                    },
+                  ]}
+                  emptyMessage="No GSTR-2B reconciliation records found."
+                />
+              </div>
+              {inspected2b ? (
+                <aside className="erp-card p-3 space-y-3" aria-label="Reconciliation Details">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-sm">Reconciliation Details</div>
+                      <div className="text-xs erp-fg-neutral">Invoice &amp; ITC Verification</div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <ErpButton
+                        size="sm"
+                        roleVariant="secondary"
+                        icon="audit"
+                        onClick={() => openDeepLink({ moduleKey: 'AUDIT', reference: inspected2b.invoiceNumber ?? '', source: 'GSTR-2B Recon' })}
+                      >
+                        Audit Trail
+                      </ErpButton>
+                      <ErpButton size="sm" roleVariant="ghost" onClick={() => setInspected2b(null)}>
+                        Close
+                      </ErpButton>
+                    </div>
+                  </div>
+                  <div className="border-t pt-2 space-y-1.5 text-xs">
+                    <div className="font-bold erp-fg-primary">Document Reference</div>
+                    <div className="flex justify-between gap-2"><span className="erp-fg-neutral">Invoice No:</span><span className="erp-mono font-bold">{inspected2b.invoiceNumber || '—'}</span></div>
+                    <div className="flex justify-between gap-2"><span className="erp-fg-neutral">Date:</span><span className="font-semibold">{formatBusinessDate(inspected2b.invoiceDate)}</span></div>
+                    <div className="flex justify-between gap-2"><span className="erp-fg-neutral">Supplier:</span><span className="font-semibold text-right">{inspected2b.supplierTradeName || '—'}</span></div>
+                    <div className="flex justify-between gap-2"><span className="erp-fg-neutral">Supplier GSTIN:</span><span className="erp-mono font-bold">{inspected2b.supplierGstin || '—'}</span></div>
+                  </div>
+                  <div className="border-t pt-2 space-y-1.5 text-xs">
+                    <div className="font-bold erp-fg-teal">Tax Breakdown</div>
+                    <div className="flex justify-between gap-2"><span className="erp-fg-neutral">Taxable Value:</span><span className="erp-mono font-bold">{formatInr(inspected2b.taxableValue ?? 0)}</span></div>
+                    <div className="flex justify-between gap-2"><span className="erp-fg-neutral">CGST:</span><span className="erp-mono font-bold">{formatInr(inspected2b.cgstAmount ?? 0)}</span></div>
+                    <div className="flex justify-between gap-2"><span className="erp-fg-neutral">SGST:</span><span className="erp-mono font-bold">{formatInr(inspected2b.sgstAmount ?? 0)}</span></div>
+                    <div className="flex justify-between gap-2"><span className="erp-fg-neutral">IGST:</span><span className="erp-mono font-bold">{formatInr(inspected2b.igstAmount ?? 0)}</span></div>
+                    <div className="flex justify-between gap-2"><span className="erp-fg-neutral">Total ITC:</span><span className="erp-mono font-bold erp-fg-success">{formatInr((inspected2b.igstAmount ?? 0) + (inspected2b.cgstAmount ?? 0) + (inspected2b.sgstAmount ?? 0))}</span></div>
+                  </div>
+                  <div className="border-t pt-2 space-y-1.5 text-xs">
+                    <div className="font-bold erp-fg-purple">Compliance Status</div>
+                    <div className="flex justify-between items-center gap-2"><span className="erp-fg-neutral">Recon Status:</span><StatusBadge status={inspected2b.matchStatus ?? 'PENDING'} /></div>
+                    <div className="flex justify-between gap-2"><span className="erp-fg-neutral">ITC Eligibility:</span><span className="font-bold">{inspected2b.itcEligibility || 'Eligible'}</span></div>
+                  </div>
+                  <div className="border-t pt-2 flex flex-wrap justify-end gap-2">
+                    <ErpButton size="sm" roleVariant="warning" icon="warning" onClick={() => noticeMut.mutate(Number(inspected2b.id))}>
+                      Notify Supplier
+                    </ErpButton>
+                    {inspected2b.invoiceNumber ? (
+                      <ErpButton
+                        size="sm"
+                        roleVariant="primary"
+                        icon="purchase"
+                        onClick={() => openDeepLink({ moduleKey: 'PURCHASE', reference: inspected2b.invoiceNumber ?? '', source: 'GSTR-2B Recon' })}
+                      >
+                        Open Purchase Bill
+                      </ErpButton>
+                    ) : null}
+                  </div>
+                </aside>
+              ) : null}
+            </div>
           </div>
         ) : tab === 'GSTR3B' ? (() => {
           const g = gstr3bQ.data;
@@ -661,141 +912,364 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
           <div className="space-y-3">
             <KpiCardRow
               items={[
-                { id: 'ew-t', label: 'Total E-Way Bills', value: String((ewayQ.data ?? []).length), icon: 'challan', tone: 'primary' },
-                { id: 'ew-a', label: 'Active In-Transit', value: String((ewayQ.data ?? []).filter((r) => String(r.status ?? '').toUpperCase().includes('ACTIVE')).length), icon: 'approve', tone: 'success' },
-                { id: 'ew-p', label: 'Pending Generation', value: String((ewayQ.data ?? []).filter((r) => String(r.status ?? '').toUpperCase().includes('PENDING')).length), icon: 'clock', tone: 'warning' },
-                { id: 'ew-v', label: 'Consignment Value', value: formatInr((ewayQ.data ?? []).reduce((s, r) => s + Number(r.totalValue ?? 0), 0)), icon: 'amount', tone: 'purple' },
+                { id: 'ew-t', label: 'Total E-Way Bills', value: String((ewayQ.data ?? []).length), icon: 'challan', tone: 'primary', pill: 'All Permits', pillTone: 'neutral', sublabel: 'Issued transit permits' },
+                { id: 'ew-a', label: 'Active In-Transit', value: String((ewayQ.data ?? []).filter((r) => String(r.status ?? '').toUpperCase().includes('ACTIVE')).length), icon: 'approve', tone: 'success', pill: 'Live', pillTone: 'success', sublabel: 'Consignments in transit' },
+                { id: 'ew-p', label: 'Pending Generation', value: String((ewayEligibleQ.data ?? []).length), icon: 'clock', tone: 'warning', pill: 'Action Req.', pillTone: 'warning', sublabel: 'Sales > ₹50,000 threshold' },
+                { id: 'ew-v', label: 'Consignment Value', value: formatInr((ewayQ.data ?? []).reduce((s, r) => s + Number(r.totalValue ?? 0), 0)), icon: 'amount', tone: 'purple', pill: 'Transit', pillTone: 'info', sublabel: 'Goods under dispatch' },
               ]}
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 <ErpButton size="sm" roleVariant={ewayView === 'EXISTING' ? 'primary' : 'ghost'} onClick={() => setEwayView('EXISTING')}>
-                  Existing E-Way Bills
+                  Active E-Way Bills
                 </ErpButton>
                 <ErpButton size="sm" roleVariant={ewayView === 'ELIGIBLE' ? 'primary' : 'ghost'} onClick={() => setEwayView('ELIGIBLE')}>
-                  Eligible Sales to Generate
+                  Pending Eligible Invoices (&gt; ₹50,000)
                 </ErpButton>
               </div>
-              {canEwayEdit ? (
-                <ErpButton size="sm" roleVariant="secondary" icon="import" onClick={() => { setImportEwbSummary(null); setImportEwbFile(null); setImportEwbOpen(true); }}>
-                  Import Portal Response
+              <div className="flex flex-wrap items-center gap-2">
+                {canEwayEdit ? (
+                  <ErpButton size="sm" roleVariant="secondary" icon="import" onClick={() => { setImportEwbSummary(null); setImportEwbFile(null); setImportEwbOpen(true); }}>
+                    Import NIC EWB Response
+                  </ErpButton>
+                ) : null}
+                <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { void ewayQ.refetch(); void ewayEligibleQ.refetch(); }}>
+                  Refresh
                 </ErpButton>
-              ) : null}
+              </div>
             </div>
 
             {ewayView === 'EXISTING' ? (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex-1 min-w-56">
+                    <ErpInput
+                      id="ewb-search"
+                      value={ewaySearch}
+                      placeholder="Search E-Way bill no, invoice, vehicle no, consignee..."
+                      onChange={(e) => setEwaySearch(e.target.value)}
+                    />
+                  </div>
+                  <div className="erp-w-filter-md">
+                    <ErpSelect id="ewb-status-filter" aria-label="Filter by Status" value={ewayStatusFilter} onChange={(e) => setEwayStatusFilter(e.target.value)}>
+                      <option value="ALL">All Statuses</option>
+                      <option value="ACTIVE">Active</option>
+                      <option value="PENDING">Pending</option>
+                      <option value="CANCELLED">Cancelled</option>
+                      <option value="EXPIRED">Expired</option>
+                    </ErpSelect>
+                  </div>
+                </div>
+                <ErpDataTable
+                  data={filteredEway.map((r, i) => ({ ...(r as Record<string, unknown>), id: String(r.id ?? r.ewayBillNo ?? i) }))}
+                  isLoading={ewayQ.isLoading}
+                  columns={[
+                    { accessorKey: 'ewayBillNo', header: 'E-Way Bill No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono font-bold erp-fg-primary">{String(o.ewayBillNo ?? o.docNo ?? '—')}</span>; } },
+                    { accessorKey: 'ewayBillDate', header: 'Date', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return formatBusinessDate(String(o.ewayBillDate ?? '')); } },
+                    { accessorKey: 'docNo', header: 'Invoice No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{String(o.docNo ?? o.invoiceNo ?? '—')}</span>; } },
+                    { accessorKey: 'toPartyName', header: 'Consignee / Party', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.toPartyName ?? o.partyName ?? o.customerName ?? '—'); } },
+                    { accessorKey: 'vehicleNo', header: 'Vehicle No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{String(o.vehicleNo ?? '—')}</span>; } },
+                    { accessorKey: 'actualDistKm', header: 'Distance (km)', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.actualDistKm ?? '—'); } },
+                    { accessorKey: 'totalValue', header: 'Value (₹)', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{formatInr(Number(o.totalValue ?? 0))}</span>; } },
+                    { accessorKey: 'status', header: 'Status', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <StatusBadge status={String(o.status ?? 'ACTIVE')} />; }, meta: { align: 'center' } },
+                    {
+                      id: 'actions',
+                      header: 'Actions',
+                      meta: { align: 'center' },
+                      cell: ({ row }) => {
+                        const o = row.original as Record<string, unknown>;
+                        return (
+                          <ActionMenu
+                            items={[
+                              ...(canEwayExport
+                                ? [{ id: 'json', label: 'Export NIC JSON', icon: 'export' as const, onSelect: () => exportEwbJsonMut.mutate(o) }]
+                                : []),
+                              ...(canEwayEdit
+                                ? [{
+                                    id: 'veh',
+                                    label: 'Update Vehicle (Part-B)',
+                                    icon: 'challan' as const,
+                                    onSelect: () => {
+                                      setVehTarget(o);
+                                      setEwbVehicleNo(String(o.vehicleNo ?? ''));
+                                      setEwbTransId('');
+                                      setEwbTransName('');
+                                      setEwbDistKm(String(o.actualDistKm ?? '100'));
+                                    },
+                                  }]
+                                : []),
+                            ]}
+                          />
+                        );
+                      },
+                    },
+                  ]}
+                  emptyMessage="No E-Way Bills Found."
+                />
+                <div className="erp-card px-3 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <span className="erp-fg-neutral">Total Records: <span className="font-bold">{(ewayQ.data ?? []).length}</span></span>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <span className="erp-fg-neutral">Filtered Bills: <span className="font-bold erp-mono">{filteredEway.length}</span></span>
+                    <span className="erp-fg-neutral">Total Consignment Value: <span className="font-bold erp-mono erp-fg-primary">{formatInr(filteredEwayTotalValue)}</span></span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex-1 min-w-56">
+                    <ErpInput
+                      id="ewb-sales-search"
+                      value={ewaySalesSearch}
+                      placeholder="Search eligible invoices, customer name, GSTIN..."
+                      onChange={(e) => setEwaySalesSearch(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <ErpDataTable
+                  data={filteredEligibleSales.map((s) => ({ ...s, id: s.saleId }))}
+                  isLoading={ewayEligibleQ.isLoading}
+                  columns={[
+                    { accessorKey: 'invoiceNumber', header: 'Invoice No.', cell: ({ row }) => <span className="erp-mono font-bold erp-fg-primary">{row.original.invoiceNumber}</span> },
+                    { accessorKey: 'invoiceDate', header: 'Invoice Date', cell: ({ row }) => formatBusinessDate(row.original.invoiceDate) },
+                    { accessorKey: 'customerName', header: 'Customer Name' },
+                    { accessorKey: 'customerGstin', header: 'Customer GSTIN', cell: ({ row }) => <span className="erp-mono">{row.original.customerGstin || '—'}</span> },
+                    { accessorKey: 'destinationCity', header: 'Destination City' },
+                    { accessorKey: 'totalAmount', header: 'Invoice Total (₹)', meta: { align: 'right' }, cell: ({ row }) => <span className="erp-mono font-bold">{formatInr(row.original.totalAmount)}</span> },
+                    {
+                      id: 'gen',
+                      header: 'Action',
+                      meta: { align: 'center' },
+                      cell: ({ row }) => (
+                        <ErpButton
+                          size="sm"
+                          roleVariant="primary"
+                          icon="challan"
+                          disabled={!canEwayEdit}
+                          onClick={() => {
+                            setGenEwbSale(row.original);
+                            setEwbTransId('');
+                            setEwbTransName('');
+                            setEwbVehicleNo('');
+                            setEwbDistKm('100');
+                            setEwbNo('');
+                            setEwbDate(todayBusinessIso());
+                          }}
+                        >
+                          Generate E-Way Bill
+                        </ErpButton>
+                      ),
+                    },
+                  ]}
+                  emptyMessage="No Pending Eligible Sales."
+                />
+                <div className="erp-card px-3 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <span className="erp-fg-neutral">Eligible Invoices: <span className="font-bold">{(ewayEligibleQ.data ?? []).length}</span></span>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <span className="erp-fg-neutral">Filtered Invoices: <span className="font-bold erp-mono">{filteredEligibleSales.length}</span></span>
+                    <span className="erp-fg-neutral">Total Eligible Value: <span className="font-bold erp-mono erp-fg-primary">{formatInr(filteredEligibleTotal)}</span></span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : tab === 'TALLY' ? (
+          <div className="space-y-3">
+            <div className="erp-card p-3 flex flex-wrap items-end gap-3">
+              <div className="min-w-52 flex-1">
+                <FormField label="Client Profile" icon="supplier" htmlFor="tally-profile">
+                  <ErpSelect
+                    id="tally-profile"
+                    value={tallyProfileId}
+                    onChange={(e) => {
+                      setTallyProfileId(e.target.value);
+                      setTallyTemplateId('');
+                    }}
+                  >
+                    <option value="">All Clients</option>
+                    {(tallyProfilesQ.data ?? []).map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        {p.clientName}{p.gstin ? ` (${p.gstin})` : ''}
+                      </option>
+                    ))}
+                  </ErpSelect>
+                </FormField>
+              </div>
+              <div className="min-w-44">
+                <FormField label="Template" icon="folder" htmlFor="tally-template">
+                  <ErpSelect id="tally-template" value={tallyTemplateId} onChange={(e) => setTallyTemplateId(e.target.value)}>
+                    <option value="">Default Template</option>
+                    {(tallyTemplatesQ.data ?? []).map((t) => (
+                      <option key={t.id} value={String(t.id)}>
+                        {t.templateName}{t.versionCode ? ` (${t.versionCode})` : ''}
+                      </option>
+                    ))}
+                  </ErpSelect>
+                </FormField>
+              </div>
+              <div className="min-w-56 flex-1">
+                <FormField label="Active Batch" icon="transfer" htmlFor="tally-batch">
+                  <ErpSelect
+                    id="tally-batch"
+                    value={tallyBatchId}
+                    onChange={(e) => {
+                      setTallyBatchId(e.target.value);
+                      setSelectedBillId(null);
+                    }}
+                  >
+                    <option value="">Select Batch...</option>
+                    {(tallyQ.data ?? []).map((b) => {
+                      const o = b as Record<string, unknown>;
+                      const ref = String(o.batchReference ?? o.batchName ?? `Batch #${o.id}`);
+                      const cli = o.clientName ? ` — ${String(o.clientName)}` : '';
+                      return (
+                        <option key={String(o.id)} value={String(o.id)}>
+                          {ref}{cli}
+                        </option>
+                      );
+                    })}
+                  </ErpSelect>
+                </FormField>
+              </div>
+              <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => { void tallyQ.refetch(); void tallyProfilesQ.refetch(); if (selectedBatchId > 0) { void batchBillsQ.refetch(); void batchMetricsQ.refetch(); } }}>
+                Refresh
+              </ErpButton>
+            </div>
+
+            {batchMetricsQ.data ? (
+              <KpiCardRow
+                items={[
+                  { id: 'tb-tot', label: 'Total Bills', value: String(batchMetricsQ.data.totalBills), icon: 'purchase', tone: 'primary', pill: 'Batch' },
+                  { id: 'tb-hi', label: 'High Accuracy', value: String(batchMetricsQ.data.highAccuracyCount), icon: 'approve', tone: 'success', pill: 'Verified' },
+                  { id: 'tb-rv', label: 'Needs Review', value: String(batchMetricsQ.data.needsReviewCount), icon: 'warning', tone: 'warning', pill: 'Review' },
+                  { id: 'tb-ex', label: 'Exported', value: String(batchMetricsQ.data.exportedCount), icon: 'transfer', tone: 'purple', pill: 'Sent' },
+                  { id: 'tb-gt', label: 'Grand Total', value: formatInr(batchMetricsQ.data.totalGrandTotal), icon: 'amount', tone: 'info', pill: 'Value' },
+                ]}
+              />
+            ) : null}
+
+            <div className="erp-card p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-sm">Extracted Bills &amp; Vouchers</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedBatch ? (
+                    <span className="text-xs erp-fg-neutral erp-mono">
+                      {String(selectedBatch.batchReference ?? `Batch #${selectedBatchId}`)}
+                      {selectedBatch.createdAt ? ` • ${formatBusinessDateTime(new Date(String(selectedBatch.createdAt)))}` : ''}
+                    </span>
+                  ) : null}
+                  <ErpButton
+                    size="sm"
+                    roleVariant="delete"
+                    icon="delete"
+                    disabled={!canTallyEdit || !selectedBill || deleteBillMut.isPending}
+                    onClick={() => { if (selectedBill) void handleDeleteBill(selectedBill); }}
+                  >
+                    Delete
+                  </ErpButton>
+                </div>
+              </div>
               <ErpDataTable
-                data={(ewayQ.data ?? []).map((r, i) => ({ ...(r as Record<string, unknown>), id: String(r.id ?? r.ewayBillNo ?? i) }))}
-                isLoading={ewayQ.isLoading}
+                data={batchBillsQ.data ?? []}
+                isLoading={tallyQ.isLoading || batchBillsQ.isLoading}
+                highlightedRowId={selectedBill?.id ?? null}
+                onRowClick={(row) => setSelectedBillId(row.id)}
                 columns={[
-                  { accessorKey: 'ewayBillNo', header: 'E-Way Bill No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono font-bold erp-fg-primary">{String(o.ewayBillNo ?? o.docNo ?? '—')}</span>; } },
-                  { accessorKey: 'ewayBillDate', header: 'EWB Date', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return formatBusinessDate(String(o.ewayBillDate ?? '')); } },
-                  { accessorKey: 'docNo', header: 'Invoice / Doc No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{String(o.docNo ?? o.invoiceNo ?? '—')}</span>; } },
-                  { accessorKey: 'toPartyName', header: 'Party Name', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.toPartyName ?? o.partyName ?? o.customerName ?? '—'); } },
-                  { accessorKey: 'vehicleNo', header: 'Vehicle No.', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{String(o.vehicleNo ?? '—')}</span>; } },
-                  { accessorKey: 'actualDistKm', header: 'Distance (km)', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.actualDistKm ?? '—'); } },
-                  { accessorKey: 'totalValue', header: 'Value (₹)', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="erp-mono">{formatInr(Number(o.totalValue ?? 0))}</span>; } },
-                  { accessorKey: 'validUntil', header: 'Valid Upto', cell: ({ row }) => { const o = row.original as Record<string, unknown>; const v = o.validUntil ?? o.validUpto; return v ? formatBusinessDate(String(v)) : '—'; } },
-                  { accessorKey: 'status', header: 'Status', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <StatusBadge status={String(o.status ?? 'ACTIVE')} />; }, meta: { align: 'center' } },
+                  { accessorKey: 'status', header: 'Status', meta: { align: 'center' }, cell: ({ row }) => <StatusBadge status={row.original.status} /> },
+                  { accessorKey: 'accuracyPercentage', header: 'Accuracy', meta: { align: 'right' }, cell: ({ row }) => `${row.original.accuracyPercentage ?? 0}%` },
+                  { accessorKey: 'invoiceNumber', header: 'Invoice No', cell: ({ row }) => <span className="erp-mono font-bold erp-fg-primary">{row.original.invoiceNumber}</span> },
+                  { accessorKey: 'invoiceDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.invoiceDate) },
+                  { accessorKey: 'vendorNamePrinted', header: 'Printed Vendor' },
+                  { accessorKey: 'vendorGstin', header: 'GSTIN', cell: ({ row }) => <span className="erp-mono">{row.original.vendorGstin || '—'}</span> },
+                  { accessorKey: 'tallyPartyLedger', header: 'Tally Party Ledger' },
+                  { accessorKey: 'taxableAmount', header: 'Taxable (₹)', meta: { align: 'right' }, cell: ({ row }) => formatInr(row.original.taxableAmount) },
+                  {
+                    id: 'totalGst',
+                    header: 'GST (₹)',
+                    meta: { align: 'right' },
+                    cell: ({ row }) => formatInr(Number(row.original.cgstAmount ?? 0) + Number(row.original.sgstAmount ?? 0) + Number(row.original.igstAmount ?? 0)),
+                  },
+                  { accessorKey: 'igstAmount', header: 'IGST (₹)', meta: { align: 'right' }, cell: ({ row }) => formatInr(row.original.igstAmount ?? 0) },
+                  { accessorKey: 'grandTotal', header: 'Grand Total (₹)', meta: { align: 'right' }, cell: ({ row }) => <span className="erp-mono font-bold">{formatInr(row.original.grandTotal)}</span> },
                   {
                     id: 'actions',
                     header: 'Actions',
                     meta: { align: 'center' },
-                    cell: ({ row }) => {
-                      const o = row.original as Record<string, unknown>;
-                      return (
-                        <ActionMenu
-                          items={[
-                            ...(canEwayExport
-                              ? [{ id: 'json', label: 'Export NIC JSON', icon: 'export' as const, onSelect: () => exportEwbJsonMut.mutate(o) }]
-                              : []),
-                            ...(canEwayEdit
-                              ? [{
-                                  id: 'veh',
-                                  label: 'Update Vehicle (Part-B)',
-                                  icon: 'challan' as const,
-                                  onSelect: () => {
-                                    setVehTarget(o);
-                                    setEwbVehicleNo(String(o.vehicleNo ?? ''));
-                                    setEwbTransId('');
-                                    setEwbTransName('');
-                                    setEwbDistKm(String(o.actualDistKm ?? '100'));
-                                  },
-                                }]
-                              : []),
-                          ]}
-                        />
-                      );
-                    },
-                  },
-                ]}
-                emptyMessage="No E-Way Bills found."
-              />
-            ) : (
-              <ErpDataTable
-                data={(ewayEligibleQ.data ?? []).map((s) => ({ ...s, id: s.saleId }))}
-                isLoading={ewayEligibleQ.isLoading}
-                columns={[
-                  { accessorKey: 'invoiceNumber', header: 'Invoice No.', cell: ({ row }) => <span className="erp-mono font-bold erp-fg-primary">{row.original.invoiceNumber}</span> },
-                  { accessorKey: 'invoiceDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.invoiceDate) },
-                  { accessorKey: 'customerName', header: 'Customer' },
-                  { accessorKey: 'customerGstin', header: 'GSTIN', cell: ({ row }) => <span className="erp-mono">{row.original.customerGstin || '—'}</span> },
-                  { accessorKey: 'destinationCity', header: 'Destination' },
-                  { accessorKey: 'totalAmount', header: 'Amount (₹)', meta: { align: 'right' }, cell: ({ row }) => <span className="erp-mono font-bold">{formatInr(row.original.totalAmount)}</span> },
-                  {
-                    id: 'gen',
-                    header: 'Actions',
-                    meta: { align: 'center' },
                     cell: ({ row }) => (
-                      <ErpButton
-                        size="sm"
-                        roleVariant="primary"
-                        icon="challan"
-                        disabled={!canEwayEdit}
-                        onClick={() => {
-                          setGenEwbSale(row.original);
-                          setEwbTransId('');
-                          setEwbTransName('');
-                          setEwbVehicleNo('');
-                          setEwbDistKm('100');
-                          setEwbNo('');
-                          setEwbDate(todayBusinessIso());
-                        }}
-                      >
-                        Generate E-Way
-                      </ErpButton>
+                      <ActionMenu
+                        items={[
+                          { id: 'items', label: 'View Line Items', icon: 'view', onSelect: () => setSelectedBillId(row.original.id) },
+                          ...(canTallyEdit
+                            ? [{ id: 'del', label: 'Delete Bill', icon: 'delete' as const, onSelect: () => void handleDeleteBill(row.original) }]
+                            : []),
+                        ]}
+                      />
                     ),
                   },
                 ]}
-                emptyMessage="No eligible sales pending E-Way Bill generation."
+                emptyMessage="No bills in active batch."
               />
-            )}
-          </div>
-        ) : tab === 'TALLY' ? (
-          <ErpDataTable
-            data={(tallyQ.data ?? []).map((r, i) => ({ ...(r as Record<string, unknown>), id: String(r.id ?? i) }))}
-            isLoading={tallyQ.isLoading}
-            onRowClick={(row) => setSelectedBatch(row as Record<string, unknown>)}
-            columns={[
-              { accessorKey: 'batchReference', header: 'Batch / Reference', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <span className="font-bold erp-fg-primary">{String(o.batchReference ?? o.batchName ?? o.name ?? `Batch #${o.id}`)}</span>; } },
-              { accessorKey: 'clientName', header: 'Client Profile', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.clientName ?? '—'); } },
-              { accessorKey: 'totalFiles', header: 'Files', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.totalFiles ?? o.voucherCount ?? '—'); } },
-              { accessorKey: 'processedCount', header: 'Processed', meta: { align: 'right' }, cell: ({ row }) => { const o = row.original as Record<string, unknown>; return String(o.processedCount ?? '—'); } },
-              { accessorKey: 'createdAt', header: 'Created', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return o.createdAt ? formatBusinessDateTime(new Date(String(o.createdAt))) : '—'; } },
-              { accessorKey: 'status', header: 'Status', cell: ({ row }) => { const o = row.original as Record<string, unknown>; return <StatusBadge status={String(o.status ?? 'OPEN')} />; }, meta: { align: 'center' } },
-              {
-                id: 'inspect',
-                header: 'Actions',
-                meta: { align: 'center' },
-                cell: ({ row }) => (
-                  <ErpButton size="sm" roleVariant="view" icon="view" onClick={() => setSelectedBatch(row.original as Record<string, unknown>)}>
-                    Bills
+            </div>
+
+            <div className="erp-card p-3 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="font-bold text-sm">Line Items (Inventory Mode)</div>
+                {selectedBill ? (
+                  <span className="text-xs erp-fg-neutral erp-mono">
+                    {selectedBill.invoiceNumber} — {selectedBill.vendorNamePrinted}
+                  </span>
+                ) : null}
+              </div>
+              <ErpDataTable
+                data={(selectedBill?.lineItems ?? []).map((li, i) => ({ ...li, id: li.id ?? i }))}
+                isLoading={batchBillsQ.isLoading}
+                columns={[
+                  { accessorKey: 'lineNumber', header: '#', meta: { align: 'center' } },
+                  { accessorKey: 'extractedItemName', header: 'Extracted Item' },
+                  { accessorKey: 'mappedTallyStockItem', header: 'Mapped Tally Item' },
+                  { accessorKey: 'hsnSac', header: 'HSN/SAC', cell: ({ row }) => <span className="erp-mono">{row.original.hsnSac || '—'}</span> },
+                  { accessorKey: 'quantity', header: 'Qty', meta: { align: 'right' } },
+                  { accessorKey: 'uom', header: 'Unit' },
+                  { accessorKey: 'rate', header: 'Rate (₹)', meta: { align: 'right' }, cell: ({ row }) => formatInr(row.original.rate ?? 0) },
+                  { accessorKey: 'taxableAmount', header: 'Taxable (₹)', meta: { align: 'right' }, cell: ({ row }) => formatInr(row.original.taxableAmount ?? 0) },
+                  { accessorKey: 'lineAccuracyPercentage', header: 'Accuracy', meta: { align: 'right' }, cell: ({ row }) => `${row.original.lineAccuracyPercentage ?? 0}%` },
+                ]}
+                emptyMessage="Select a bill above to view extracted line items."
+              />
+            </div>
+
+            <div className="erp-card p-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold erp-fg-neutral">TallyPrime URL:</span>
+                <div className="w-52">
+                  <ErpInput id="tally-url" value={tallyUrl} onChange={(e) => setTallyUrl(e.target.value)} />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canTallyExport ? (
+                  <>
+                    <ErpButton size="sm" roleVariant="secondary" icon="export" disabled={!selectedBatchId || tallyExportMut.isPending} onClick={() => tallyExportMut.mutate('JSON')}>
+                      Export Tally JSON
+                    </ErpButton>
+                    <ErpButton size="sm" roleVariant="secondary" icon="export" disabled={!selectedBatchId || tallyExportMut.isPending} onClick={() => tallyExportMut.mutate('GST_PORTAL')}>
+                      Export GST Portal JSON
+                    </ErpButton>
+                    <ErpButton size="sm" roleVariant="secondary" icon="excel" disabled={!selectedBatchId || tallyExportMut.isPending} onClick={() => tallyExportMut.mutate('EXCEL')}>
+                      Export Tally Excel
+                    </ErpButton>
+                    <ErpButton size="sm" roleVariant="export" icon="export" disabled={!selectedBatchId || tallyExportMut.isPending} onClick={() => tallyExportMut.mutate('XML')}>
+                      Export Tally XML
+                    </ErpButton>
+                  </>
+                ) : null}
+                {canTallyEdit ? (
+                  <ErpButton size="sm" roleVariant="save" icon="approve" disabled={!selectedBatchId || markExportedMut.isPending} onClick={() => markExportedMut.mutate()}>
+                    Mark Exported
                   </ErpButton>
-                ),
-              },
-            ]}
-            emptyMessage="No Tally batches found."
-          />
+                ) : null}
+              </div>
+            </div>
+          </div>
         ) : (() => {
           const payload = (gstr1Q.data ?? {}) as Record<string, unknown>;
           const listFor = (keys: string[]): Record<string, unknown>[] => {
@@ -813,24 +1287,39 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
             }
             return out;
           };
-          const rows =
+          const rawRows =
             gstr1Sub === 'B2B' ? flattenNested(listFor(['b2b', 'b2bInvoices']), 'inv')
               : gstr1Sub === 'B2CS' ? listFor(['b2cs', 'b2cSmall'])
               : gstr1Sub === 'CDNR' ? flattenNested(listFor(['cdnr', 'creditDebitNotes']), 'nt')
               : gstr1Sub === 'HSN' ? listFor(['hsn', 'hsnSummary'])
               : listFor(['documents', 'doc_issue', 'documentsIssued', 'docs']);
-          const cols = rows.length > 0
-            ? Object.keys(rows[0] ?? {}).filter((k) => k !== 'itms').slice(0, 10).map((k) => ({ accessorKey: k, header: k.replace(/_/g, ' ') }))
+          const q1 = gstr1Search.trim().toLowerCase();
+          const rows = q1 ? rawRows.filter((r) => JSON.stringify(r).toLowerCase().includes(q1)) : rawRows;
+          const cols = rawRows.length > 0
+            ? Object.keys(rawRows[0] ?? {}).filter((k) => k !== 'itms').slice(0, 10).map((k) => ({ accessorKey: k, header: k.replace(/_/g, ' ') }))
             : [{ accessorKey: 'info', header: 'Details' }];
           return (
             <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex-1 min-w-56">
+                  <ErpInput
+                    id="gstr1-search"
+                    value={gstr1Search}
+                    placeholder="Search customer GSTIN, party name, invoice number, HSN..."
+                    onChange={(e) => setGstr1Search(e.target.value)}
+                  />
+                </div>
+                <ErpButton size="sm" roleVariant="secondary" icon="refresh" onClick={() => void gstr1Q.refetch()}>
+                  Refresh
+                </ErpButton>
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {([
-                  ['B2B', 'Table 4: B2B'],
+                  ['B2B', 'Table 4: B2B Invoices'],
                   ['B2CS', 'Table 7: B2C Small'],
-                  ['CDNR', 'Table 9B: CDNR'],
-                  ['HSN', 'Table 12: HSN'],
-                  ['DOCS', 'Table 13: Docs'],
+                  ['CDNR', 'Table 9B: CDNR (Credit/Debit Notes)'],
+                  ['HSN', 'Table 12: HSN Summary'],
+                  ['DOCS', 'Table 13: Documents Issued'],
                 ] as const).map(([k, lbl]) => (
                   <ErpButton key={k} size="sm" roleVariant={gstr1Sub === k ? 'primary' : 'ghost'} onClick={() => setGstr1Sub(k)}>{lbl}</ErpButton>
                 ))}
@@ -845,34 +1334,6 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
           );
         })()}
       </section>
-
-      <ModalFrame
-        open={Boolean(inspected2b)}
-        title={`GSTR-2B — ${inspected2b?.invoiceNumber ?? ''}`}
-        subtitle={inspected2b?.supplierTradeName}
-        icon="tax"
-        size="md"
-        onClose={() => setInspected2b(null)}
-        footer={
-          inspected2b ? (
-            <div className="flex justify-end gap-2">
-              <ErpButton roleVariant="secondary" icon="warning" onClick={() => noticeMut.mutate(Number(inspected2b.id))}>
-                Rule 36(4) Notice
-              </ErpButton>
-              <ErpButton roleVariant="secondary" onClick={() => setInspected2b(null)}>Close</ErpButton>
-            </div>
-          ) : undefined
-        }
-      >
-        {inspected2b ? (
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="erp-card p-2"><div className="erp-fg-neutral">Supplier GSTIN</div><div className="erp-mono font-bold">{inspected2b.supplierGstin}</div></div>
-            <div className="erp-card p-2"><div className="erp-fg-neutral">Status</div><div><StatusBadge status={inspected2b.matchStatus ?? 'PENDING'} /></div></div>
-            <div className="erp-card p-2"><div className="erp-fg-neutral">Taxable</div><div className="erp-mono font-bold">{formatInr(inspected2b.taxableValue ?? 0)}</div></div>
-            <div className="erp-card p-2"><div className="erp-fg-neutral">Total GST</div><div className="erp-mono font-bold">{formatInr((inspected2b.igstAmount ?? 0) + (inspected2b.cgstAmount ?? 0) + (inspected2b.sgstAmount ?? 0))}</div></div>
-          </div>
-        ) : null}
-      </ModalFrame>
 
       <ModalFrame
         open={import2bOpen}
@@ -1044,62 +1505,6 @@ export function ComplianceTallyPage({ initialTab = 'GSTR2B' }: { initialTab?: Co
               ))}
             </div>
           ) : null}
-        </div>
-      </ModalFrame>
-
-      <ModalFrame
-        open={Boolean(selectedBatch)}
-        title={`Tally Batch — ${String(selectedBatch?.batchReference ?? selectedBatch?.id ?? '')}`}
-        subtitle={String(selectedBatch?.clientName ?? '')}
-        icon="transfer"
-        size="xl"
-        onClose={() => setSelectedBatch(null)}
-        footer={
-          <div className="flex flex-wrap justify-between gap-2 w-full">
-            <div className="flex flex-wrap gap-2">
-              {canTallyExport ? (
-                <>
-                  <ErpButton size="sm" roleVariant="export" icon="export" disabled={tallyExportMut.isPending} onClick={() => tallyExportMut.mutate('XML')}>Export XML</ErpButton>
-                  <ErpButton size="sm" roleVariant="secondary" icon="export" disabled={tallyExportMut.isPending} onClick={() => tallyExportMut.mutate('JSON')}>Export JSON</ErpButton>
-                  <ErpButton size="sm" roleVariant="secondary" icon="excel" disabled={tallyExportMut.isPending} onClick={() => tallyExportMut.mutate('EXCEL')}>Export Excel</ErpButton>
-                </>
-              ) : null}
-              {canTallyEdit ? (
-                <ErpButton size="sm" roleVariant="save" icon="approve" disabled={markExportedMut.isPending} onClick={() => markExportedMut.mutate()}>Mark Exported</ErpButton>
-              ) : null}
-            </div>
-            <ErpButton roleVariant="secondary" onClick={() => setSelectedBatch(null)}>Close</ErpButton>
-          </div>
-        }
-      >
-        <div className="space-y-3">
-          {batchMetricsQ.data ? (
-            <KpiCardRow
-              items={[
-                { id: 'tb-tot', label: 'Total Bills', value: String(batchMetricsQ.data.totalBills), icon: 'purchase', tone: 'primary' },
-                { id: 'tb-hi', label: 'High Accuracy', value: String(batchMetricsQ.data.highAccuracyCount), icon: 'approve', tone: 'success' },
-                { id: 'tb-rv', label: 'Needs Review', value: String(batchMetricsQ.data.needsReviewCount), icon: 'warning', tone: 'warning' },
-                { id: 'tb-ex', label: 'Exported', value: String(batchMetricsQ.data.exportedCount), icon: 'transfer', tone: 'purple' },
-                { id: 'tb-gt', label: 'Grand Total', value: formatInr(batchMetricsQ.data.totalGrandTotal), icon: 'amount', tone: 'info' },
-              ]}
-            />
-          ) : null}
-          <ErpDataTable
-            data={batchBillsQ.data ?? []}
-            isLoading={batchBillsQ.isLoading}
-            columns={[
-              { accessorKey: 'invoiceNumber', header: 'Invoice No.', cell: ({ row }) => <span className="erp-mono font-bold erp-fg-primary">{row.original.invoiceNumber}</span> },
-              { accessorKey: 'invoiceDate', header: 'Date', cell: ({ row }) => formatBusinessDate(row.original.invoiceDate) },
-              { accessorKey: 'vendorNamePrinted', header: 'Vendor' },
-              { accessorKey: 'vendorGstin', header: 'GSTIN', cell: ({ row }) => <span className="erp-mono">{row.original.vendorGstin || '—'}</span> },
-              { accessorKey: 'tallyPartyLedger', header: 'Party Ledger' },
-              { accessorKey: 'taxableAmount', header: 'Taxable (₹)', meta: { align: 'right' }, cell: ({ row }) => formatInr(row.original.taxableAmount) },
-              { accessorKey: 'grandTotal', header: 'Grand Total (₹)', meta: { align: 'right' }, cell: ({ row }) => <span className="erp-mono font-bold">{formatInr(row.original.grandTotal)}</span> },
-              { accessorKey: 'accuracyPercentage', header: 'Accuracy %', meta: { align: 'right' }, cell: ({ row }) => `${row.original.accuracyPercentage ?? 0}%` },
-              { accessorKey: 'status', header: 'Status', meta: { align: 'center' }, cell: ({ row }) => <StatusBadge status={row.original.status} /> },
-            ]}
-            emptyMessage="No bills in this batch."
-          />
         </div>
       </ModalFrame>
 

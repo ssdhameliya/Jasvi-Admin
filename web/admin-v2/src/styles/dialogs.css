@@ -479,13 +479,24 @@
   color: var(--tone-primary);
 }
 
-.erp-footer-detail {
-  color: var(--text-secondary);
+.erp-footer-phone {
+  font-weight: 600;
+  color: var(--tone-teal);
+}
+
+.erp-footer-email {
+  font-weight: 600;
+  color: var(--tone-info);
+}
+
+.erp-footer-website {
+  font-weight: 600;
+  color: var(--tone-purple);
 }
 
 .erp-footer-clock {
-  font-weight: 600;
-  color: var(--tone-indigo);
+  font-weight: 700;
+  color: var(--tone-warning);
 }
 
 .erp-email-preview-frame {

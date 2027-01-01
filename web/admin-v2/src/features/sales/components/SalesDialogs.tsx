@@ -30,6 +30,7 @@ import {
   TEMPLATE_CATALOG,
   buildCompanyEmailBranding,
   buildExecutiveEmailHtml,
+  type EmailLineItemPreview,
   emailBodyKey,
   emailSubjectKey,
   resolveEmailTemplate,
@@ -110,6 +111,14 @@ export function EmailDispatchModal({
   const [sigAsset, setSigAsset] = useState<SignatureAsset | null>(null);
   const [attachPdf, setAttachPdf] = useState(Boolean(renderType));
   const [modeTab, setModeTab] = useState<'EDIT' | 'PREVIEW'>('EDIT');
+  const [sigPreviewOpen, setSigPreviewOpen] = useState(false);
+  const [hydratedDoc, setHydratedDoc] = useState<{
+    lineItems: EmailLineItemPreview[];
+    partyGstin?: string;
+    subtotalAmount?: string;
+    taxAmount?: string;
+    dueDate?: string;
+  }>({ lineItems: [] });
   const [liveOp, setLiveOp] = useState<{ open: boolean; stage: 1 | 2 | 3; message: string; progress?: number; logs: string[]; failed: boolean }>({
     open: false,
     stage: 1,
@@ -196,6 +205,40 @@ export function EmailDispatchModal({
     void fetchSignatureAsset(defKey, getSetting).then((asset) => {
       if (active) setSigAsset(asset);
     });
+    setHydratedDoc({ lineItems: [] });
+    if (referenceNo && (entityType === 'SALE' || entityType === 'PURCHASE')) {
+      const url = entityType === 'SALE'
+        ? `/api/operations/sales/by-invoice?invoiceNo=${encodeURIComponent(referenceNo)}`
+        : `/api/operations/purchases/by-invoice?invoiceNo=${encodeURIComponent(referenceNo)}`;
+      void apiRequest<{
+        billingGstin?: string;
+        gstin?: string;
+        dueDate?: string;
+        subtotal?: number;
+        totalTax?: number;
+        gstAmount?: number;
+        lines?: { itemDescription?: string; itemHsn?: string; quantity?: number; itemUnit?: string; gstPercent?: number; totalAmount?: number }[];
+      }>(url)
+        .then((res) => {
+          if (!active || !res.data) return;
+          const d = res.data;
+          const mappedLines: EmailLineItemPreview[] = (d.lines ?? []).map((ln) => ({
+            description: ln.itemDescription ?? '-',
+            hsnSac: ln.itemHsn ?? '-',
+            quantity: `${ln.quantity ?? 0}${ln.itemUnit ? ` ${ln.itemUnit}` : ''}`,
+            gst: `${ln.gstPercent ?? 0}%`,
+            total: formatInr(ln.totalAmount ?? 0),
+          }));
+          setHydratedDoc({
+            lineItems: mappedLines,
+            partyGstin: d.billingGstin || d.gstin || undefined,
+            subtotalAmount: d.subtotal !== undefined ? formatInr(d.subtotal) : undefined,
+            taxAmount: (d.totalTax ?? d.gstAmount) !== undefined ? formatInr(d.totalTax ?? d.gstAmount ?? 0) : undefined,
+            dueDate: d.dueDate ? formatBusinessDate(d.dueDate) : undefined,
+          });
+        })
+        .catch(() => undefined);
+    }
     return () => {
       active = false;
     };
@@ -228,16 +271,21 @@ export function EmailDispatchModal({
     }
   };
 
-  const handlePreviewHtml = () => {
-    const html = buildExecutiveEmailHtml({
+  const buildCurrentEmailHtml = (targetRecipient: string, mode: 'HTML' | 'STANDARD' = formatMode) =>
+    buildExecutiveEmailHtml({
       ...buildCompanyEmailBranding(getSetting, settings.companyName),
       entityType,
       referenceNo,
-      recipient,
+      recipient: targetRecipient,
       partyName: resolvedPartyLabel,
-      subject,
+      partyGstin: hydratedDoc.partyGstin,
+      subtotalAmount: hydratedDoc.subtotalAmount,
+      taxAmount: hydratedDoc.taxAmount,
+      dueDate: hydratedDoc.dueDate ?? (dueDate ? formatBusinessDate(dueDate) : undefined),
+      lineItems: hydratedDoc.lineItems,
+      subject: subject.trim(),
       body,
-      formatMode,
+      formatMode: mode,
       documentDate: documentDate ? formatBusinessDate(documentDate) : undefined,
       totalAmount: totalAmount !== undefined ? formatInr(totalAmount) : undefined,
       paidAmount: paidAmount !== undefined ? formatInr(paidAmount) : undefined,
@@ -246,6 +294,9 @@ export function EmailDispatchModal({
       publicStatusUrl,
       signatureDataUrl: includeSig && sigAsset ? `data:${sigAsset.mimeType};base64,${sigAsset.base64}` : undefined,
     });
+
+  const handlePreviewHtml = () => {
+    const html = buildCurrentEmailHtml(recipient, formatMode);
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
     window.open(url, '_blank', 'noopener');
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -274,25 +325,7 @@ export function EmailDispatchModal({
       }
       const loggedRecip = toValidation.list.join(', ');
       appendLog(1, `Step 1/3: Transmitting email to ${loggedRecip}...`, 55);
-      const finalBody = formatMode === 'HTML'
-        ? buildExecutiveEmailHtml({
-            ...buildCompanyEmailBranding(getSetting, settings.companyName),
-            entityType,
-            referenceNo,
-            recipient: loggedRecip,
-            partyName: resolvedPartyLabel,
-            subject: subject.trim(),
-            body,
-            formatMode: 'HTML',
-            documentDate: documentDate ? formatBusinessDate(documentDate) : undefined,
-            totalAmount: totalAmount !== undefined ? formatInr(totalAmount) : undefined,
-            paidAmount: paidAmount !== undefined ? formatInr(paidAmount) : undefined,
-            balanceAmount: balanceAmount !== undefined ? formatInr(balanceAmount) : undefined,
-            statusBadge,
-            publicStatusUrl,
-            signatureDataUrl: includeSig && sigAsset ? `data:${sigAsset.mimeType};base64,${sigAsset.base64}` : undefined,
-          })
-        : body;
+      const finalBody = formatMode === 'HTML' ? buildCurrentEmailHtml(loggedRecip, 'HTML') : body;
       const endpoint = isResend ? '/api/authority/email/resend' : '/api/authority/email';
       const resp = await apiRequest<{ success?: boolean; message?: string }>(endpoint, {
         method: 'POST',
@@ -416,11 +449,15 @@ export function EmailDispatchModal({
             <ErpInput id="em-sub" value={subject} onChange={(e) => setSubject(e.target.value)} />
           </FormField>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-2">
-              <ErpButton size="sm" roleVariant={modeTab === 'EDIT' ? 'primary' : 'ghost'} icon="edit" onClick={() => setModeTab('EDIT')}>Edit Text</ErpButton>
-              <ErpButton size="sm" roleVariant={modeTab === 'PREVIEW' ? 'primary' : 'ghost'} icon="view" onClick={() => setModeTab('PREVIEW')}>Executive Preview</ErpButton>
+            <div className="flex flex-wrap items-center gap-3">
+              <ErpToggleSwitch checked={formatMode === 'HTML'} onChange={(v) => setFormatMode(v ? 'HTML' : 'STANDARD')} label="HTML Card View" tone="indigo" />
+              <div className="flex flex-wrap gap-1.5">
+                <ErpButton size="sm" roleVariant={modeTab === 'EDIT' ? 'primary' : 'ghost'} icon="edit" onClick={() => setModeTab('EDIT')}>Edit Text</ErpButton>
+                <ErpButton size="sm" roleVariant={modeTab === 'PREVIEW' ? 'primary' : 'ghost'} icon="view" onClick={() => setModeTab('PREVIEW')}>Executive Preview</ErpButton>
+                <ErpButton size="sm" roleVariant="secondary" icon="view" onClick={handlePreviewHtml}>Preview Real HTML</ErpButton>
+              </div>
             </div>
-            <ErpButton size="sm" roleVariant="secondary" icon="view" onClick={handlePreviewHtml}>Preview HTML in Browser</ErpButton>
+            <StatusBadge status="EMAIL DELIVERY" tone="info" />
           </div>
           {modeTab === 'EDIT' ? (
             <FormField label="Message Body" icon="edit" required htmlFor="em-body">
@@ -431,36 +468,29 @@ export function EmailDispatchModal({
               title={`Email Executive Preview — ${referenceNo}`}
               sandbox=""
               className="erp-email-preview-frame"
-              srcDoc={buildExecutiveEmailHtml({
-                ...buildCompanyEmailBranding(getSetting, settings.companyName),
-                entityType,
-                referenceNo,
-                recipient,
-                partyName: resolvedPartyLabel,
-                subject,
-                body,
-                formatMode,
-                documentDate: documentDate ? formatBusinessDate(documentDate) : undefined,
-                totalAmount: totalAmount !== undefined ? formatInr(totalAmount) : undefined,
-                paidAmount: paidAmount !== undefined ? formatInr(paidAmount) : undefined,
-                balanceAmount: balanceAmount !== undefined ? formatInr(balanceAmount) : undefined,
-                statusBadge,
-                publicStatusUrl,
-                signatureDataUrl: includeSig && sigAsset ? `data:${sigAsset.mimeType};base64,${sigAsset.base64}` : undefined,
-              })}
+              srcDoc={buildCurrentEmailHtml(recipient, formatMode)}
             />
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-            <div className="erp-card p-2.5 flex items-center justify-between gap-2">
-              <ErpToggleSwitch checked={includeSig} onChange={setIncludeSig} label="Attach Company Signature" tone="purple" />
-              {sigAsset ? <img src={sigAsset.blobUrl} alt="Signature" className="max-h-9 max-w-28 object-contain" /> : <StatusBadge status="TEXT ONLY" tone="neutral" />}
+            <div className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+              <ErpToggleSwitch checked={includeSig} onChange={setIncludeSig} label="Include Signature / Stamp Image" tone="purple" />
+              <div className="flex items-center gap-2">
+                {sigAsset ? <img src={sigAsset.blobUrl} alt="Signature" className="max-h-9 max-w-28 object-contain" /> : null}
+                {sigAsset ? (
+                  <ErpButton size="sm" roleVariant="view" icon="view" onClick={() => setSigPreviewOpen(true)}>Preview Signature</ErpButton>
+                ) : null}
+                <StatusBadge status={sigAsset ? 'SIGNATURE' : 'TEXT ONLY'} tone={sigAsset ? 'purple' : 'neutral'} />
+              </div>
             </div>
             {renderType ? (
               <div className="erp-card p-2.5 flex flex-wrap items-center justify-between gap-2">
                 <ErpButton size="sm" roleVariant={attachPdf ? 'primary' : 'ghost'} icon="attachment" onClick={() => setAttachPdf((v) => !v)}>
-                  {attachPdf ? `Attached: ${referenceNo}.pdf` : 'Attach Official PDF'}
+                  {attachPdf ? `${referenceNo}.pdf` : 'Attach Official PDF'}
                 </ErpButton>
-                {attachPdf ? <ErpButton size="sm" roleVariant="view" icon="pdf" onClick={() => void handlePreviewPdf()}>Preview PDF</ErpButton> : null}
+                <div className="flex items-center gap-2">
+                  {attachPdf ? <ErpButton size="sm" roleVariant="view" icon="pdf" onClick={() => void handlePreviewPdf()}>Preview PDF</ErpButton> : null}
+                  <StatusBadge status={attachPdf ? 'ATTACHED' : 'NO PDF'} tone={attachPdf ? 'success' : 'neutral'} />
+                </div>
               </div>
             ) : null}
           </div>
@@ -471,6 +501,14 @@ export function EmailDispatchModal({
             </ErpButton>
           </div>
         </form>
+      </ModalFrame>
+      <ModalFrame open={sigPreviewOpen && Boolean(sigAsset)} title="Signature / Stamp Preview" icon="view" size="sm" onClose={() => setSigPreviewOpen(false)}>
+        {sigAsset ? (
+          <div className="flex flex-col items-center gap-3 p-4">
+            <img src={sigAsset.blobUrl} alt="Authorized Signature" className="max-h-56 max-w-full object-contain" />
+            <div className="text-xs erp-fg-neutral">{sigAsset.fileName}</div>
+          </div>
+        ) : null}
       </ModalFrame>
       <LiveOperationModal
         open={liveOp.open}
